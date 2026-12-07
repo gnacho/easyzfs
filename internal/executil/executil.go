@@ -49,12 +49,11 @@ const hostnsHelper = "/usr/local/libexec/easyzfs-hostns"
 
 // hostns decide si zfs/zpool pasan por el helper de namespace:
 //   - EASYZFS_HOSTNS=1/true/yes → siempre; =0/false/no → nunca.
-//   - Sin override: solo si el helper está instalado y el proceso corre en un
-//     namespace de montaje distinto del de PID 1. El servicio lleva
-//     ProtectSystem/ProtectHome/PrivateTmp, así que un `zfs create` lanzado
-//     dentro monta el dataset solo en su namespace y el host lo ve
-//     mounted=no (issue #166). Fuera de systemd (tests, ejecución manual como
-//     root) no hay desajuste y el helper no se usa.
+//   - Sin override: si el helper está instalado.
+// No se compara /proc/self/ns/mnt con /proc/1/ns/mnt: dentro del sandbox el
+// usuario del servicio no puede leer el namespace de PID 1, así que esa
+// comparación daba falso siempre. El helper solo lo instala el instalador en
+// hosts con systemd, y dentro del namespace del host es un no-op.
 var hostns = detectHostNS()
 
 func detectHostNS() bool {
@@ -64,12 +63,8 @@ func detectHostNS() bool {
 	case "0", "false", "no":
 		return false
 	}
-	if _, err := os.Stat(hostnsHelper); err != nil {
-		return false
-	}
-	init, err1 := os.Readlink("/proc/1/ns/mnt")
-	self, err2 := os.Readlink("/proc/self/ns/mnt")
-	return err1 == nil && err2 == nil && init != self
+	fi, err := os.Stat(hostnsHelper)
+	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
 }
 
 // HostNSEnabled expone la decisión (logs y tests).
