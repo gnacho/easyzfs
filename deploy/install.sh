@@ -66,6 +66,7 @@ ARCH="unknown"
 USE_WHIPTAIL=0
 SUDO=()
 BIN_MODE=""
+INSTALLED_RELEASE=""   # tag de la release instalada (vacío si no se conoce)
 GENERATED_ADMIN=""
 
 # ---- Colores (solo si stdout es un TTY; NO_COLOR los desactiva) ----
@@ -537,6 +538,21 @@ install_dependencies() {
 # Origen e instalación del binario EasyZFS
 # =============================================================================
 
+# release_tag_of URL — tag de la release de una URL de asset de GitHub
+# (…/releases/download/<tag>/… o …/releases/latest/download/…, que se resuelve
+# por la redirección de /releases/latest). Vacío si no se puede saber.
+release_tag_of() {
+  local url="$1" effective=""
+  if [[ "$url" =~ /releases/download/([^/]+)/ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  elif [[ "$url" =~ ^(https://github\.com/[^/]+/[^/]+)/releases/latest/download/ ]]; then
+    effective="$(curl -fsSIL --max-time 15 -o /dev/null -w '%{url_effective}' \
+      "${BASH_REMATCH[1]}/releases/latest" 2>/dev/null)" || true
+    [[ "$effective" == */releases/tag/* ]] && printf '%s\n' "${effective##*/}"
+  fi
+  return 0
+}
+
 # resolve_asset_url — sustituye {arch}; si la URL no apunta a un fichero,
 # asume patrón de GitHub releases: <base>/easyzfs-linux-<arch>.
 resolve_asset_url() {
@@ -673,6 +689,7 @@ install_binary() {
         fi
         "${SUDO[@]}" install -m 0755 "$bin" "$INSTALL_BIN"
         rm -rf "$tmp"
+        INSTALLED_RELEASE="$(release_tag_of "$want_url")"
       fi
       ;;
     build)
@@ -698,31 +715,42 @@ install_binary() {
   ok "Binario instalado en ${INSTALL_BIN}"
 }
 
+# install_deploy_file NOMBRE DESTINO MODO — instala un fichero de deploy/:
+# el que acompaña al instalador o al binario local si existe; si no (p. ej.
+# 'curl … | bash', sin repo clonado), lo descarga del repo público.
+install_deploy_file() {
+  local name="$1" dest="$2" mode="$3" src=""
+  local script_dir; script_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo .)"
+  if [ -f "${script_dir}/${name}" ]; then
+    src="${script_dir}/${name}"
+  elif [ -n "$OPT_BINARY" ] && [ -f "$(dirname "$OPT_BINARY")/${name}" ]; then
+    src="$(dirname "$OPT_BINARY")/${name}"
+  fi
+  if [ -n "$src" ]; then
+    run "${SUDO[@]}" install -m "$mode" "$src" "$dest" \
+      || die "No se pudo instalar ${name} en ${dest}"
+  else
+    local url="https://raw.githubusercontent.com/gnacho/easyzfs/main/deploy/${name}"
+    info "Descargando ${name}: $url"
+    if [ "$DRY_RUN" = "1" ]; then
+      info "[DRY-RUN] curl -fsSL '${url}' → ${dest}"
+      return 0
+    fi
+    local tmp; tmp="$(mktemp)"
+    curl -fsSL "$url" -o "$tmp" || { rm -f "$tmp"; die "No se pudo descargar ${name}."; }
+    run "${SUDO[@]}" install -m "$mode" "$tmp" "$dest" \
+      || { rm -f "$tmp"; die "No se pudo instalar ${name} en ${dest}"; }
+    rm -f "$tmp"
+  fi
+}
+
 # install_sysd_helper — helper root confinado (edición/migración de tareas del
-# sistema): local del repo si existe; si no, desde el repo público.
+# sistema).
 install_sysd_helper() {
   step "Helper de tareas del sistema (easyzfs-sysd)"
   run "${SUDO[@]}" mkdir -p "$(dirname "$SYSD_HELPER")" \
     || die "No se pudo crear $(dirname "$SYSD_HELPER")"
-  local src=""
-  local script_dir; script_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo .)"
-  if [ -f "${script_dir}/easyzfs-sysd" ]; then
-    src="${script_dir}/easyzfs-sysd"
-  elif [ -n "$OPT_BINARY" ] && [ -f "$(dirname "$OPT_BINARY")/easyzfs-sysd" ]; then
-    src="$(dirname "$OPT_BINARY")/easyzfs-sysd"
-  fi
-  if [ -n "$src" ]; then
-    run "${SUDO[@]}" install -m 0755 "$src" "$SYSD_HELPER" \
-      || die "No se pudo instalar el helper en $SYSD_HELPER"
-  else
-    local url="https://raw.githubusercontent.com/gnacho/easyzfs/main/deploy/easyzfs-sysd"
-    info "Descargando helper: $url"
-    local tmp; tmp="$(mktemp)"
-    curl -fsSL "$url" -o "$tmp" || die "No se pudo descargar el helper."
-    run "${SUDO[@]}" install -m 0755 "$tmp" "$SYSD_HELPER" \
-      || die "No se pudo instalar el helper en $SYSD_HELPER"
-    rm -f "$tmp"
-  fi
+  install_deploy_file easyzfs-sysd "$SYSD_HELPER" 0755
   ok "Helper instalado en ${SYSD_HELPER}"
 }
 
@@ -1072,9 +1100,14 @@ EOF
       info "[DRY-RUN] instalaría easyzfs-update-weekly.timer + .service + script"
     else
       "${SUDO[@]}" mkdir -p /opt/easyzfs
-      cp deploy/easyzfs-update-weekly.sh "$upd_script"
-      "${SUDO[@]}" chmod +x "$upd_script"
-      printf '%s\n' "${NEW_VERSION#v}" > /opt/easyzfs/.release-id
+      install_deploy_file easyzfs-update-weekly.sh "$upd_script" 0755
+      # Marcador de la release instalada: solo si se conoce. Sin él, la primera
+      # comprobación semanal instala la última estable y lo escribe.
+      if [ -n "$INSTALLED_RELEASE" ]; then
+        printf '%s\n' "${INSTALLED_RELEASE#v}" | write_root_file /opt/easyzfs/.release-id 0644
+      else
+        run "${SUDO[@]}" rm -f /opt/easyzfs/.release-id
+      fi
       write_root_file "$upd_weekly_svc" 0644 <<EOF
 [Unit]
 Description=EasyZFS weekly auto-update check and apply
@@ -1194,6 +1227,8 @@ do_uninstall() {
   local found=0
   [ -e "$UNIT_PATH" ] && found=1
   [ -e "$INSTALL_BIN" ] && found=1
+  [ -e /etc/systemd/system/easyzfs-update.path ] && found=1
+  [ -e /etc/systemd/system/easyzfs-update-weekly.timer ] && found=1
   [ -e "$SUDOERS_PATH" ] && found=1
   [ -d "$ENV_DIR" ] && found=1
   [ -d "$DATA_DIR" ] && found=1
@@ -1202,15 +1237,27 @@ do_uninstall() {
     return 0
   fi
   check_root
+  # Primero las units de auto-update: si siguen activas pueden volver a
+  # instalar el binario después de borrarlo.
+  local auto_units=(easyzfs-update-weekly.timer easyzfs-update-weekly.service
+                    easyzfs-update.path easyzfs-update.service)
   if command -v systemctl >/dev/null 2>&1; then
+    run "${SUDO[@]}" systemctl disable --now "${auto_units[@]}" 2>/dev/null || true
     run "${SUDO[@]}" systemctl stop easyzfs.service || true
     run "${SUDO[@]}" systemctl disable easyzfs.service || true
   fi
+  local unit=""
+  for unit in "${auto_units[@]}"; do
+    [ -e "/etc/systemd/system/${unit}" ] && { run "${SUDO[@]}" rm -f "/etc/systemd/system/${unit}"; ok "Unit eliminada: /etc/systemd/system/${unit}"; }
+  done
   [ -e "$UNIT_PATH" ] && { run "${SUDO[@]}" rm -f "$UNIT_PATH"; ok "Unit eliminada: ${UNIT_PATH}"; }
+  [ -d /opt/easyzfs ] && { run "${SUDO[@]}" rm -rf /opt/easyzfs; ok "Auto-update semanal eliminado: /opt/easyzfs"; }
   if command -v systemctl >/dev/null 2>&1; then
     run "${SUDO[@]}" systemctl daemon-reload || true
   fi
   [ -e "$INSTALL_BIN" ] && { run "${SUDO[@]}" rm -f "$INSTALL_BIN"; ok "Binario eliminado: ${INSTALL_BIN}"; }
+  local backups=("${INSTALL_BIN}".bak-*)
+  [ -e "${backups[0]}" ] && { run "${SUDO[@]}" rm -f "${backups[@]}"; ok "Copias del binario anterior eliminadas (${INSTALL_BIN}.bak-*)."; }
   [ -e "$SYSD_HELPER" ] && { run "${SUDO[@]}" rm -f "$SYSD_HELPER"; ok "Helper eliminado: ${SYSD_HELPER}"; }
   [ -e "$SUDOERS_PATH" ] && { run "${SUDO[@]}" rm -f "$SUDOERS_PATH"; ok "Sudoers eliminado: ${SUDOERS_PATH}"; }
 

@@ -208,15 +208,29 @@ func TestPoolExpand(t *testing.T) {
 }
 
 func TestDatasetCreateAtime(t *testing.T) {
-	svc, argsLog, _ := newKeyTestService(t)
-
-	if err := svc.DatasetCreate(context.Background(), "tester", "tank", "docs",
-		"fs", "lz4", 0, 0, false, "", "relatime"); err != nil {
-		t.Fatalf("DatasetCreate con atime: %v", err)
-	}
-	args, _ := os.ReadFile(argsLog)
-	if got := strings.TrimSpace(string(args)); got != "create -p -o compression=lz4 -o atime=relatime tank/docs" {
-		t.Fatalf("argv = %q, esperaba %q", got, "create -p -o compression=lz4 -o atime=relatime tank/docs")
+	for _, tc := range []struct {
+		mode       string
+		properties string
+	}{
+		{"relatime", "-o atime=on -o relatime=on"},
+		{"on", "-o atime=on -o relatime=off"},
+		{"off", "-o atime=off"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			svc, argsLog, _ := newKeyTestService(t)
+			if err := svc.DatasetCreate(context.Background(), "tester", "tank", "docs",
+				"fs", "lz4", 0, 0, false, "", tc.mode); err != nil {
+				t.Fatalf("DatasetCreate: %v", err)
+			}
+			args, err := os.ReadFile(argsLog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "create -p -o compression=lz4 " + tc.properties + " tank/docs"
+			if got := strings.TrimSpace(string(args)); got != want {
+				t.Fatalf("argv = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
