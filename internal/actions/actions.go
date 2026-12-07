@@ -521,8 +521,16 @@ func (s *Service) DatasetCreate(ctx context.Context, actor, pool, name, typ, com
 		return fmt.Errorf("%w: atime debe ser on, off o relatime", ErrInvalidInput)
 	}
 	args := []string{"create", "-p", "-o", "compression=" + compression}
-	if atime != "" {
-		args = append(args, "-o", "atime="+atime)
+	switch atime {
+	case "relatime":
+		// relatime es una propiedad aparte en ZFS, no un valor de atime:
+		// atime=on explícito por si el padre lo tiene desactivado.
+		args = append(args, "-o", "atime=on", "-o", "relatime=on")
+	case "on":
+		// atime completo: anula un relatime heredado del padre.
+		args = append(args, "-o", "atime=on", "-o", "relatime=off")
+	case "off":
+		args = append(args, "-o", "atime=off")
 	}
 	if quota > 0 {
 		args = append(args, "-o", "quota="+strconv.FormatUint(quota, 10))
