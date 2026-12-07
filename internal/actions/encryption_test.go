@@ -51,7 +51,7 @@ func TestDatasetCreateCifrado(t *testing.T) {
 	svc, argsLog, stdinLog := newKeyTestService(t)
 
 	err := svc.DatasetCreate(context.Background(), "tester", "tank", "secretos",
-		"fs", "lz4", 0, 0, true, testPass, "")
+		"fs", "lz4", 0, 0, true, testPass, "", false)
 	if err != nil {
 		t.Fatalf("DatasetCreate cifrado: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestDatasetCreateCifrado(t *testing.T) {
 func TestDatasetCreateSinCifrarNoUsaStdin(t *testing.T) {
 	svc, argsLog, stdinLog := newKeyTestService(t)
 	if err := svc.DatasetCreate(context.Background(), "tester", "tank", "docs",
-		"fs", "zstd", 0, 0, false, "", ""); err != nil {
+		"fs", "zstd", 0, 0, false, "", "", false); err != nil {
 		t.Fatalf("DatasetCreate: %v", err)
 	}
 	args, _ := os.ReadFile(argsLog)
@@ -104,7 +104,7 @@ func TestDatasetCreateSinCifrarNoUsaStdin(t *testing.T) {
 func TestDatasetCreatePassphraseCorta(t *testing.T) {
 	svc, _, _ := newKeyTestService(t)
 	err := svc.DatasetCreate(context.Background(), "tester", "tank", "x",
-		"fs", "lz4", 0, 0, true, "corta", "")
+		"fs", "lz4", 0, 0, true, "corta", "", false)
 	if err == nil {
 		t.Fatal("passphrase <8 aceptada")
 	}
@@ -219,7 +219,7 @@ func TestDatasetCreateAtime(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			svc, argsLog, _ := newKeyTestService(t)
 			if err := svc.DatasetCreate(context.Background(), "tester", "tank", "docs",
-				"fs", "lz4", 0, 0, false, "", tc.mode); err != nil {
+				"fs", "lz4", 0, 0, false, "", tc.mode, false); err != nil {
 				t.Fatalf("DatasetCreate: %v", err)
 			}
 			args, err := os.ReadFile(argsLog)
@@ -238,7 +238,7 @@ func TestDatasetCreateAtimeVacioNoTocaAtime(t *testing.T) {
 	svc, argsLog, _ := newKeyTestService(t)
 
 	if err := svc.DatasetCreate(context.Background(), "tester", "tank", "docs",
-		"fs", "lz4", 0, 0, false, "", ""); err != nil {
+		"fs", "lz4", 0, 0, false, "", "", false); err != nil {
 		t.Fatalf("DatasetCreate: %v", err)
 	}
 	args, _ := os.ReadFile(argsLog)
@@ -250,7 +250,22 @@ func TestDatasetCreateAtimeVacioNoTocaAtime(t *testing.T) {
 func TestDatasetCreateAtimeInvalido(t *testing.T) {
 	svc, _, _ := newKeyTestService(t)
 	if err := svc.DatasetCreate(context.Background(), "tester", "tank", "docs",
-		"fs", "lz4", 0, 0, false, "", "atime=on;rm -rf"); !errors.Is(err, ErrInvalidInput) {
+		"fs", "lz4", 0, 0, false, "", "atime=on;rm -rf", false); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("atime inválido = %v, esperaba ErrInvalidInput", err)
+	}
+}
+
+// TestDatasetCreateSharing fija las propiedades de un dataset para compartir:
+// sin ACLs POSIX, Samba/NFS falla con "Operation not supported" (issue #166).
+func TestDatasetCreateSharing(t *testing.T) {
+	svc, argsLog, _ := newKeyTestService(t)
+	if err := svc.DatasetCreate(context.Background(), "tester", "tank", "share",
+		"fs", "lz4", 0, 0, false, "", "", true); err != nil {
+		t.Fatalf("DatasetCreate sharing: %v", err)
+	}
+	args, _ := os.ReadFile(argsLog)
+	want := "create -p -o compression=lz4 -o acltype=posixacl -o xattr=sa tank/share"
+	if got := strings.TrimSpace(string(args)); got != want {
+		t.Fatalf("argv = %q, esperaba %q", got, want)
 	}
 }

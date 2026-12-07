@@ -263,3 +263,43 @@ func TestParseSmartDetail_SinSmart(t *testing.T) {
 		t.Error("SmartFull debería ser nil para un disco sin SMART")
 	}
 }
+
+// Clasificación por tipo de disco para los umbrales de temperatura (#166).
+func TestKindFromName(t *testing.T) {
+	cases := map[string]string{
+		"nvme0n1": "nvme",
+		"nvme1n1": "nvme",
+		"sda":     "",
+		"mmcblk0": "",
+	}
+	for name, want := range cases {
+		if got := kindFromName(name); got != want {
+			t.Errorf("kindFromName(%q) = %q, esperaba %q", name, got, want)
+		}
+	}
+}
+
+func TestParseSmartJSONRotationRate(t *testing.T) {
+	cases := []struct {
+		name string
+		json string
+		in   model.Disk
+		want string
+	}{
+		{"hdd 7200 rpm", `{"rotation_rate":7200}`, model.Disk{}, "hdd"},
+		{"ssd 0 rpm", `{"rotation_rate":0}`, model.Disk{}, "ssd"},
+		{"sin dato no cambia", `{}`, model.Disk{Kind: "ssd"}, "ssd"},
+		{"nvme no se toca", `{"rotation_rate":0}`, model.Disk{Kind: "nvme"}, "nvme"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := tc.in
+			if err := parseSmartJSON([]byte(tc.json), &d); err != nil {
+				t.Fatalf("parseSmartJSON: %v", err)
+			}
+			if d.Kind != tc.want {
+				t.Fatalf("Kind = %q, esperaba %q", d.Kind, tc.want)
+			}
+		})
+	}
+}

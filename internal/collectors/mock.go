@@ -440,15 +440,15 @@ func (m *Mock) build() {
 		mkSnap("ssd/vm", "pre-upgrade", 7*24*time.Hour, 20*uint64(gib), "manual"),
 	}
 	m.disks = []model.Disk{
-		{Dev: "sda", ByID: "ata-CT500MX500SSD1_2034E5A1B2C3", Model: "CT500MX500SSD1", Serial: "2034E5A1B2C3", SizeBytes: 500 * uint64(gib), TempC: f64ptr(33), Smart: "ok", SmartDetail: "PASSED", Pool: "", Hours: 18200, SmartFull: mockSmartDetailATA(0)},
+		{Dev: "sda", Kind: "ssd", ByID: "ata-CT500MX500SSD1_2034E5A1B2C3", Model: "CT500MX500SSD1", Serial: "2034E5A1B2C3", SizeBytes: 500 * uint64(gib), TempC: f64ptr(33), Smart: "ok", SmartDetail: "PASSED", Pool: "", Hours: 18200, SmartFull: mockSmartDetailATA(0)},
 		// Disco libre del mismo tamaño que los miembros de tank: candidato a
 		// RAID-Z expansion (lote D) o a sustituir el vdev FAULTED.
-		{Dev: "sde", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA04", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA04", SizeBytes: 4 * uint64(tib), TempC: f64ptr(31), Smart: "ok", SmartDetail: "PASSED", Pool: "", Hours: 1200, SmartFull: mockSmartDetailATA(0)},
-		{Dev: "sdb", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA01", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA01", SizeBytes: 4 * uint64(tib), TempC: f64ptr(34), Smart: "ok", SmartDetail: "PASSED", Pool: "tank", Hours: 41230, SmartFull: mockSmartDetailATA(0)},
-		{Dev: "sdc", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA02", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA02", SizeBytes: 4 * uint64(tib), TempC: f64ptr(35), Smart: "ok", SmartDetail: "PASSED", Pool: "tank", Hours: 41231, SmartFull: mockSmartDetailATA(0)},
-		{Dev: "sdd", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA03", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA03", SizeBytes: 4 * uint64(tib), TempC: f64ptr(36), Smart: "warn", SmartDetail: "PASSED (realloc=2 pending=0)", ReallocSectors: 2, Pool: "tank", Hours: 42010, SmartFull: mockSmartDetailATA(2)},
-		{Dev: "nvme0n1", ByID: "nvme-Samsung_SSD_980_1TB_S649NL0R111111", Model: "Samsung SSD 980 1TB", Serial: "S649NL0R111111", SizeBytes: 1 * uint64(tib), TempC: f64ptr(41), Smart: "ok", SmartDetail: "PASSED", Pool: "ssd", Hours: 9800, SmartFull: mockSmartDetailNVMe()},
-		{Dev: "nvme1n1", ByID: "nvme-Samsung_SSD_980_1TB_S649NL0R222222", Model: "Samsung SSD 980 1TB", Serial: "S649NL0R222222", SizeBytes: 1 * uint64(tib), TempC: f64ptr(42), Smart: "ok", SmartDetail: "PASSED", Pool: "ssd", Hours: 9812, SmartFull: mockSmartDetailNVMe()},
+		{Dev: "sde", Kind: "hdd", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA04", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA04", SizeBytes: 4 * uint64(tib), TempC: f64ptr(31), Smart: "ok", SmartDetail: "PASSED", Pool: "", Hours: 1200, SmartFull: mockSmartDetailATA(0)},
+		{Dev: "sdb", Kind: "hdd", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA01", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA01", SizeBytes: 4 * uint64(tib), TempC: f64ptr(34), Smart: "ok", SmartDetail: "PASSED", Pool: "tank", Hours: 41230, SmartFull: mockSmartDetailATA(0)},
+		{Dev: "sdc", Kind: "hdd", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA02", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA02", SizeBytes: 4 * uint64(tib), TempC: f64ptr(35), Smart: "ok", SmartDetail: "PASSED", Pool: "tank", Hours: 41231, SmartFull: mockSmartDetailATA(0)},
+		{Dev: "sdd", Kind: "hdd", ByID: "ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA03", Model: "WDC WD40EFRX-68N", Serial: "WD-WCC7K1AAAA03", SizeBytes: 4 * uint64(tib), TempC: f64ptr(36), Smart: "warn", SmartDetail: "PASSED (realloc=2 pending=0)", ReallocSectors: 2, Pool: "tank", Hours: 42010, SmartFull: mockSmartDetailATA(2)},
+		{Dev: "nvme0n1", Kind: "nvme", ByID: "nvme-Samsung_SSD_980_1TB_S649NL0R111111", Model: "Samsung SSD 980 1TB", Serial: "S649NL0R111111", SizeBytes: 1 * uint64(tib), TempC: f64ptr(41), Smart: "ok", SmartDetail: "PASSED", Pool: "ssd", Hours: 9800, SmartFull: mockSmartDetailNVMe()},
+		{Dev: "nvme1n1", Kind: "nvme", ByID: "nvme-Samsung_SSD_980_1TB_S649NL0R222222", Model: "Samsung SSD 980 1TB", Serial: "S649NL0R222222", SizeBytes: 1 * uint64(tib), TempC: f64ptr(42), Smart: "ok", SmartDetail: "PASSED", Pool: "ssd", Hours: 9812, SmartFull: mockSmartDetailNVMe()},
 		// Caso real: eMMC de placa (smartctl no la soporta → "unknown", sin
 		// lectura de temperatura → TempC nil, JSON null). En el sistema también
 		// había zd0 y mmcblk0boot0/boot1, pero el filtro de discos físicos los

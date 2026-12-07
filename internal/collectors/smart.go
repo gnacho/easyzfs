@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -36,6 +37,32 @@ func isPhysicalDisk(name string) bool {
 		return false
 	}
 	return physDiskRe.MatchString(name)
+}
+
+// kindFromName clasifica por el nombre del dispositivo: solo NVMe se puede
+// deducir sin preguntar al disco.
+func kindFromName(name string) string {
+	if strings.HasPrefix(name, "nvme") {
+		return "nvme"
+	}
+	return ""
+}
+
+// kindFromRotational usa el flag rotational del kernel (/sys/block/<dev>/
+// queue/rotational) cuando SMART no reporta el régimen de giro: 1 = HDD,
+// 0 = SSD. Devuelve "" si no hay dato.
+func kindFromRotational(name string) string {
+	b, err := os.ReadFile("/sys/block/" + name + "/queue/rotational")
+	if err != nil {
+		return ""
+	}
+	switch strings.TrimSpace(string(b)) {
+	case "1":
+		return "hdd"
+	case "0":
+		return "ssd"
+	}
+	return ""
 }
 
 const (
@@ -149,6 +176,9 @@ type smartJSON struct {
 	SmartStatus *struct {
 		Passed bool `json:"passed"`
 	} `json:"smart_status"`
+	// RotationRate: 0 en SSD, rpm en HDD, ausente cuando smartctl no lo sabe.
+	// Es la fuente preferente para clasificar el disco (issue #166).
+	RotationRate *int `json:"rotation_rate"`
 	PowerOnTime struct {
 		Hours uint64 `json:"hours"`
 	} `json:"power_on_time"`
@@ -232,12 +262,19 @@ func (c *SmartCollector) collectOnce(ctx context.Context) error {
 			Serial:    bd.Serial,
 			SizeBytes: bd.Size,
 			ByID:      byIDs[bd.Name],
+			Kind:      kindFromName(bd.Name),
 			// Por defecto "unknown": eMMC / USB sin SAT no hablan smartctl
 			// y no deben aparecer como error ni como "ok".
 			Smart:       "unknown",
 			SmartDetail: "no disponible",
 		}
 		c.fillSmart(ctx, &d)
+		// Si smartctl no dio el régimen de giro, el flag rotational del kernel
+		// sigue valiendo (0 = SSD, 1 = HDD). Sin dato queda "" y los umbrales
+		// lo tratan como HDD.
+		if d.Kind == "" {
+			d.Kind = kindFromRotational(bd.Name)
+		}
 		// Delta CRC por serial (sobrevive a cambios de bahía/sdX).
 		key := d.Serial
 		if key == "" {
@@ -330,6 +367,15 @@ func parseSmartJSON(out []byte, d *model.Disk) error {
 	}
 	if sj.SerialNumber != "" {
 		d.Serial = sj.SerialNumber
+	}
+	// El régimen de giro manda sobre el resto de pistas (0 = SSD). NVMe no se
+	// toca: su nombre ya lo identifica y smartctl no siempre reporta la tasa.
+	if sj.RotationRate != nil && d.Kind != "nvme" {
+		if *sj.RotationRate > 0 {
+			d.Kind = "hdd"
+		} else {
+			d.Kind = "ssd"
+		}
 	}
 	if sj.Temperature.Current > 0 {
 		t := sj.Temperature.Current

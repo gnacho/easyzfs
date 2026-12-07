@@ -22,6 +22,7 @@ func (s *Server) listDatasets(w http.ResponseWriter, r *http.Request) {
 // encryption:true crea con cifrado nativo AES-256-GCM; la passphrase viaja
 // solo en el body JSON de esta request (NUNCA en URL, logs ni audit_log).
 // atime (opcional): "" (heredar del pool) | "on" | "off" | "relatime".
+// sharing: crea con acltype=posixacl y xattr=sa (datasets para Samba/NFS).
 func (s *Server) createDataset(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Pool         string `json:"pool"`
@@ -29,6 +30,7 @@ func (s *Server) createDataset(w http.ResponseWriter, r *http.Request) {
 		Type         string `json:"type"`
 		Compression  string `json:"compression"`
 		Atime        string `json:"atime"`
+		Sharing      bool   `json:"sharing"`
 		QuotaBytes   uint64 `json:"quota_bytes"`
 		VolsizeBytes uint64 `json:"volsize_bytes"`
 		Encryption   bool   `json:"encryption"`
@@ -57,13 +59,14 @@ func (s *Server) createDataset(w http.ResponseWriter, r *http.Request) {
 			m.AddDataset(body.Pool+"/"+body.Name, body.Type, body.Compression, body.Encryption)
 		}
 		s.act.AuditOnly(r.Context(), actor(r), "dataset.create", body.Pool+"/"+body.Name,
-			map[string]any{"type": body.Type, "compression": body.Compression, "encrypted": body.Encryption})
+			map[string]any{"type": body.Type, "compression": body.Compression,
+				"encrypted": body.Encryption, "sharing": body.Sharing})
 		writeJSON(w, http.StatusCreated, map[string]string{"name": body.Pool + "/" + body.Name})
 		return
 	}
 	if err := s.act.DatasetCreate(r.Context(), actor(r), body.Pool, body.Name,
 		body.Type, body.Compression, body.QuotaBytes, body.VolsizeBytes,
-		body.Encryption, body.Passphrase, body.Atime); err != nil {
+		body.Encryption, body.Passphrase, body.Atime, body.Sharing); err != nil {
 		actionErr(w, err)
 		return
 	}

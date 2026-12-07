@@ -252,6 +252,9 @@ const es = {
   nds_atime_on: 'on', nds_atime_off: 'off',
   nds_quota: 'Cuota (0 = sin límite)', nds_quota_ph: 'p. ej. 500G',
   nds_volsize: 'Tamaño del volumen', nds_volsize_ph: 'p. ej. 100G',
+  // Compartición por red (issue #166)
+  nds_sharing: 'Preparado para compartir (Samba, NFS, Time Machine)',
+  nds_sharing_hint: 'Activa las ACLs POSIX y xattr=sa. Sin esto, los permisos ACL fallan con "Operation not supported" y los servicios que comparten carpetas acaban recurriendo a chmod 777.',
   // Cifrado nativo por dataset (lote D)
   nds_enc: 'Cifrado nativo (AES-256-GCM)',
   nds_enc_hint: 'Cifra el dataset con una passphrase. Sin ella, los datos no se pueden leer; guárdala en un gestor de contraseñas.',
@@ -494,8 +497,9 @@ const es = {
   s_passwd: 'Contraseña', s_delete_user: 'Eliminar',
   s_thresh: 'Umbrales de salud', s_thresh_d: 'Se disparan alertas al superar estos valores.',
   s_cap_warn: 'Aviso de capacidad de pool (%)', s_cap_crit: 'Capacidad crítica (%)',
-  s_temp: 'Temperatura de disco (°C)',
-  s_thresh_invalid: 'Valores no válidos: capacidad entre 1 y 100 (aviso menor que crítico) y temperatura entre 20 y 90.',
+  s_temp_hdd: 'HDD', s_temp_ssd: 'SSD', s_temp_nvme: 'NVMe',
+  s_temp_warn: 'aviso (°C)', s_temp_crit: 'crítico (°C)',
+  s_thresh_invalid: 'Valores no válidos: capacidad entre 1 y 100 (aviso menor que crítico) y cada tipo de disco entre 20 y 90 °C (aviso menor que crítico).',
   s_notif: 'Notificaciones', s_webhook: 'Webhook / correo para alertas',
   s_webhook_ph: 'https://... o correo@dominio.es',
   s_n_scrub: 'Avisar al terminar un scrub con errores',
@@ -917,6 +921,9 @@ const en: Record<I18nKey, string> = {
   nds_atime_on: 'on', nds_atime_off: 'off',
   nds_quota: 'Quota (0 = no limit)', nds_quota_ph: 'e.g. 500G',
   nds_volsize: 'Volume size', nds_volsize_ph: 'e.g. 100G',
+  // Network sharing (issue #166)
+  nds_sharing: 'Ready for sharing (Samba, NFS, Time Machine)',
+  nds_sharing_hint: 'Turns on POSIX ACLs and xattr=sa. Without it ACL entries fail with "Operation not supported" and file-sharing services fall back to chmod 777.',
   // Native per-dataset encryption (batch D)
   nds_enc: 'Native encryption (AES-256-GCM)',
   nds_enc_hint: 'Encrypts the dataset with a passphrase. Without it the data cannot be read; store it in a password manager.',
@@ -1154,8 +1161,9 @@ const en: Record<I18nKey, string> = {
   s_passwd: 'Password', s_delete_user: 'Delete',
   s_thresh: 'Health thresholds', s_thresh_d: 'Alerts fire when these values are exceeded.',
   s_cap_warn: 'Pool capacity warning (%)', s_cap_crit: 'Critical capacity (%)',
-  s_temp: 'Disk temperature (°C)',
-  s_thresh_invalid: 'Invalid values: capacity between 1 and 100 (warning lower than critical) and temperature between 20 and 90.',
+  s_temp_hdd: 'HDD', s_temp_ssd: 'SSD', s_temp_nvme: 'NVMe',
+  s_temp_warn: 'warning (°C)', s_temp_crit: 'critical (°C)',
+  s_thresh_invalid: 'Invalid values: capacity between 1 and 100 (warning lower than critical) and each disk type between 20 and 90 °C (warning lower than critical).',
   s_notif: 'Notifications', s_webhook: 'Webhook / email for alerts',
   s_webhook_ph: 'https://... or mail@example.com',
   s_n_scrub: 'Notify when a scrub finishes with errors',
@@ -1355,7 +1363,10 @@ export function setDemoServer(v: boolean): void {
 export function resolveLang(mode: LangMode): 'es' | 'en' {
   if (mode === 'auto') {
     if (demoServer) return 'en';
-    return (navigator.language || 'es').toLowerCase().startsWith('en') ? 'en' : 'es';
+    // Fallback a inglés: solo el español explícito usa el catálogo es. Antes
+    // cualquier idioma que no empezara por "en" (fr, de, it...) caía en
+    // español (issue #166).
+    return (navigator.language || 'en').toLowerCase().startsWith('es') ? 'es' : 'en';
   }
   return mode;
 }
