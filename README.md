@@ -413,6 +413,15 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.9.32
+
+- **Datasets created from the UI are now mounted on the host (#166)**: the service runs inside its own mount namespace (`ProtectSystem=full`, `ProtectHome`, `PrivateTmp`), so `zfs create` mounted the new dataset only inside it and the host reported `mounted=no` with an empty directory. `zfs` and `zpool` now run through `deploy/easyzfs-hostns`, a helper that only accepts those two commands and executes them in the host mount namespace. `EASYZFS_HOSTNS=0` disables it.
+- **Datasets prepared for sharing (#166)**: new option when creating a dataset that sets `acltype=posixacl` and `xattr=sa`, so Samba, NFS or a container sharing a folder no longer fails with `Operation not supported` and stops needing `chmod 777`.
+- **Temperature thresholds per disk type (#166)**: disks are classified as HDD, SSD or NVMe and each class has its own warning and critical limits (defaults 60/65, 70/75 and 80/85 °C, editable in Settings). An NVMe during a scrub no longer alerts while a hot HDD stays silent.
+- **Optional weekly auto-update (#166)**: `--no-auto-update` skips the timer and removes leftovers from a previous install, which matters when another tool runs the installer. Without flags the installer asks.
+- **Language fallback goes to English (#166)**: any browser language other than Spanish now gets the English UI instead of Spanish.
+- **Installer fixes**: the `curl | bash` path downloads the root helpers and the update script instead of assuming a cloned repo, `--uninstall` removes the auto-update units and `/opt/easyzfs`, `relatime` is set through its own property, and `confirm` no longer returns the default inverted under `--yes`.
+
 ### v2.9.31
 
 - **Dev and preview builds no longer claim to be up to date (#155)**: any prerelease version (or a dev build) now shows an amber notice linking to the latest release instead of the green up-to-date state. A release older than the current build is never offered for install. New `make preview` target tags preview binaries as a prerelease of the next patch version (`2.9.31-alpha.<sha>`), so previews stop sorting above every stable release.

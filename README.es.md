@@ -422,6 +422,15 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.9.32
+
+- **Los datasets creados desde la UI quedan montados en el host (#166)**: el servicio corre en su propio namespace de montaje (`ProtectSystem=full`, `ProtectHome`, `PrivateTmp`), así que `zfs create` montaba el dataset nuevo solo dentro y el host lo veía `mounted=no` con el directorio vacío. `zfs` y `zpool` pasan ahora por `deploy/easyzfs-hostns`, un helper que solo acepta esos dos comandos y los ejecuta en el namespace del host. `EASYZFS_HOSTNS=0` lo desactiva.
+- **Datasets preparados para compartir (#166)**: nueva opción al crear un dataset que activa `acltype=posixacl` y `xattr=sa`, de modo que Samba, NFS o un contenedor que comparte una carpeta ya no falla con `Operation not supported` ni necesita `chmod 777`.
+- **Umbrales de temperatura por tipo de disco (#166)**: cada disco se clasifica como HDD, SSD o NVMe y cada clase tiene su umbral de aviso y crítico (por defecto 60/65, 70/75 y 80/85 °C, editables en Ajustes). Un NVMe en pleno scrub ya no avisa mientras un HDD caliente deja de quedarse callado.
+- **Auto-update semanal opcional (#166)**: `--no-auto-update` no instala el timer y retira los restos de una instalación anterior, necesario cuando otra herramienta lanza el instalador. Sin flags, el instalador pregunta.
+- **El fallback de idioma va a inglés (#166)**: cualquier idioma del navegador que no sea español recibe la interfaz en inglés en lugar de español.
+- **Arreglos del instalador**: la vía `curl | bash` descarga los helpers root y el script de actualización en vez de asumir un repo clonado, `--uninstall` retira las units de auto-update y `/opt/easyzfs`, `relatime` se aplica con su propia propiedad y `confirm` deja de devolver el valor por defecto invertido con `--yes`.
+
 ### v2.9.31
 
 - **Las builds de desarrollo y preview ya no dicen estar al día (#155)**: cualquier versión prerelease (o build dev) muestra un aviso ámbar con enlace a la última release en lugar del estado verde de actualizado. Nunca se ofrece instalar una release anterior a la build actual. Nuevo target `make preview` que etiqueta los binarios preview como prerelease del siguiente parche (`2.9.31-alpha.<sha>`), para que las previews dejen de quedar por encima de todas las releases.
