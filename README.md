@@ -178,8 +178,10 @@ curl -fsSL https://raw.githubusercontent.com/gnacho/easyzfs/main/deploy/install.
 + smartmontools if missing, creates the service account (or root mode with
 `--root-mode`), writes `/etc/easyzfs/env` and the systemd unit, and verifies
 startup. Supports `--binary`, `--source`, `--port`, `--yes`
-(non-interactive), `--uninstall` and `DRY_RUN=1` for a no-changes
-rehearsal. [Read it before running](deploy/install.sh): it's plain shell.
+(non-interactive), `--no-auto-update` (skip the weekly auto-update timer,
+useful when another tool manages upgrades), `--uninstall` and `DRY_RUN=1` for
+a no-changes rehearsal. [Read it before running](deploy/install.sh): it's
+plain shell.
 
 ```bash
 bash deploy/install.sh --binary ./easyzfs --yes
@@ -195,6 +197,9 @@ install -d -o easyzfs -g easyzfs /var/lib/easyzfs
 install -m 0644 deploy/easyzfs.service /etc/systemd/system/easyzfs.service
 install -m 0440 -o root -g root deploy/easyzfs.sudoers /etc/sudoers.d/easyzfs
 visudo -cf /etc/sudoers.d/easyzfs   # validate syntax
+# root helpers: confined system tasks + zfs/zpool in the host mount namespace
+install -d -m 0755 /usr/local/libexec
+install -m 0755 deploy/easyzfs-sysd deploy/easyzfs-hostns /usr/local/libexec/
 
 # /etc/easyzfs/env (chmod 600, root:easyzfs 640):
 #   SESSION_SECRET=<long-random-string>
@@ -218,7 +223,12 @@ Editing system task schedules and migrating cron entries to systemd timers
 goes through a confined root helper (`/usr/local/libexec/easyzfs-sysd`)
 that only accepts three validated operations (`cron-set`, `timer-set`,
 `cron-to-timer`) on whitelisted files. The service never gets free write
-access to `/etc/cron*` or `/etc/systemd`. `executil` decides automatically:
+access to `/etc/cron*` or `/etc/systemd`. `zfs` and `zpool` run through
+`/usr/local/libexec/easyzfs-hostns`, a helper that only accepts those two
+commands and re-executes them in the host mount namespace: the unit runs with
+its own namespace (`ProtectSystem=full`, `ProtectHome`, `PrivateTmp`), and
+without it a dataset created from the UI is mounted only inside the service,
+so the host sees `mounted=no`. `executil` decides automatically:
 if the process does **not** run as root, it prepends `sudo -n` to every
 command; as root it runs them directly. Override with `EASYZFS_SUDO=0|1`
 (default: auto). Two deployment options:

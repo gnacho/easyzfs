@@ -10,13 +10,21 @@ import (
 
 // Settings — contrato GET/PUT /api/settings.
 type Settings struct {
-	Lang              string `json:"lang"` // "auto" | "es" | "en"
-	CapWarnPct        int    `json:"cap_warn_pct"`
-	CapCritPct        int    `json:"cap_crit_pct"`
-	DiskTempC         int    `json:"disk_temp_c"`
-	Webhook           string `json:"webhook"`
-	NotifyScrubErrors bool   `json:"notify_scrub_errors"`
-	NotifySmartChange bool   `json:"notify_smart_change"`
+	Lang       string `json:"lang"` // "auto" | "es" | "en"
+	CapWarnPct int    `json:"cap_warn_pct"`
+	CapCritPct int    `json:"cap_crit_pct"`
+	// Umbrales de temperatura por tipo de disco (issue #166). Un NVMe a 60 °C
+	// es normal y un HDD a 60 °C no: un único umbral genera avisos falsos en
+	// NVMe o silencia HDD calientes.
+	DiskTempHDDWarn  int `json:"disk_temp_hdd_warn"`
+	DiskTempHDDCrit  int `json:"disk_temp_hdd_crit"`
+	DiskTempSSDWarn  int `json:"disk_temp_ssd_warn"`
+	DiskTempSSDCrit  int `json:"disk_temp_ssd_crit"`
+	DiskTempNVMeWarn int `json:"disk_temp_nvme_warn"`
+	DiskTempNVMeCrit int `json:"disk_temp_nvme_crit"`
+	Webhook          string `json:"webhook"`
+	NotifyScrubErrors bool  `json:"notify_scrub_errors"`
+	NotifySmartChange bool  `json:"notify_smart_change"`
 	// Modo demo (regla webapp-stack): permite o no entrar como demo desde el
 	// login. El admin lo gestiona en Ajustes → Administración.
 	DemoEnabled bool `json:"demo_enabled"`
@@ -29,17 +37,36 @@ type Settings struct {
 // Defaults — ajustes de fábrica.
 func Defaults() Settings {
 	return Settings{
-		Lang:              "auto",
-		CapWarnPct:        80,
-		CapCritPct:        90,
-		DiskTempC:         50,
-		Webhook:           "",
-		NotifyScrubErrors: true,
-		NotifySmartChange: true,
-		DemoEnabled:       true,
+		Lang:                "auto",
+		CapWarnPct:          80,
+		CapCritPct:          90,
+		DiskTempHDDWarn:     60,
+		DiskTempHDDCrit:     65,
+		DiskTempSSDWarn:     70,
+		DiskTempSSDCrit:     75,
+		DiskTempNVMeWarn:    80,
+		DiskTempNVMeCrit:    85,
+		Webhook:             "",
+		NotifyScrubErrors:   true,
+		NotifySmartChange:   true,
+		DemoEnabled:         true,
 		BackupEnabled:       true,
 		BackupFreqHours:     24,
 		BackupRetentionDays: 3,
+	}
+}
+
+// TempThresholds — umbral de aviso y crítico para un tipo de disco
+// ("hdd" | "ssd" | "nvme"; vacío o desconocido se trata como HDD, el caso
+// conservador: avisar antes de que un disco giratorio se cocine).
+func (st Settings) TempThresholds(kind string) (warn, crit int) {
+	switch kind {
+	case "nvme":
+		return st.DiskTempNVMeWarn, st.DiskTempNVMeCrit
+	case "ssd":
+		return st.DiskTempSSDWarn, st.DiskTempSSDCrit
+	default:
+		return st.DiskTempHDDWarn, st.DiskTempHDDCrit
 	}
 }
 
@@ -90,9 +117,20 @@ func (s *Store) Save(ctx context.Context, st Settings) error {
 	if st.CapWarnPct > st.CapCritPct {
 		st.CapWarnPct = st.CapCritPct
 	}
-	if st.DiskTempC < 20 || st.DiskTempC > 90 {
-		st.DiskTempC = 50
+	normTemp := func(warn, crit *int, dw, dc int) {
+		if *warn < 20 || *warn > 90 {
+			*warn = dw
+		}
+		if *crit < 20 || *crit > 90 {
+			*crit = dc
+		}
+		if *warn >= *crit {
+			*warn, *crit = dw, dc
+		}
 	}
+	normTemp(&st.DiskTempHDDWarn, &st.DiskTempHDDCrit, 60, 65)
+	normTemp(&st.DiskTempSSDWarn, &st.DiskTempSSDCrit, 70, 75)
+	normTemp(&st.DiskTempNVMeWarn, &st.DiskTempNVMeCrit, 80, 85)
 	switch st.BackupFreqHours {
 	case 1, 6, 12, 24, 48, 72:
 	default:

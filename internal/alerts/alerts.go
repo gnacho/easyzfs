@@ -352,10 +352,20 @@ func (a *Alerter) EvaluateDisks(ctx context.Context, disks []model.Disk) {
 		st = settings.Defaults()
 	}
 	for _, d := range disks {
-		if d.TempC != nil && int(*d.TempC) >= st.DiskTempC {
-			a.RaiseKind(ctx, "warn", "disk."+d.Dev, "disks:"+d.Dev,
-				fmt.Sprintf("Disco %s a %.0f °C (umbral %d °C)", d.Dev, *d.TempC, st.DiskTempC),
-				"disk_temp", map[string]any{"dev": d.Dev, "temp": int(*d.TempC), "threshold": st.DiskTempC})
+		if d.TempC != nil {
+			warn, crit := st.TempThresholds(d.Kind)
+			level, limit := "", 0
+			switch t := int(*d.TempC); {
+			case t >= crit:
+				level, limit = "crit", crit
+			case t >= warn:
+				level, limit = "warn", warn
+			}
+			if level != "" {
+				a.RaiseKind(ctx, level, "disk."+d.Dev, "disks:"+d.Dev,
+					fmt.Sprintf("Disco %s a %.0f °C (umbral %d °C)", d.Dev, *d.TempC, limit),
+					"disk_temp", map[string]any{"dev": d.Dev, "temp": int(*d.TempC), "threshold": limit, "disk_kind": d.Kind})
+			}
 		}
 		if !st.NotifySmartChange {
 			continue

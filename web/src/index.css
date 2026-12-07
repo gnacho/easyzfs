@@ -278,6 +278,11 @@ aside.sidebar.collapsed .sideactions a{justify-content:center;padding:9px 0;flex
 .thresh-line .tf label{font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;margin:0}
 .thresh-line .tf input{width:110px}
 .thresh-line .tf input.dirty{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+/* Par aviso/crítico por tipo de disco (#166): dos inputs cortos por clase. */
+.thresh-line .tf-pair{min-width:0}
+.thresh-line .tf-pair .lbl{font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.04em}
+.thresh-line .tf-pair-inputs{display:flex;gap:6px}
+.thresh-line .tf-pair-inputs input{width:64px}
 .thresh-msg{margin-top:10px;font-size:13px;font-weight:600;color:var(--ok)}
 .thresh-line .m-actions{margin-left:auto;display:flex;align-items:center}
 

@@ -112,7 +112,13 @@ export interface Settings {
   lang: Lang;
   cap_warn_pct: number;
   cap_crit_pct: number;
-  disk_temp_c: number;
+  // Umbrales de temperatura por tipo de disco (#166)
+  disk_temp_hdd_warn: number;
+  disk_temp_hdd_crit: number;
+  disk_temp_ssd_warn: number;
+  disk_temp_ssd_crit: number;
+  disk_temp_nvme_warn: number;
+  disk_temp_nvme_crit: number;
   webhook: string;
   notify_scrub_errors: boolean;
   notify_smart_change: boolean;
@@ -504,6 +510,7 @@ export interface CreateDatasetReq {
   pool: string; name: string; type: DatasetType;
   compression: 'lz4' | 'zstd' | 'off';
   atime?: 'on' | 'off' | 'relatime';  // regist. de acceso; relatime recomendado (#106)
+  sharing?: boolean;      // acltype=posixacl + xattr=sa para Samba/NFS (#166)
   quota_bytes: number; volsize_bytes?: number;
   encryption?: boolean;   // cifrado nativo AES-256-GCM (lote D)
   passphrase?: string;    // solo si encryption; viaja en el body, jamás en URL

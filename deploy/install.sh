@@ -36,6 +36,7 @@ readonly APP="easyzfs"
 readonly SCRIPT_VERSION="1.0.0"
 readonly INSTALL_BIN="/usr/local/bin/easyzfs"
 readonly SYSD_HELPER="/usr/local/libexec/easyzfs-sysd"
+readonly HOSTNS_HELPER="/usr/local/libexec/easyzfs-hostns"
 readonly UNIT_PATH="/etc/systemd/system/easyzfs.service"
 readonly SUDOERS_PATH="/etc/sudoers.d/easyzfs"
 readonly ENV_DIR="/etc/easyzfs"
@@ -56,6 +57,8 @@ OPT_ROOT_MODE=0
 OPT_DEMO=0
 OPT_UNINSTALL=0
 OPT_YES=0
+# Auto-update semanal: "" (preguntar; con --yes se activa), 1 (sí), 0 (no).
+OPT_AUTO_UPDATE=""
 DRY_RUN="${DRY_RUN:-0}"
 
 # ---- Estado global rellenado por las funciones de detección ----
@@ -144,6 +147,9 @@ Opciones:
   --port <n>        Puerto de escucha (defecto: 8080)
   --demo            Arranca en modo demo (DEMO=1: datos de muestra, mutaciones 403)
   --root-mode       El servicio corre como root (sin usuario easyzfs ni sudoers)
+  --auto-update     Activa el auto-update semanal sin preguntar
+  --no-auto-update  No instala el auto-update semanal (útil si lo gestiona
+                    otra herramienta, p. ej. ProxMenux)
   --uninstall       Desinstala unit, binario y sudoers (pregunta por los datos)
   --yes, -y         No interactivo: todo por defecto
   --help, -h        Muestra esta ayuda
@@ -204,7 +210,9 @@ _read_line() {
 # confirm "pregunta" [defecto: 0=no, 1=sí] → devuelve 0 (sí) o 1 (no)
 confirm() {
   local text="$1" def="${2:-0}" reply="" hint="s/N"
-  if [ "$OPT_YES" = "1" ]; then return "$def"; fi
+  # OPT_YES devuelve el defecto como código de salida: 0 = sí, 1 = no.
+  # (Antes devolvía $def, así que con --yes un defecto "sí" salía como "no".)
+  if [ "$OPT_YES" = "1" ]; then [ "$def" = "1" ] && return 0 || return 1; fi
   if [ "$USE_WHIPTAIL" = "1" ]; then
     if [ "$def" = "1" ]; then
       whiptail --title "$APP" --yesno "$text" 10 68 --defaultyes
@@ -744,14 +752,17 @@ install_deploy_file() {
   fi
 }
 
-# install_sysd_helper — helper root confinado (edición/migración de tareas del
-# sistema).
+# install_sysd_helper — helpers root confinados: easyzfs-sysd (edición y
+# migración de tareas del sistema) y easyzfs-hostns (zfs/zpool en el namespace
+# del host, para que los datasets creados desde la UI queden montados en el
+# host y no solo dentro del servicio; issue #166).
 install_sysd_helper() {
-  step "Helper de tareas del sistema (easyzfs-sysd)"
+  step "Helpers privilegiados (easyzfs-sysd, easyzfs-hostns)"
   run "${SUDO[@]}" mkdir -p "$(dirname "$SYSD_HELPER")" \
     || die "No se pudo crear $(dirname "$SYSD_HELPER")"
   install_deploy_file easyzfs-sysd "$SYSD_HELPER" 0755
-  ok "Helper instalado en ${SYSD_HELPER}"
+  install_deploy_file easyzfs-hostns "$HOSTNS_HELPER" 0755
+  ok "Helpers instalados en ${SYSD_HELPER} y ${HOSTNS_HELPER}"
 }
 
 # =============================================================================
@@ -796,7 +807,7 @@ write_sudoers() {
   crontab_path="$(command -v crontab 2>/dev/null || echo /usr/bin/crontab)"
   udisksctl_path="$(command -v udisksctl 2>/dev/null || echo /usr/bin/udisksctl)"
   hdparm_path="$(command -v hdparm 2>/dev/null || echo /usr/sbin/hdparm)"
-  content="${SVC_USER} ALL=(root) NOPASSWD: ${zpool_path}, ${zfs_path}, ${smartctl_path}, ${lsblk_path}, ${crontab_path} -l, ${hdparm_path} -y /dev/*, ${udisksctl_path} power-off -b /dev/*, ${SYSD_HELPER}"
+  content="${SVC_USER} ALL=(root) NOPASSWD: ${zpool_path}, ${zfs_path}, ${smartctl_path}, ${lsblk_path}, ${crontab_path} -l, ${hdparm_path} -y /dev/*, ${udisksctl_path} power-off -b /dev/*, ${SYSD_HELPER}, ${HOSTNS_HELPER}"
   if [ "$DRY_RUN" = "1" ]; then
     info "[DRY-RUN] escribiría ${SUDOERS_PATH} (0440) y validaría con visudo -cf:"
     printf '    %s\n' "$content"
@@ -983,7 +994,7 @@ DEMO=1"
     info "[DRY-RUN] escribiría ${ENV_FILE} (modo 0600):"
     printf '    %s\n' "LISTEN_ADDR=:${OPT_PORT}" "DB_PATH=${DATA_DIR}/app.db" \
       "SESSION_SECRET=***" "ADMIN_PASSWORD=***" \
-      "WEBHOOK_SECRET=***"
+      "WEBHOOK_SECRET=***" \
       "VAPID_PUBLIC_KEY=***" "VAPID_PRIVATE_KEY=***" "VAPID_SUBJECT=${vapid_sub}" \
       "$(if [ "$OPT_DEMO" = "1" ]; then echo 'DEMO=1'; fi)"
   else
@@ -1063,8 +1074,22 @@ EOF
   local upd_path="/etc/systemd/system/easyzfs-update.path"
   local upd_svc="/etc/systemd/system/easyzfs-update.service"
   local upd_dir="${DATA_DIR}/update"
+  # Timer semanal (issue #166): con --no-auto-update no se instala, porque otra
+  # herramienta (p. ej. ProxMenux) puede gestionar las actualizaciones. Sin flag
+  # se pregunta; con --yes queda activo como hasta ahora.
+  local want_weekly=1
+  case "$OPT_AUTO_UPDATE" in
+    0) want_weekly=0 ;;
+    1) want_weekly=1 ;;
+    *) confirm "¿Activar el auto-update semanal (comprueba y aplica releases estables 1 vez por semana)?" 1 || want_weekly=0 ;;
+  esac
   if [ "$DRY_RUN" = "1" ]; then
     info "[DRY-RUN] escribiría ${upd_path} y ${upd_svc} (auto-update: ${upd_dir}/.restart-me)"
+    if [ "$want_weekly" = "1" ]; then
+      info "[DRY-RUN] instalaría easyzfs-update-weekly.timer + .service + script"
+    else
+      info "[DRY-RUN] no instalaría el auto-update semanal (--no-auto-update)"
+    fi
   else
     "${SUDO[@]}" mkdir -p "$upd_dir"
     "${SUDO[@]}" chown "${user}:${group}" "$upd_dir"
@@ -1096,8 +1121,11 @@ EOF
     local upd_weekly_svc="/etc/systemd/system/easyzfs-update-weekly.service"
     local upd_weekly_timer="/etc/systemd/system/easyzfs-update-weekly.timer"
     local upd_script="/opt/easyzfs/easyzfs-update-weekly.sh"
-    if [ "$DRY_RUN" = "1" ]; then
-      info "[DRY-RUN] instalaría easyzfs-update-weekly.timer + .service + script"
+    if [ "$want_weekly" = "0" ]; then
+      info "Auto-update semanal desactivado (--no-auto-update)."
+      run "${SUDO[@]}" systemctl disable --now easyzfs-update-weekly.timer 2>/dev/null || true
+      run "${SUDO[@]}" rm -f "$upd_weekly_timer" "$upd_weekly_svc" "$upd_script" /opt/easyzfs/.release-id
+      run "${SUDO[@]}" systemctl daemon-reload || true
     else
       "${SUDO[@]}" mkdir -p /opt/easyzfs
       install_deploy_file easyzfs-update-weekly.sh "$upd_script" 0755
@@ -1259,6 +1287,7 @@ do_uninstall() {
   local backups=("${INSTALL_BIN}".bak-*)
   [ -e "${backups[0]}" ] && { run "${SUDO[@]}" rm -f "${backups[@]}"; ok "Copias del binario anterior eliminadas (${INSTALL_BIN}.bak-*)."; }
   [ -e "$SYSD_HELPER" ] && { run "${SUDO[@]}" rm -f "$SYSD_HELPER"; ok "Helper eliminado: ${SYSD_HELPER}"; }
+  [ -e "$HOSTNS_HELPER" ] && { run "${SUDO[@]}" rm -f "$HOSTNS_HELPER"; ok "Helper eliminado: ${HOSTNS_HELPER}"; }
   [ -e "$SUDOERS_PATH" ] && { run "${SUDO[@]}" rm -f "$SUDOERS_PATH"; ok "Sudoers eliminado: ${SUDOERS_PATH}"; }
 
   if [ -d "$DATA_DIR" ] || [ -d "$ENV_DIR" ]; then
@@ -1296,6 +1325,8 @@ parse_args() {
       --port=*)    OPT_PORT="${1#*=}"; PORT_FROM_FLAG=1; shift ;;
       --demo)      OPT_DEMO=1; shift ;;
       --root-mode) OPT_ROOT_MODE=1; shift ;;
+      --auto-update)    OPT_AUTO_UPDATE=1; shift ;;
+      --no-auto-update) OPT_AUTO_UPDATE=0; shift ;;
       --uninstall) OPT_UNINSTALL=1; shift ;;
       --yes|-y)    OPT_YES=1; shift ;;
       --help|-h)   usage; exit 0 ;;

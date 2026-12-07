@@ -144,6 +144,11 @@ type Disk struct {
 	// Las operaciones destructivas (replace) deben usarlo en vez de Dev:
 	// las letras sdX son inestables entre arranques (issue #65).
 	ByID string `json:"by_id,omitempty"`
+	// Kind clasifica el disco para los umbrales de temperatura: "hdd", "ssd",
+	// "nvme" o "" (desconocido, tratado como HDD). Se deduce del nombre del
+	// dispositivo (nvme), del rotation_rate de smartctl (0 = SSD) y, si SMART
+	// no lo reporta, del flag rotational del kernel (issue #166).
+	Kind string `json:"kind,omitempty"`
 	// TempC es nil (JSON null) cuando no hay lectura (eMMC, USB sin SAT,
 	// smartctl no disponible): "sin dato" no es lo mismo que 0 °C.
 	TempC       *float64 `json:"temp_c"`

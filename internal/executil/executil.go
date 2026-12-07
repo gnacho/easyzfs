@@ -43,6 +43,56 @@ func SudoEnabled() bool { return useSudo }
 // sin privilegios, p.ej. el runner longops con sleep/printf).
 func SetSudoForTest(v bool) { useSudo = v }
 
+// hostnsHelper — helper root que ejecuta zfs/zpool en el namespace de montaje
+// del host (ver deploy/easyzfs-hostns e issue #166).
+const hostnsHelper = "/usr/local/libexec/easyzfs-hostns"
+
+// hostns decide si zfs/zpool pasan por el helper de namespace:
+//   - EASYZFS_HOSTNS=1/true/yes → siempre; =0/false/no → nunca.
+//   - Sin override: solo si el helper está instalado y el proceso corre en un
+//     namespace de montaje distinto del de PID 1. El servicio lleva
+//     ProtectSystem/ProtectHome/PrivateTmp, así que un `zfs create` lanzado
+//     dentro monta el dataset solo en su namespace y el host lo ve
+//     mounted=no (issue #166). Fuera de systemd (tests, ejecución manual como
+//     root) no hay desajuste y el helper no se usa.
+var hostns = detectHostNS()
+
+func detectHostNS() bool {
+	switch v := strings.ToLower(os.Getenv("EASYZFS_HOSTNS")); v {
+	case "1", "true", "yes":
+		return true
+	case "0", "false", "no":
+		return false
+	}
+	if _, err := os.Stat(hostnsHelper); err != nil {
+		return false
+	}
+	init, err1 := os.Readlink("/proc/1/ns/mnt")
+	self, err2 := os.Readlink("/proc/self/ns/mnt")
+	return err1 == nil && err2 == nil && init != self
+}
+
+// HostNSEnabled expone la decisión (logs y tests).
+func HostNSEnabled() bool { return hostns }
+
+// SetHostNSForTest fuerza la decisión de namespace en tests.
+func SetHostNSForTest(v bool) { hostns = v }
+
+// command aplica la política de namespace y de privilegios: zfs/zpool pasan
+// por el helper del host cuando hostns está activo, y todo comando privilegiado
+// se lanza con `sudo -n` cuando el proceso no corre como root.
+func command(name string, args []string) (string, []string) {
+	if hostns && (name == "zfs" || name == "zpool") {
+		args = append([]string{name}, args...)
+		name = hostnsHelper
+	}
+	if useSudo {
+		args = append([]string{"-n", name}, args...)
+		name = "sudo"
+	}
+	return name, args
+}
+
 // RunDirect ejecuta name sin anteponer sudo NUNCA (para comandos que no
 // necesitan root aunque el proceso corra sin privilegios, p. ej.
 // `systemctl list-timers` o `crontab -l` del propio usuario).
@@ -68,10 +118,7 @@ func RunDirect(ctx context.Context, timeout time.Duration, name string, args ...
 // Si el proceso no es root (o EASYZFS_SUDO=1), antepone `sudo -n`.
 func Run(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	orig := name // para mensajes de error legibles
-	if useSudo {
-		args = append([]string{"-n", name}, args...)
-		name = "sudo"
-	}
+	name, args = command(name, args)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, name, args...)
@@ -97,10 +144,7 @@ func Run(ctx context.Context, timeout time.Duration, name string, args ...string
 // exactamente lo contrario de lo que debe hacer un monitor.
 func RunTolerant(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	orig := name
-	if useSudo {
-		args = append([]string{"-n", name}, args...)
-		name = "sudo"
-	}
+	name, args = command(name, args)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, name, args...)
@@ -125,10 +169,7 @@ func RunTolerant(ctx context.Context, timeout time.Duration, name string, args .
 // que Run.
 func RunStdin(ctx context.Context, timeout time.Duration, stdin []byte, name string, args ...string) ([]byte, error) {
 	orig := name
-	if useSudo {
-		args = append([]string{"-n", name}, args...)
-		name = "sudo"
-	}
+	name, args = command(name, args)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, name, args...)
@@ -161,10 +202,7 @@ func Zero(b []byte) {
 // para procesos largos o persistentes (zpool events -f, zfs rewrite…) que no
 // caben en el patrón Run+timeout.
 func NewCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
-	if useSudo {
-		args = append([]string{"-n", name}, args...)
-		name = "sudo"
-	}
+	name, args = command(name, args)
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd

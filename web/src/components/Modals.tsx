@@ -425,6 +425,7 @@ function NewDatasetModal({ vol, onClose }: { vol: boolean; onClose: () => void }
   const [name, setName] = useState('');
   const [comp, setComp] = useState<'lz4' | 'zstd' | 'off'>('lz4');
   const [atime, setAtime] = useState<'on' | 'off' | 'relatime'>('relatime');
+  const [sharing, setSharing] = useState(false);
   const [quota, setQuota] = useState('');
   const [volsize, setVolsize] = useState('');
   const [enc, setEnc] = useState(false);
@@ -444,6 +445,7 @@ function NewDatasetModal({ vol, onClose }: { vol: boolean; onClose: () => void }
         pool, name: name.trim(), type: vol ? 'volume' : 'fs', compression: comp, atime,
         quota_bytes: parseSize(quota), volsize_bytes: vol ? parseSize(volsize) : undefined,
         encryption: enc || undefined, passphrase: enc ? pass1 : undefined,
+        sharing: sharing || undefined,
       });
       refresh(); onClose();
       notify(t('toast_ds_created'), 'ok');
@@ -480,11 +482,17 @@ function NewDatasetModal({ vol, onClose }: { vol: boolean; onClose: () => void }
           <label htmlFor="nd-quota">{t('nds_quota')}</label>
           <input id="nd-quota" placeholder={t('nds_quota_ph')} value={quota} onChange={(e) => setQuota(e.target.value)} />
         </>)}
+        {/* Compartición (issue #166): ACLs POSIX y xattr=sa, necesario para
+            Samba/NFS/Time Machine sobre el dataset. */}
+        <label className="checklabel" style={{ marginTop: 14 }}>
+          <input type="checkbox" checked={sharing} onChange={(e) => setSharing(e.target.checked)} />
+          {t('nds_sharing')}
+        </label>
+        {sharing && <p className="desc" style={{ marginTop: 6 }}>{t('nds_sharing_hint')}</p>}
         <label className="checklabel" style={{ marginTop: 14 }}>
           <input type="checkbox" checked={enc} onChange={(e) => setEnc(e.target.checked)} />
           {t('nds_enc')}
-        </label>
-        {enc && (<>
+        </label>        {enc && (<>
           <p className="desc" style={{ marginTop: 6 }}>{t('nds_enc_hint')}</p>
           <label htmlFor="nd-pass1">{t('nds_pass')}</label>
           <input id="nd-pass1" type="password" value={pass1} onChange={(e) => setPass1(e.target.value)}

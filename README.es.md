@@ -182,7 +182,9 @@ curl -fsSL https://raw.githubusercontent.com/gnacho/easyzfs/main/deploy/install.
 smartmontools si faltan, crea la cuenta de servicio (o modo root con
 `--root-mode`), escribe `/etc/easyzfs/env` y la unit systemd, y verifica el
 arranque. Soporta `--binary`, `--source`, `--port`, `--yes`
-(no interactivo), `--uninstall` y `DRY_RUN=1` para un ensayo sin cambios.
+(no interactivo), `--no-auto-update` (no instala el timer de auto-update
+semanal, útil si otra herramienta gestiona las actualizaciones),
+`--uninstall` y `DRY_RUN=1` para un ensayo sin cambios.
 [Léelo antes de ejecutarlo](deploy/install.sh): es shell plano.
 
 ```bash
@@ -199,6 +201,9 @@ install -d -o easyzfs -g easyzfs /var/lib/easyzfs
 install -m 0644 deploy/easyzfs.service /etc/systemd/system/easyzfs.service
 install -m 0440 -o root -g root deploy/easyzfs.sudoers /etc/sudoers.d/easyzfs
 visudo -cf /etc/sudoers.d/easyzfs   # valida la sintaxis
+# helpers root: tareas del sistema confinadas + zfs/zpool en el namespace del host
+install -d -m 0755 /usr/local/libexec
+install -m 0755 deploy/easyzfs-sysd deploy/easyzfs-hostns /usr/local/libexec/
 
 # /etc/easyzfs/env (chmod 600, root:easyzfs 640):
 #   SESSION_SECRET=<cadena-aleatoria-larga>
@@ -223,7 +228,12 @@ entradas de cron a timers de systemd pasa por un helper root confinado
 (`/usr/local/libexec/easyzfs-sysd`) que solo acepta tres operaciones
 validadas (`cron-set`, `timer-set`, `cron-to-timer`) sobre ficheros en
 whitelist. El servicio nunca tiene escritura libre en `/etc/cron*` ni
-`/etc/systemd`. `executil` decide automáticamente: si el proceso **no**
+`/etc/systemd`. `zfs` y `zpool` se ejecutan a través de
+`/usr/local/libexec/easyzfs-hostns`, un helper que solo acepta esos dos
+comandos y los relanza en el namespace de montaje del host: la unit corre con
+namespace propio (`ProtectSystem=full`, `ProtectHome`, `PrivateTmp`) y, sin
+él, un dataset creado desde la UI queda montado solo dentro del servicio y el
+host lo ve `mounted=no`. `executil` decide automáticamente: si el proceso **no**
 corre como root, antepone `sudo -n` a cada comando; como root los ejecuta
 directamente. Anulable con `EASYZFS_SUDO=0|1` (default: auto). Dos opciones
 de despliegue:

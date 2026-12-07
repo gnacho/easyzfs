@@ -11,6 +11,9 @@
 #               bahia por actividad I/O; el count fijo evita lecturas largas).
 # zpool/zfs/smartctl/lsblk necesitan libertad de argumentos (son la API del
 # almacenamiento); el confinamiento extra vive en easyzfs-sysd y la unit.
+# easyzfs-hostns ejecuta zfs/zpool en el namespace de montaje del host: sin él,
+# los datasets creados desde la UI se montan solo en el namespace del servicio
+# (issue #166). Acepta únicamente esos dos comandos.
 #
 # Los comandos automatizados del colector generan miles de entradas de sudo al
 # dia. EasyZFS ya guarda su propia auditoria en la BD (tabla audit), asi que
@@ -21,4 +24,4 @@ Defaults:easyzfs !pam_session, !log_allowed
 # Instalacion:
 #   install -m 0440 -o root -g root deploy/easyzfs.sudoers /etc/sudoers.d/easyzfs
 #   visudo -cf /etc/sudoers.d/easyzfs    # validar sintaxis antes de recargar
-easyzfs ALL=(root) NOPASSWD: /usr/sbin/zpool, /usr/sbin/zfs, /usr/sbin/smartctl, /usr/bin/lsblk, /usr/bin/crontab -l, /usr/sbin/hdparm -y /dev/*, /usr/bin/udisksctl power-off -b /dev/*, /usr/bin/dd if=/dev/* of=/dev/null bs=1M count=2048, /usr/local/libexec/easyzfs-sysd
+easyzfs ALL=(root) NOPASSWD: /usr/sbin/zpool, /usr/sbin/zfs, /usr/sbin/smartctl, /usr/bin/lsblk, /usr/bin/crontab -l, /usr/sbin/hdparm -y /dev/*, /usr/bin/udisksctl power-off -b /dev/*, /usr/bin/dd if=/dev/* of=/dev/null bs=1M count=2048, /usr/local/libexec/easyzfs-sysd, /usr/local/libexec/easyzfs-hostns

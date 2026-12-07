@@ -186,7 +186,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	cur.Lang = st.Lang
 	cur.CapWarnPct = st.CapWarnPct
 	cur.CapCritPct = st.CapCritPct
-	cur.DiskTempC = st.DiskTempC
+	cur.DiskTempHDDWarn = st.DiskTempHDDWarn
+	cur.DiskTempHDDCrit = st.DiskTempHDDCrit
+	cur.DiskTempSSDWarn = st.DiskTempSSDWarn
+	cur.DiskTempSSDCrit = st.DiskTempSSDCrit
+	cur.DiskTempNVMeWarn = st.DiskTempNVMeWarn
+	cur.DiskTempNVMeCrit = st.DiskTempNVMeCrit
 	cur.Webhook = st.Webhook
 	cur.NotifyScrubErrors = st.NotifyScrubErrors
 	cur.NotifySmartChange = st.NotifySmartChange
@@ -203,7 +208,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // validateSettings — rangos duros (400 en vez de corrección silenciosa):
-// cap_warn_pct/cap_crit_pct en 1-100, warn < crit, disk_temp_c en 20-90.
+// cap_warn_pct/cap_crit_pct en 1-100, warn < crit, y los umbrales de
+// temperatura por tipo de disco en 20-90 con warn < crit.
 // Devuelve "" si todo es válido o el mensaje de error.
 func validateSettings(st settingsBody) string {
 	if st.CapWarnPct < 1 || st.CapWarnPct > 100 {
@@ -215,8 +221,23 @@ func validateSettings(st settingsBody) string {
 	if st.CapWarnPct >= st.CapCritPct {
 		return "cap_warn_pct debe ser menor que cap_crit_pct"
 	}
-	if st.DiskTempC < 20 || st.DiskTempC > 90 {
-		return "disk_temp_c debe estar entre 20 y 90"
+	for _, tc := range []struct {
+		kind       string
+		warn, crit int
+	}{
+		{"hdd", st.DiskTempHDDWarn, st.DiskTempHDDCrit},
+		{"ssd", st.DiskTempSSDWarn, st.DiskTempSSDCrit},
+		{"nvme", st.DiskTempNVMeWarn, st.DiskTempNVMeCrit},
+	} {
+		if tc.warn < 20 || tc.warn > 90 {
+			return "disk_temp_" + tc.kind + "_warn debe estar entre 20 y 90"
+		}
+		if tc.crit < 20 || tc.crit > 90 {
+			return "disk_temp_" + tc.kind + "_crit debe estar entre 20 y 90"
+		}
+		if tc.warn >= tc.crit {
+			return "disk_temp_" + tc.kind + "_warn debe ser menor que disk_temp_" + tc.kind + "_crit"
+		}
 	}
 	return ""
 }
@@ -226,7 +247,12 @@ type settingsBody struct {
 	Lang                string `json:"lang"`
 	CapWarnPct          int    `json:"cap_warn_pct"`
 	CapCritPct          int    `json:"cap_crit_pct"`
-	DiskTempC           int    `json:"disk_temp_c"`
+	DiskTempHDDWarn     int    `json:"disk_temp_hdd_warn"`
+	DiskTempHDDCrit     int    `json:"disk_temp_hdd_crit"`
+	DiskTempSSDWarn     int    `json:"disk_temp_ssd_warn"`
+	DiskTempSSDCrit     int    `json:"disk_temp_ssd_crit"`
+	DiskTempNVMeWarn    int    `json:"disk_temp_nvme_warn"`
+	DiskTempNVMeCrit    int    `json:"disk_temp_nvme_crit"`
 	Webhook             string `json:"webhook"`
 	NotifyScrubErrors   bool   `json:"notify_scrub_errors"`
 	NotifySmartChange   bool   `json:"notify_smart_change"`

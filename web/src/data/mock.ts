@@ -64,7 +64,10 @@ export class MockProvider implements DataProvider {
   };
 
   private settings: Settings = {
-    lang: 'auto', cap_warn_pct: 80, cap_crit_pct: 90, disk_temp_c: 45,
+    lang: 'auto', cap_warn_pct: 80, cap_crit_pct: 90,
+    disk_temp_hdd_warn: 60, disk_temp_hdd_crit: 65,
+    disk_temp_ssd_warn: 70, disk_temp_ssd_crit: 75,
+    disk_temp_nvme_warn: 80, disk_temp_nvme_crit: 85,
     webhook: '', notify_scrub_errors: true, notify_smart_change: true,
     demo_enabled: true,
     backup_enabled: true, backup_freq_hours: 24, backup_retention_days: 3,

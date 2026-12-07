@@ -506,7 +506,7 @@ func vdevArgs(topo string, disks []string) ([]string, error) {
 // el buffer se limpia antes de volver.
 // atime: "" (no tocar, hereda del pool) | "on" | "off" | "relatime" (recomendado).
 func (s *Service) DatasetCreate(ctx context.Context, actor, pool, name, typ, compression string,
-	quota, volsize uint64, encrypted bool, passphrase, atime string) error {
+	quota, volsize uint64, encrypted bool, passphrase, atime string, sharing bool) error {
 	if !rePool.MatchString(pool) || !reDataset.MatchString(name) {
 		return ErrInvalidName
 	}
@@ -532,6 +532,13 @@ func (s *Service) DatasetCreate(ctx context.Context, actor, pool, name, typ, com
 	case "off":
 		args = append(args, "-o", "atime=off")
 	}
+	// acltype=posixacl + xattr=sa: datasets para compartir (Samba, NFS, Time
+	// Machine en contenedor). Con el acltype=off por defecto, un ACL POSIX
+	// falla con Operation not supported y la app que comparte acaba en
+	// chmod 777 (issue #166).
+	if sharing {
+		args = append(args, "-o", "acltype=posixacl", "-o", "xattr=sa")
+	}
 	if quota > 0 {
 		args = append(args, "-o", "quota="+strconv.FormatUint(quota, 10))
 	}
@@ -556,7 +563,7 @@ func (s *Service) DatasetCreate(ctx context.Context, actor, pool, name, typ, com
 	}
 	args = append(args, full)
 	s.audit(ctx, actor, "dataset.create", full, map[string]any{
-		"type": typ, "compression": compression, "atime": atime,
+		"type": typ, "compression": compression, "atime": atime, "sharing": sharing,
 		"quota_bytes": quota, "volsize_bytes": volsize, "encrypted": encrypted, // NUNCA la passphrase
 	}, false)
 	var err error

@@ -31,6 +31,25 @@ interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
 }
 
+// Umbrales de temperatura por tipo de disco (#166). Un único umbral avisaba
+// de NVMe en uso normal y silenciaba HDD calientes.
+type TempField = 'disk_temp_hdd_warn' | 'disk_temp_hdd_crit'
+  | 'disk_temp_ssd_warn' | 'disk_temp_ssd_crit'
+  | 'disk_temp_nvme_warn' | 'disk_temp_nvme_crit';
+const TEMP_CLASSES: { label: I18nKey; warn: TempField; crit: TempField }[] = [
+  { label: 's_temp_hdd', warn: 'disk_temp_hdd_warn', crit: 'disk_temp_hdd_crit' },
+  { label: 's_temp_ssd', warn: 'disk_temp_ssd_warn', crit: 'disk_temp_ssd_crit' },
+  { label: 's_temp_nvme', warn: 'disk_temp_nvme_warn', crit: 'disk_temp_nvme_crit' },
+];
+type ThreshSnapshot = { cap_warn_pct: number; cap_crit_pct: number } & Record<TempField, number>;
+function tempsOf(s: SettingsData): Record<TempField, number> {
+  return {
+    disk_temp_hdd_warn: s.disk_temp_hdd_warn, disk_temp_hdd_crit: s.disk_temp_hdd_crit,
+    disk_temp_ssd_warn: s.disk_temp_ssd_warn, disk_temp_ssd_crit: s.disk_temp_ssd_crit,
+    disk_temp_nvme_warn: s.disk_temp_nvme_warn, disk_temp_nvme_crit: s.disk_temp_nvme_crit,
+  };
+}
+
 function isIOS(): boolean {
   return /iPad|iPhone|iPod/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1002,7 +1021,7 @@ export default function Settings() {
   const [adminPanel, setAdminPanel] = useState<'backup' | 'users' | 'apikeys' | 'channels' | null>(null);
   // Snapshot de los umbrales guardados (para resaltar los campos modificados
   // y limpiar la marca al guardar) + mensaje de feedback local de la tarjeta.
-  const [threshSaved, setThreshSaved] = useState<{ cap_warn_pct: number; cap_crit_pct: number; disk_temp_c: number } | null>(null);
+  const [threshSaved, setThreshSaved] = useState<ThreshSnapshot | null>(null);
   const [threshMsg, setThreshMsg] = useState('');
   const [threshErr, setThreshErr] = useState('');
 
@@ -1020,7 +1039,7 @@ export default function Settings() {
       alive && setSettings(s);
       // Primera carga: lo que viene del servidor es la base de "guardado".
       setThreshSaved((cur) => cur ?? {
-        cap_warn_pct: s.cap_warn_pct, cap_crit_pct: s.cap_crit_pct, disk_temp_c: s.disk_temp_c,
+        cap_warn_pct: s.cap_warn_pct, cap_crit_pct: s.cap_crit_pct, ...tempsOf(s),
       });
     }).catch(() => {});
     getProvider().getVersion().then((v) => alive && setVersion(v)).catch(() => {});
@@ -1062,7 +1081,7 @@ export default function Settings() {
     setThreshMsg(''); setThreshErr('');
     try {
       await getProvider().putSettings(settings);
-      setThreshSaved({ cap_warn_pct: settings.cap_warn_pct, cap_crit_pct: settings.cap_crit_pct, disk_temp_c: settings.disk_temp_c });
+      setThreshSaved({ cap_warn_pct: settings.cap_warn_pct, cap_crit_pct: settings.cap_crit_pct, ...tempsOf(settings) });
       setThreshMsg(t('saved_ok'));
       notify(t('toast_saved'), 'ok');
     } catch (e) { const m = errorMessage(e, t); setThreshErr(m); notify(m, 'err'); }
@@ -1070,15 +1089,18 @@ export default function Settings() {
 
   if (!settings) return <Spinner label={t('loading')} />;
 
-  // Validación de umbrales en cliente: capacidad 1-100 con warn < crit,
-  // temperatura entre 20 y 90 °C. Si no cumple, se avisa inline y se
-  // deshabilita el botón de guardar umbrales.
+  // Validación de umbrales en cliente: capacidad 1-100 con warn < crit, y cada
+  // clase de disco entre 20 y 90 °C con warn < crit. Si no cumple, se avisa
+  // inline y se deshabilita el botón de guardar umbrales.
   const capOk = Number.isInteger(settings.cap_warn_pct) && Number.isInteger(settings.cap_crit_pct)
     && settings.cap_warn_pct >= 1 && settings.cap_warn_pct <= 100
     && settings.cap_crit_pct >= 1 && settings.cap_crit_pct <= 100
     && settings.cap_warn_pct < settings.cap_crit_pct;
-  const tempOk = Number.isInteger(settings.disk_temp_c)
-    && settings.disk_temp_c >= 20 && settings.disk_temp_c <= 90;
+  const tempOk = TEMP_CLASSES.every(({ warn, crit }) => {
+    const w = settings[warn], c = settings[crit];
+    return Number.isInteger(w) && Number.isInteger(c)
+      && w >= 20 && w <= 90 && c >= 20 && c <= 90 && w < c;
+  });
   const threshOk = capOk && tempOk;
 
   const themeOpts: { v: ThemeFamily; label: string }[] = [
@@ -1114,12 +1136,21 @@ export default function Settings() {
                 className={threshSaved && settings.cap_crit_pct !== threshSaved.cap_crit_pct ? 'dirty' : ''}
                 onChange={(e) => { setSettings({ ...settings, cap_crit_pct: +e.target.value }); setThreshMsg(''); }} />
             </div>
-            <div className="tf">
-              <label htmlFor="th-temp">{t('s_temp')}</label>
-              <input id="th-temp" type="number" value={settings.disk_temp_c}
-                className={threshSaved && settings.disk_temp_c !== threshSaved.disk_temp_c ? 'dirty' : ''}
-                onChange={(e) => { setSettings({ ...settings, disk_temp_c: +e.target.value }); setThreshMsg(''); }} />
-            </div>
+            {TEMP_CLASSES.map(({ label, warn, crit }) => (
+              <div className="tf tf-pair" key={label}>
+                <span className="lbl">{t(label)}</span>
+                <div className="tf-pair-inputs">
+                  <input type="number" aria-label={`${t(label)} ${t('s_temp_warn')}`}
+                    title={t('s_temp_warn')} value={settings[warn]}
+                    className={threshSaved && settings[warn] !== threshSaved[warn] ? 'dirty' : ''}
+                    onChange={(e) => { setSettings({ ...settings, [warn]: +e.target.value }); setThreshMsg(''); }} />
+                  <input type="number" aria-label={`${t(label)} ${t('s_temp_crit')}`}
+                    title={t('s_temp_crit')} value={settings[crit]}
+                    className={threshSaved && settings[crit] !== threshSaved[crit] ? 'dirty' : ''}
+                    onChange={(e) => { setSettings({ ...settings, [crit]: +e.target.value }); setThreshMsg(''); }} />
+                </div>
+              </div>
+            ))}
             {!threshOk && <p className="form-err" role="alert">{t('s_thresh_invalid')}</p>}
             <div className="m-actions">
               <button className="btn primary" disabled={!threshOk} onClick={() => { void saveThresh(); }}>{t('save')}</button>
