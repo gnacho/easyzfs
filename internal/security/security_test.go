@@ -66,3 +66,56 @@ func TestCSPConGCOrigin(t *testing.T) {
 		t.Errorf("CSP base rota: %q", csp)
 	}
 }
+
+// TestEmbedOrigin (#172): con EASYZFS_EMBED_ORIGIN la CSP lleva frame-ancestors
+// para esos orígenes y no se envía X-Frame-Options (DENY impediría el embebido
+// aunque la CSP lo permita). Sin la variable, o con un valor que no es una
+// lista de orígenes http(s) válidos, el embebido se sigue denegando.
+func TestEmbedOrigin(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		want  string // sufijo esperado de la CSP, "" = sin frame-ancestors
+	}{
+		{"sin variable", "", ""},
+		{"un origen", "https://panel.example", " frame-ancestors https://panel.example"},
+		{"origen con puerto", "http://nas.local:8080", " frame-ancestors http://nas.local:8080"},
+		{"varios orígenes", "https://a.example https://b.example", " frame-ancestors https://a.example https://b.example"},
+		{"sin esquema", "panel.example", ""},
+		{"con ruta", "https://panel.example/app", ""},
+		{"esquema distinto de http(s)", "ftp://panel.example", ""},
+		{"con usuario", "https://user@panel.example", ""},
+		{"un origen inválido entre varios", "https://a.example b.example", ""},
+		{"caracteres ajenos al host", "https://a.example;script-src-evil", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("EASYZFS_EMBED_ORIGIN", c.value)
+			h := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+
+			csp := rec.Header().Get("Content-Security-Policy")
+			if !strings.Contains(csp, "default-src 'self'") {
+				t.Errorf("CSP base rota: %q", csp)
+			}
+			if c.want == "" {
+				if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+					t.Errorf("X-Frame-Options = %q, quiero DENY", got)
+				}
+				if strings.Contains(csp, "frame-ancestors") {
+					t.Errorf("CSP con frame-ancestors sin origen válido: %q", csp)
+				}
+				return
+			}
+			if got := rec.Header().Get("X-Frame-Options"); got != "" {
+				t.Errorf("X-Frame-Options = %q, quiero que no se envíe", got)
+			}
+			if !strings.HasSuffix(csp, c.want) {
+				t.Errorf("CSP = %q\nesperaba que terminase en %q", csp, c.want)
+			}
+		})
+	}
+}

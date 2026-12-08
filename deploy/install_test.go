@@ -75,6 +75,40 @@ type host struct {
 	// hostnameBroken sustituye `hostname` por uno que falla con -I (#170) y
 	// deja el resto del PATH del equipo, porque summary usa cat.
 	hostnameBroken bool
+
+	// envWrite ejecuta configure_env de verdad (sin DRY-RUN) escribiendo el
+	// fichero de entorno en el directorio temporal. envExisting es el contenido
+	// previo de ese fichero (vacío = instalación nueva).
+	envWrite    bool
+	envExisting string
+}
+
+// fakeOpenSSL evita depender del openssl del equipo en los tests.
+const fakeOpenSSL = `#!/usr/bin/env bash
+case "$2" in
+  -hex) printf '%064d\n' 0 ;;
+  *) printf 'AAAAAAAAAAAAAAAAAAAAAAAA\n' ;;
+esac
+`
+
+// envFileSection devuelve lo que el instalador escribió en el fichero de entorno.
+func envFileSection(t *testing.T, out string) string {
+	t.Helper()
+	const marker = "=== ENV FILE ===\n"
+	i := strings.Index(out, marker)
+	if i == -1 {
+		t.Fatalf("el arnés no imprimió el fichero de entorno:\n%s", out)
+	}
+	return out[i+len(marker):]
+}
+
+func hasLine(text, line string) bool {
+	for _, l := range strings.Split(text, "\n") {
+		if l == line {
+			return true
+		}
+	}
+	return false
 }
 
 // runInstaller extrae las funciones de install.sh, las corre sobre el host
@@ -88,7 +122,8 @@ func runInstaller(t *testing.T, mode string, h host) string {
 	funcs := extractFuncs(t, string(src),
 		"step", "info", "ok", "warn", "run", "write_root_file",
 		"was_installed", "weekly_update_state", "want_weekly_update",
-		"confirm", "_prompt_out", "_read_line", "write_unit", "summary")
+		"confirm", "_prompt_out", "_read_line", "write_unit", "summary",
+		"die", "configure_env", "random_password", "prompt_password")
 	// Las funciones reales se instalan con otro nombre para envolverlas sin
 	// recursión: un envoltorio que llamase a `confirm` se llamaría a sí mismo.
 	// Se cuentan los prompts mostrados (no las llamadas a `confirm`): con --yes
@@ -109,6 +144,11 @@ func runInstaller(t *testing.T, mode string, h host) string {
 	}
 	if h.timerFile {
 		if err := os.WriteFile(filepath.Join(work, "weekly.timer"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.envExisting != "" {
+		if err := os.WriteFile(filepath.Join(work, "env"), []byte(h.envExisting), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -138,7 +178,7 @@ ENV_FILE="$T/env"
 DATA_DIR="$T/data"
 WEEKLY_TIMER="easyzfs-update-weekly.timer"
 WEEKLY_TIMER_FILE="$T/weekly.timer"
-DRY_RUN=1
+DRY_RUN="${DRY_RUN:-1}"
 SUDO=()
 OPT_ROOT_MODE=0
 OPT_AUTO_UPDATE="${OPT_AUTO_UPDATE:-}"
@@ -148,11 +188,14 @@ APP="easyzfs"
 GENERATED_ADMIN=""
 OPT_DEMO=0
 OPT_PORT="8080"
+PORT_FROM_FLAG=0
 INSTALLED_RELEASE=""
 C_RESET=""; C_BOLD=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_BLUE=""; C_CYAN=""; C_GRAY=""
 ` + funcs + `
 # Sin terminal de control: los prompts van a stderr y la respuesta sale de stdin.
 tty_ok() { return 1; }
+# El puerto del ensayo se considera libre: el test no abre sockets.
+port_in_use() { return 1; }
 _prompt_out() { prompts=$((prompts + 1)); _prompt_out_impl "$@"; }
 confirm() { confirm_impl "$@"; }
 prompts=0
@@ -169,6 +212,11 @@ case "$2" in
     ;;
   summary)
     summary
+    ;;
+  configure_env)
+    configure_env
+    echo "=== ENV FILE ==="
+    cat "$ENV_FILE"
     ;;
 esac
 `
@@ -188,12 +236,23 @@ esac
 		}
 		path = binDir + string(os.PathListSeparator) + os.Getenv("PATH")
 	}
+	dryRun := "1"
+	if h.envWrite {
+		fake := filepath.Join(binDir, "openssl")
+		if err := os.WriteFile(fake, []byte(fakeOpenSSL), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path = binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+		dryRun = "0"
+		yes = "1"
+	}
 	cmd := exec.Command("bash", pathScript, work, mode)
 	// El PATH propio se añade al final: Go usa el último valor de cada clave.
 	cmd.Env = append(os.Environ(),
 		"OPT_AUTO_UPDATE="+h.autoUpdate,
 		"OPT_YES="+yes,
 		"FAKE_IS_ENABLED="+h.enabled,
+		"DRY_RUN="+dryRun,
 		"PATH="+path,
 	)
 	cmd.Stdin = strings.NewReader(h.reply)
@@ -292,5 +351,31 @@ func TestSummarySurvivesHostnameFailure(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("falta %q en el resumen:\n%s", want, out)
 		}
+	}
+}
+
+// TestConfigureEnvKeepsEmbedOrigin (#172): el instalador reescribe el fichero
+// de entorno y debe conservar el origen de embebido que ya hubiera en él. Una
+// instalación nueva no lo añade.
+func TestConfigureEnvKeepsEmbedOrigin(t *testing.T) {
+	existing := "LISTEN_ADDR=:8080\n" +
+		"SESSION_SECRET=keep-this-secret\n" +
+		"ADMIN_PASSWORD=keep-this-password\n" +
+		"EASYZFS_EMBED_ORIGIN=https://panel.example\n"
+	env := envFileSection(t, runInstaller(t, "configure_env", host{envWrite: true, envExisting: existing}))
+	for _, want := range []string{
+		"LISTEN_ADDR=:8080",
+		"SESSION_SECRET=keep-this-secret",
+		"ADMIN_PASSWORD=keep-this-password",
+		"EASYZFS_EMBED_ORIGIN=https://panel.example",
+	} {
+		if !hasLine(env, want) {
+			t.Errorf("falta la línea %q en el fichero de entorno reescrito:\n%s", want, env)
+		}
+	}
+
+	env = envFileSection(t, runInstaller(t, "configure_env", host{envWrite: true}))
+	if strings.Contains(env, "EASYZFS_EMBED_ORIGIN") {
+		t.Errorf("una instalación nueva no debe añadir el origen de embebido:\n%s", env)
 	}
 }
