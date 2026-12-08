@@ -91,6 +91,18 @@ case "$2" in
 esac
 `
 
+// fakeInstall sustituye a `install` (coreutils): copia stdin al destino.
+// El arnés no debe depender del install del sistema ni de cómo trate /dev/stdin.
+const fakeInstall = `#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m|-o|-g) shift 2 ;;
+    *) break ;;
+  esac
+done
+cat > "$2"
+`
+
 // envFileSection devuelve lo que el instalador escribió en el fichero de entorno.
 func envFileSection(t *testing.T, out string) string {
 	t.Helper()
@@ -169,7 +181,6 @@ func runInstaller(t *testing.T, mode string, h host) string {
 	}
 
 	script := `set -euo pipefail
-set -x
 T="$1"
 SVC_USER="easyzfs"
 INSTALL_BIN="$T/prev/bin"
@@ -215,14 +226,7 @@ case "$2" in
     summary
     ;;
   configure_env)
-    if ! configure_env; then
-      echo "=== DIAG FALLO ==="
-      echo "path=${PATH}"
-      command -v install || echo "install no encontrado"
-      ls -l "$(command -v install)" 2>&1 || true
-      install --version 2>&1 | head -1 || true
-      exit 1
-    fi
+    configure_env
     echo "=== ENV FILE ==="
     cat "$ENV_FILE"
     ;;
@@ -246,9 +250,10 @@ esac
 	}
 	dryRun := "1"
 	if h.envWrite {
-		fake := filepath.Join(binDir, "openssl")
-		if err := os.WriteFile(fake, []byte(fakeOpenSSL), 0o755); err != nil {
-			t.Fatal(err)
+		for name, body := range map[string]string{"openssl": fakeOpenSSL, "install": fakeInstall} {
+			if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 		path = binDir + string(os.PathListSeparator) + os.Getenv("PATH")
 		dryRun = "0"
