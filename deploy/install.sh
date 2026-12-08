@@ -1258,7 +1258,10 @@ verify_service() {
 
 summary() {
   local ip=""
-  ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  # Mejor esfuerzo: `hostname -I` no existe en todas las implementaciones
+  # (uutils, en Arch, lo rechaza con código 64) y con set -e y pipefail cortaba
+  # el instalador después de una instalación correcta (issue #170).
+  ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
   ip="${ip:-127.0.0.1}"
   step "Instalación completada"
   cat <<EOF

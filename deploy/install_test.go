@@ -56,6 +56,12 @@ case "$1" in
 esac
 `
 
+// fakeHostname emula un `hostname` sin la opción -I (uutils, Arch Linux).
+const fakeHostname = `#!/usr/bin/env bash
+echo "hostname: invalid option -- 'I'" >&2
+exit 64
+`
+
 // host simula el estado del host antes de que corra el instalador.
 type host struct {
 	prev       string // "" = instalación nueva, "bin" o "unit" = ya instalado
@@ -65,6 +71,10 @@ type host struct {
 	enabled    string // salida de systemctl is-enabled
 	timerFile  bool   // fichero de la unit presente (solo se mira sin systemctl)
 	reply      string // respuesta del usuario por stdin
+
+	// hostnameBroken sustituye `hostname` por uno que falla con -I (#170) y
+	// deja el resto del PATH del equipo, porque summary usa cat.
+	hostnameBroken bool
 }
 
 // runInstaller extrae las funciones de install.sh, las corre sobre el host
@@ -78,7 +88,7 @@ func runInstaller(t *testing.T, mode string, h host) string {
 	funcs := extractFuncs(t, string(src),
 		"step", "info", "ok", "warn", "run", "write_root_file",
 		"was_installed", "weekly_update_state", "want_weekly_update",
-		"confirm", "_prompt_out", "_read_line", "write_unit")
+		"confirm", "_prompt_out", "_read_line", "write_unit", "summary")
 	// Las funciones reales se instalan con otro nombre para envolverlas sin
 	// recursión: un envoltorio que llamase a `confirm` se llamaría a sí mismo.
 	// Se cuentan los prompts mostrados (no las llamadas a `confirm`): con --yes
@@ -137,6 +147,7 @@ USE_WHIPTAIL=0
 APP="easyzfs"
 GENERATED_ADMIN=""
 OPT_DEMO=0
+OPT_PORT="8080"
 INSTALLED_RELEASE=""
 C_RESET=""; C_BOLD=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_BLUE=""; C_CYAN=""; C_GRAY=""
 ` + funcs + `
@@ -156,6 +167,9 @@ case "$2" in
   write_unit)
     write_unit
     ;;
+  summary)
+    summary
+    ;;
 esac
 `
 	pathScript := filepath.Join(dir, "script.sh")
@@ -166,6 +180,13 @@ esac
 	yes := "0"
 	if h.yes {
 		yes = "1"
+	}
+	if h.hostnameBroken {
+		fake := filepath.Join(binDir, "hostname")
+		if err := os.WriteFile(fake, []byte(fakeHostname), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path = binDir + string(os.PathListSeparator) + os.Getenv("PATH")
 	}
 	cmd := exec.Command("bash", pathScript, work, mode)
 	// El PATH propio se añade al final: Go usa el último valor de cada clave.
@@ -262,5 +283,14 @@ func TestWriteUnitDryRunReportsWeeklyDecision(t *testing.T) {
 				t.Errorf("no esperaba %q en la salida del DRY-RUN:\n%s", c.notWantSub, out)
 			}
 		})
+	}
+}
+
+func TestSummarySurvivesHostnameFailure(t *testing.T) {
+	out := runInstaller(t, "summary", host{hostnameBroken: true})
+	for _, want := range []string{"Instalación completada", "URL:      http://127.0.0.1:8080"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("falta %q en el resumen:\n%s", want, out)
+		}
 	}
 }
