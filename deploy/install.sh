@@ -43,6 +43,9 @@ readonly ENV_DIR="/etc/easyzfs"
 readonly ENV_FILE="${ENV_DIR}/env"
 readonly DATA_DIR="/var/lib/easyzfs"
 readonly SVC_USER="easyzfs"
+# Timer de auto-update semanal que instala este script (issue #169).
+readonly WEEKLY_TIMER="easyzfs-update-weekly.timer"
+readonly WEEKLY_TIMER_FILE="/etc/systemd/system/${WEEKLY_TIMER}"
 
 # URL oficial de releases (one-liner curl|bash). {arch} = x86_64|aarch64.
 readonly DEFAULT_RELEASE_URL="https://github.com/gnacho/easyzfs/releases/latest/download/easyzfs-linux-{arch}"
@@ -57,7 +60,8 @@ OPT_ROOT_MODE=0
 OPT_DEMO=0
 OPT_UNINSTALL=0
 OPT_YES=0
-# Auto-update semanal: "" (preguntar; con --yes se activa), 1 (sí), 0 (no).
+# Auto-update semanal: "" (sin flag: instalación nueva pregunta y con --yes se
+# activa; reinstalación conserva el estado del host), 1 (sí), 0 (no).
 OPT_AUTO_UPDATE=""
 DRY_RUN="${DRY_RUN:-0}"
 
@@ -71,6 +75,7 @@ SUDO=()
 BIN_MODE=""
 INSTALLED_RELEASE=""   # tag de la release instalada (vacío si no se conoce)
 GENERATED_ADMIN=""
+PREV_INSTALLED=0       # ¿ya había una instalación antes de esta ejecución? (lo decide main)
 
 # ---- Colores (solo si stdout es un TTY; NO_COLOR los desactiva) ----
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -150,6 +155,9 @@ Opciones:
   --auto-update     Activa el auto-update semanal sin preguntar
   --no-auto-update  No instala el auto-update semanal (útil si lo gestiona
                     otra herramienta, p. ej. ProxMenux)
+                    Sin ninguno de los dos flags: en una instalación nueva se
+                    pregunta (con --yes, activado) y al reinstalar se conserva
+                    el estado que ya tenga el host
   --uninstall       Desinstala unit, binario y sudoers (pregunta por los datos)
   --yes, -y         No interactivo: todo por defecto
   --help, -h        Muestra esta ayuda
@@ -1009,6 +1017,41 @@ DEMO=1"
   fi
 }
 
+# was_installed - ¿había una instalación antes de esta ejecución? main lo
+# consulta al empezar, antes de tocar nada.
+was_installed() { [ -e "$INSTALL_BIN" ] || [ -e "$UNIT_PATH" ]; }
+
+# weekly_update_state - 0 si el auto-update semanal está activado en este host,
+# 1 si no. La fuente de verdad es systemd (is-enabled); si systemctl no
+# responde, se mira si existe el fichero de la unit.
+weekly_update_state() {
+  local st=""
+  if command -v systemctl >/dev/null 2>&1; then
+    st="$(systemctl is-enabled "$WEEKLY_TIMER" 2>/dev/null)" || true
+    case "$st" in
+      enabled|enabled-runtime) return 0 ;;
+      disabled|masked|not-found) return 1 ;;
+    esac
+  fi
+  [ -e "$WEEKLY_TIMER_FILE" ]
+}
+
+# want_weekly_update - decide si esta ejecución deja instalado el timer
+# semanal (issue #169): un flag explícito manda; sin flag, una instalación
+# nueva pregunta (con --yes se activa) y una reinstalación conserva el estado
+# del host sin preguntar.
+want_weekly_update() {
+  case "$OPT_AUTO_UPDATE" in
+    0) return 1 ;;
+    1) return 0 ;;
+  esac
+  if [ "$PREV_INSTALLED" = "1" ]; then
+    weekly_update_state
+    return $?
+  fi
+  confirm "¿Activar el auto-update semanal (comprueba y aplica releases estables 1 vez por semana)?" 1
+}
+
 # write_unit — unit basada en deploy/easyzfs.service del repo, con el usuario elegido.
 write_unit() {
   step "Servicio systemd"
@@ -1076,19 +1119,21 @@ EOF
   local upd_dir="${DATA_DIR}/update"
   # Timer semanal (issue #166): con --no-auto-update no se instala, porque otra
   # herramienta (p. ej. ProxMenux) puede gestionar las actualizaciones. Sin flag
-  # se pregunta; con --yes queda activo como hasta ahora.
-  local want_weekly=1
+  # se pregunta en una instalación nueva (con --yes queda activo) y al reinstalar
+  # se conserva el estado del host (issue #169).
+  local want_weekly=0 weekly_reason="instalación nueva"
+  if want_weekly_update; then want_weekly=1; fi
   case "$OPT_AUTO_UPDATE" in
-    0) want_weekly=0 ;;
-    1) want_weekly=1 ;;
-    *) confirm "¿Activar el auto-update semanal (comprueba y aplica releases estables 1 vez por semana)?" 1 || want_weekly=0 ;;
+    1) weekly_reason="--auto-update" ;;
+    0) weekly_reason="--no-auto-update" ;;
+    *) if [ "$PREV_INSTALLED" = "1" ]; then weekly_reason="se conserva el estado actual"; fi ;;
   esac
   if [ "$DRY_RUN" = "1" ]; then
     info "[DRY-RUN] escribiría ${upd_path} y ${upd_svc} (auto-update: ${upd_dir}/.restart-me)"
     if [ "$want_weekly" = "1" ]; then
-      info "[DRY-RUN] instalaría easyzfs-update-weekly.timer + .service + script"
+      info "[DRY-RUN] instalaría easyzfs-update-weekly.timer + .service + script (${weekly_reason})"
     else
-      info "[DRY-RUN] no instalaría el auto-update semanal (--no-auto-update)"
+      info "[DRY-RUN] no instalaría el auto-update semanal (${weekly_reason})"
     fi
   else
     "${SUDO[@]}" mkdir -p "$upd_dir"
@@ -1122,7 +1167,7 @@ EOF
     local upd_weekly_timer="/etc/systemd/system/easyzfs-update-weekly.timer"
     local upd_script="/opt/easyzfs/easyzfs-update-weekly.sh"
     if [ "$want_weekly" = "0" ]; then
-      info "Auto-update semanal desactivado (--no-auto-update)."
+      info "Auto-update semanal desactivado (${weekly_reason})."
       run "${SUDO[@]}" systemctl disable --now easyzfs-update-weekly.timer 2>/dev/null || true
       run "${SUDO[@]}" rm -f "$upd_weekly_timer" "$upd_weekly_svc" "$upd_script" /opt/easyzfs/.release-id
       run "${SUDO[@]}" systemctl daemon-reload || true
@@ -1165,6 +1210,9 @@ EOF
       run "${SUDO[@]}" systemctl daemon-reload
       run "${SUDO[@]}" systemctl enable --now easyzfs-update-weekly.timer
       ok "Auto-update semanal: easyzfs-update-weekly.timer activo (comprueba y aplica releases estables 1 vez/semana)."
+    fi
+    if [ "$OPT_AUTO_UPDATE" = "" ] && [ "$PREV_INSTALLED" = "1" ]; then
+      info "El auto-update semanal conserva el estado que ya tenía el host. Para cambiarlo, reinstala con --auto-update o --no-auto-update."
     fi
   fi
 }
@@ -1210,7 +1258,10 @@ verify_service() {
 
 summary() {
   local ip=""
-  ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  # Mejor esfuerzo: `hostname -I` no existe en todas las implementaciones
+  # (uutils, en Arch, lo rechaza con código 64) y con set -e y pipefail cortaba
+  # el instalador después de una instalación correcta (issue #170).
+  ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
   ip="${ip:-127.0.0.1}"
   step "Instalación completada"
   cat <<EOF
@@ -1337,6 +1388,9 @@ parse_args() {
 
 main() {
   parse_args "$@"
+  # Estado previo del host: se lee antes de tocar nada y decide si el
+  # auto-update semanal se conserva al reinstalar (issue #169).
+  if was_installed; then PREV_INSTALLED=1; fi
   banner
   setup_ui
   if [ "$DRY_RUN" = "1" ]; then

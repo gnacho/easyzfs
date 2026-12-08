@@ -124,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("POST /api/login/2fa", s.login2FA)
 	// Público (sin sesión): el login consulta si el modo demo está habilitado.
 	root.HandleFunc("GET /api/public/demo", s.publicDemo)
+	// Público (sin sesión): versión instalada, para paneles externos (ProxMenux).
+	root.HandleFunc("GET /api/public/version", s.publicVersion)
 
 	a := http.NewServeMux()
 	// sesión
