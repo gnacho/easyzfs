@@ -297,6 +297,8 @@ El servicio lee `/etc/easyzfs/env`:
 
 Reinicia tras cambios: `sudo systemctl restart easyzfs`.
 
+Cuando `deploy/install.sh` se ejecuta otra vez sobre una instalación existente reescribe el fichero con las variables que gestiona (dirección de escucha, base de datos, secretos, claves VAPID y `DEMO`) y deja el resto como estaban, así que los ajustes opcionales añadidos a mano, como `COOKIE_SECURE`, `EASYZFS_MCP_ENABLED` o `EASYZFS_EMBED_ORIGIN`, sobreviven a una reinstalación.
+
 ### Embeber la interfaz web en otro panel
 
 Define `EASYZFS_EMBED_ORIGIN` con el origen de la página que embebe EasyZFS (un origen, o varios separados por espacios, por ejemplo `https://panel.example.com:8443`). Las respuestas pasan a llevar `frame-ancestors` para esos orígenes y dejan de enviar `X-Frame-Options`, así que la interfaz se puede embeber desde esos orígenes y solo desde esos. Sin la variable, el embebido sigue denegado.

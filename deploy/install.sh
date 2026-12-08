@@ -863,7 +863,6 @@ configure_env() {
   # Reutilizar secretos y puerto existentes (idempotencia en reinstalaciones)
   local existing_secret="" existing_admin="" existing_port=""
   local existing_vapid_pub="" existing_vapid_priv="" existing_vapid_sub=""
-  local existing_embed=""
   if [ "$DRY_RUN" != "1" ] && [ -r "$ENV_FILE" ]; then
     existing_secret="$(sed -n 's/^SESSION_SECRET=//p' "$ENV_FILE" | head -1)"
     existing_admin="$(sed -n 's/^ADMIN_PASSWORD=//p' "$ENV_FILE" | head -1)"
@@ -872,8 +871,6 @@ configure_env() {
     existing_vapid_priv="$(sed -n 's/^VAPID_PRIVATE_KEY=//p' "$ENV_FILE" | head -1)"
     existing_vapid_sub="$(sed -n 's/^VAPID_SUBJECT=//p' "$ENV_FILE" | head -1)"
     existing_webhook="$(sed -n 's/^WEBHOOK_SECRET=//p' "$ENV_FILE" | head -1)"
-    # Origen al que se permite embeber la interfaz (issue #172): se conserva.
-    existing_embed="$(sed -n 's/^EASYZFS_EMBED_ORIGIN=//p' "$ENV_FILE" | head -1)"
   fi
   # Prioridad del puerto: --port > puerto del env existente > defecto (8080)
   if [ "$PORT_FROM_FLAG" = "0" ] && [ -n "$existing_port" ]; then
@@ -1000,9 +997,20 @@ VAPID_SUBJECT=${vapid_sub}"
     env_content+="
 DEMO=1"
   fi
-  if [ -n "$existing_embed" ]; then
-    env_content+="
-EASYZFS_EMBED_ORIGIN=${existing_embed}"
+
+  # Variables opcionales que el instalador no gestiona (COOKIE_SECURE,
+  # EASYZFS_*, RETENTION_DAYS, ...): se conservan tal cual al reinstalar
+  # (issue #173). Las claves que el instalador escribe arriba se sustituyen por
+  # su valor nuevo y los comentarios del fichero anterior no se copian.
+  local managed_re='^(LISTEN_ADDR|DB_PATH|SESSION_SECRET|ADMIN_PASSWORD|WEBHOOK_SECRET|VAPID_PUBLIC_KEY|VAPID_PRIVATE_KEY|VAPID_SUBJECT|DEMO)='
+  local kept=0 line=""
+  if [ "$DRY_RUN" != "1" ] && [ -r "$ENV_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in ''|'#'*) continue ;; esac
+      if printf '%s' "$line" | grep -Eq "$managed_re"; then continue; fi
+      env_content+=$'\n'"${line}"
+      kept=$((kept + 1))
+    done < "$ENV_FILE"
   fi
 
   if [ "$DRY_RUN" = "1" ]; then
@@ -1016,6 +1024,9 @@ EASYZFS_EMBED_ORIGIN=${existing_embed}"
     printf '%s\n' "$env_content" | write_root_file "$ENV_FILE" 0600
   fi
   ok "Configuración escrita en ${ENV_FILE} (modo 600)."
+  if [ "$kept" -gt 0 ]; then
+    info "Se conservan ${kept} variables opcionales que ya estaban en ${ENV_FILE}."
+  fi
   if [ "$OPT_DEMO" = "1" ]; then
     info "MODO DEMO activado (DEMO=1): datos de muestra; las mutaciones responden 403 demo_mode."
     info "Para pasar a producción: quita DEMO=1 de ${ENV_FILE} y reinicia el servicio."
