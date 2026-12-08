@@ -863,6 +863,7 @@ configure_env() {
   # Reutilizar secretos y puerto existentes (idempotencia en reinstalaciones)
   local existing_secret="" existing_admin="" existing_port=""
   local existing_vapid_pub="" existing_vapid_priv="" existing_vapid_sub=""
+  local existing_embed=""
   if [ "$DRY_RUN" != "1" ] && [ -r "$ENV_FILE" ]; then
     existing_secret="$(sed -n 's/^SESSION_SECRET=//p' "$ENV_FILE" | head -1)"
     existing_admin="$(sed -n 's/^ADMIN_PASSWORD=//p' "$ENV_FILE" | head -1)"
@@ -871,6 +872,8 @@ configure_env() {
     existing_vapid_priv="$(sed -n 's/^VAPID_PRIVATE_KEY=//p' "$ENV_FILE" | head -1)"
     existing_vapid_sub="$(sed -n 's/^VAPID_SUBJECT=//p' "$ENV_FILE" | head -1)"
     existing_webhook="$(sed -n 's/^WEBHOOK_SECRET=//p' "$ENV_FILE" | head -1)"
+    # Origen al que se permite embeber la interfaz (issue #172): se conserva.
+    existing_embed="$(sed -n 's/^EASYZFS_EMBED_ORIGIN=//p' "$ENV_FILE" | head -1)"
   fi
   # Prioridad del puerto: --port > puerto del env existente > defecto (8080)
   if [ "$PORT_FROM_FLAG" = "0" ] && [ -n "$existing_port" ]; then
@@ -997,6 +1000,10 @@ VAPID_SUBJECT=${vapid_sub}"
     env_content+="
 DEMO=1"
   fi
+  if [ -n "$existing_embed" ]; then
+    env_content+="
+EASYZFS_EMBED_ORIGIN=${existing_embed}"
+  fi
 
   if [ "$DRY_RUN" = "1" ]; then
     info "[DRY-RUN] escribiría ${ENV_FILE} (modo 0600):"
@@ -1013,7 +1020,7 @@ DEMO=1"
     info "MODO DEMO activado (DEMO=1): datos de muestra; las mutaciones responden 403 demo_mode."
     info "Para pasar a producción: quita DEMO=1 de ${ENV_FILE} y reinicia el servicio."
   else
-    info "Opcionales que puedes añadir: COOKIE_SECURE=1 (tras proxy TLS), RETENTION_DAYS=30, EASYZFS_ZPOOL_INTERVAL=10 (segundos con UI abierta), EASYZFS_ZPOOL_ALERT_INTERVAL=60 (heartbeat cerrada), EASYZFS_ZPOOL_IDLE_INTERVAL=300 (full collect cerrada), EASYZFS_MCP_ENABLED=1 (endpoint MCP para asistentes de IA; crea una API key de solo lectura en Ajustes), EASYZFS_MCP_RATE_PER_MIN=60, DEMO=1, MOCK=1."
+    info "Opcionales que puedes añadir: COOKIE_SECURE=1 (tras proxy TLS), RETENTION_DAYS=30, EASYZFS_ZPOOL_INTERVAL=10 (segundos con UI abierta), EASYZFS_ZPOOL_ALERT_INTERVAL=60 (heartbeat cerrada), EASYZFS_ZPOOL_IDLE_INTERVAL=300 (full collect cerrada), EASYZFS_MCP_ENABLED=1 (endpoint MCP para asistentes de IA; crea una API key de solo lectura en Ajustes), EASYZFS_MCP_RATE_PER_MIN=60, EASYZFS_EMBED_ORIGIN=https://panel.example (origen al que se permite embeber la interfaz en un iframe), DEMO=1, MOCK=1."
   fi
 }
 

@@ -279,6 +279,7 @@ The service reads `/etc/easyzfs/env`:
 | `EASYZFS_MCP_ENABLED` | - | `1` = MCP endpoint for AI assistants at `/mcp` |
 | `EASYZFS_MCP_RATE_PER_MIN` | `60` | Per-IP rate limit for `/mcp` requests |
 | `EASYZFS_SUDO` | auto | `1`/`0` forces or disables `sudo -n` on zpool/zfs/smartctl/lsblk/crontab |
+| `EASYZFS_EMBED_ORIGIN` | - | Origin (or several, separated by spaces) allowed to embed the web UI in an iframe. When set, `frame-ancestors` is sent for those origins and `X-Frame-Options` is not. Unset: embedding is denied. See "Embedding the web UI in another panel" |
 | `RETENTION_DAYS` | `30` | Series retention (daily purge 03:30) |
 | `EASYZFS_ZPOOL_INTERVAL` | `10` | Full collection interval (seconds) while the web UI is open |
 | `EASYZFS_ZPOOL_ALERT_INTERVAL` | `60` | Health/alert heartbeat interval (seconds) while the UI is closed |
@@ -288,6 +289,12 @@ The service reads `/etc/easyzfs/env`:
 | `VAPID_SUBJECT` | `mailto:easyzfs@localhost` | VAPID contact (`mailto:`, required by Safari) |
 
 Restart after changes: `sudo systemctl restart easyzfs`.
+
+### Embedding the web UI in another panel
+
+Set `EASYZFS_EMBED_ORIGIN` to the origin of the page that embeds EasyZFS (one origin, or several separated by spaces, for example `https://panel.example.com:8443`). Responses then carry `frame-ancestors` for those origins and drop `X-Frame-Options`, so the interface can be embedded from those origins and only from those. Without the variable, embedding stays denied.
+
+The session cookie uses `SameSite=Lax`, so the browser only sends it inside the embedded page when the embedding page is on the same site as EasyZFS: the same registered domain and the same scheme. `https://panel.example.com` embedding `https://nas.example.com:8080` works. A page on another site gets the login screen and cannot sign in. In that case serve both from the same site, or embed EasyZFS through a reverse proxy on the embedding origin.
 
 ## AI assistants (MCP)
 

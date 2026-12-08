@@ -286,6 +286,7 @@ El servicio lee `/etc/easyzfs/env`:
 | `EASYZFS_MCP_ENABLED` | - | `1` = endpoint MCP para asistentes de IA en `/mcp` |
 | `EASYZFS_MCP_RATE_PER_MIN` | `60` | Rate limit por IP para peticiones `/mcp` |
 | `EASYZFS_SUDO` | auto | `1`/`0` fuerza o desactiva `sudo -n` en zpool/zfs/smartctl/lsblk/crontab |
+| `EASYZFS_EMBED_ORIGIN` | - | Origen (o varios, separados por espacios) al que se permite embeber la interfaz web en un iframe. Si se define, se envía `frame-ancestors` para esos orígenes y no se envía `X-Frame-Options`. Sin definir: el embebido se deniega. Ver "Embeber la interfaz web en otro panel" |
 | `RETENTION_DAYS` | `30` | Retención de series (purga diaria 03:30) |
 | `EASYZFS_ZPOOL_INTERVAL` | `10` | Intervalo de recolección completa (segundos) con la web UI abierta |
 | `EASYZFS_ZPOOL_ALERT_INTERVAL` | `60` | Intervalo del heartbeat de salud/alertas (segundos) con la UI cerrada |
@@ -295,6 +296,12 @@ El servicio lee `/etc/easyzfs/env`:
 | `VAPID_SUBJECT` | `mailto:easyzfs@localhost` | Contacto VAPID (`mailto:`, requerido por Safari) |
 
 Reinicia tras cambios: `sudo systemctl restart easyzfs`.
+
+### Embeber la interfaz web en otro panel
+
+Define `EASYZFS_EMBED_ORIGIN` con el origen de la página que embebe EasyZFS (un origen, o varios separados por espacios, por ejemplo `https://panel.example.com:8443`). Las respuestas pasan a llevar `frame-ancestors` para esos orígenes y dejan de enviar `X-Frame-Options`, así que la interfaz se puede embeber desde esos orígenes y solo desde esos. Sin la variable, el embebido sigue denegado.
+
+La cookie de sesión usa `SameSite=Lax`, así que el navegador solo la envía dentro de la página embebida cuando quien la embebe está en el mismo sitio que EasyZFS: mismo dominio registrado y mismo esquema. `https://panel.example.com` embebiendo `https://nas.example.com:8080` funciona. Una página de otro sitio obtiene la pantalla de inicio de sesión y no puede entrar. En ese caso, sirve ambos desde el mismo sitio o embebe EasyZFS a través de un proxy inverso en el origen que embebe.
 
 ## Asistentes de IA (MCP)
 
