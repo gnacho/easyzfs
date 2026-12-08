@@ -1,4 +1,4 @@
-// system.go — /api/version, /api/settings, /api/alerts, /api/overview.
+// system.go - /api/version, /api/public/version, /api/settings, /api/alerts, /api/overview.
 package httpapi
 
 import (
@@ -165,6 +165,17 @@ func (s *Server) publicDemo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{
 		"demo_enabled": st.DemoEnabled,
 		"demo_server":  s.cfg.Demo,
+	})
+}
+
+// publicVersion - GET /api/public/version (sin auth): solo nombre y versión
+// instalada. Lo consulta un panel externo (p. ej. ProxMenux) para mostrar la
+// versión real aunque la app se actualice sola. No expone nada más de
+// /api/version (rutas, carga, memoria, build), que sigue pidiendo sesión.
+func (s *Server) publicVersion(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"name":    "EasyZFS",
+		"version": s.version,
 	})
 }
 
