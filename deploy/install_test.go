@@ -169,6 +169,7 @@ func runInstaller(t *testing.T, mode string, h host) string {
 	}
 
 	script := `set -euo pipefail
+set -x
 T="$1"
 SVC_USER="easyzfs"
 INSTALL_BIN="$T/prev/bin"
@@ -214,7 +215,14 @@ case "$2" in
     summary
     ;;
   configure_env)
-    configure_env
+    if ! configure_env; then
+      echo "=== DIAG FALLO ==="
+      echo "path=${PATH}"
+      command -v install || echo "install no encontrado"
+      ls -l "$(command -v install)" 2>&1 || true
+      install --version 2>&1 | head -1 || true
+      exit 1
+    fi
     echo "=== ENV FILE ==="
     cat "$ENV_FILE"
     ;;
