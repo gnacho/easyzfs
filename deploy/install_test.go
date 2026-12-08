@@ -392,3 +392,43 @@ func TestConfigureEnvKeepsEmbedOrigin(t *testing.T) {
 		t.Errorf("una instalación nueva no debe añadir el origen de embebido:\n%s", env)
 	}
 }
+
+// TestConfigureEnvKeepsOptionalVars (#173): las variables opcionales que el
+// instalador no gestiona (COOKIE_SECURE, EASYZFS_*, RETENTION_DAYS) se
+// conservan al reinstalar. Las gestionadas siguen su regla (secretos y puerto
+// reutilizados, DEMO solo con --demo) y no se duplican, y los comentarios del
+// fichero anterior no se copian.
+func TestConfigureEnvKeepsOptionalVars(t *testing.T) {
+	existing := "# comentario del admin, no se copia\n" +
+		"LISTEN_ADDR=:9999\n" +
+		"SESSION_SECRET=old-secret\n" +
+		"ADMIN_PASSWORD=old-password\n" +
+		"DEMO=1\n" +
+		"COOKIE_SECURE=1\n" +
+		"RETENTION_DAYS=45\n" +
+		"EASYZFS_MCP_ENABLED=1\n"
+	env := envFileSection(t, runInstaller(t, "configure_env", host{envWrite: true, envExisting: existing}))
+
+	for _, want := range []string{
+		"COOKIE_SECURE=1",
+		"RETENTION_DAYS=45",
+		"EASYZFS_MCP_ENABLED=1",
+		"SESSION_SECRET=old-secret",
+		"LISTEN_ADDR=:9999",
+	} {
+		if !hasLine(env, want) {
+			t.Errorf("falta la línea %q en el fichero reescrito:\n%s", want, env)
+		}
+	}
+	if strings.Contains(env, "# comentario") {
+		t.Errorf("no debe copiar comentarios del fichero anterior:\n%s", env)
+	}
+	if hasLine(env, "DEMO=1") {
+		t.Errorf("sin --demo no debe quedar DEMO=1:\n%s", env)
+	}
+	for _, key := range []string{"LISTEN_ADDR=", "SESSION_SECRET=", "COOKIE_SECURE=", "RETENTION_DAYS=", "EASYZFS_MCP_ENABLED="} {
+		if n := strings.Count(env, key); n != 1 {
+			t.Errorf("%s aparece %d veces, quiero 1:\n%s", key, n, env)
+		}
+	}
+}
