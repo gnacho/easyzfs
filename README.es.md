@@ -184,7 +184,11 @@ smartmontools si faltan, crea la cuenta de servicio (o modo root con
 arranque. Soporta `--binary`, `--source`, `--port`, `--yes`
 (no interactivo), `--no-auto-update` (no instala el timer de auto-update
 semanal, útil si otra herramienta gestiona las actualizaciones),
-`--uninstall` y `DRY_RUN=1` para un ensayo sin cambios.
+`--uninstall` y `DRY_RUN=1` para un ensayo sin cambios. Sin `--auto-update` ni
+`--no-auto-update`, una instalación nueva pregunta si se activa el auto-update
+semanal (con `--yes` queda activado) y una reinstalación conserva la elección
+que ya tenga el host, así que el instalador puede lanzarse de nuevo desde otra
+herramienta sin cambiarla.
 [Léelo antes de ejecutarlo](deploy/install.sh): es shell plano.
 
 ```bash
