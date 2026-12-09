@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# easyzfs-hostns - helper root CONFINADO de EasyZFS: ejecuta zfs/zpool en el
+# namespace de montaje del host. El servicio corre en su propio namespace
+# (ProtectSystem=full, ProtectHome, PrivateTmp), asi que sin este helper un
+# dataset creado desde la UI se montaria solo dentro del sandbox y el host lo
+# veria `mounted=no` con el directorio vacio (issue #166).
+#
+# Seguridad: acepta unicamente zfs|zpool como primer argumento, localiza el
+# binario en rutas fijas del host y lo relanza con `nsenter --mount`. Nada mas.
+#
+# Solo para tests (los fija el arnes, nunca el instalador):
+#   EASYZFS_HOSTNS_BIN_DIRS   directorios de busqueda (defecto /usr/sbin /sbin /usr/bin /bin)
+#   EASYZFS_HOSTNS_NSENTER    ruta del binario nsenter (defecto nsenter)
+#   EASYZFS_HOSTNS_TARGET     destino de --mount (defecto /proc/1/ns/mnt)
+
+set -euo pipefail
+
+die() { echo "easyzfs-hostns: $*" >&2; exit 1; }
+
+[ $# -ge 1 ] || die "uso: easyzfs-hostns zfs|zpool <args...>"
+cmd="$1"
+shift
+
+case "$cmd" in
+  zfs|zpool) ;;
+  *) die "comando no permitido: $cmd (solo zfs o zpool)" ;;
+esac
+
+IFS=' ' read -r -a dirs <<< "${EASYZFS_HOSTNS_BIN_DIRS:-/usr/sbin /sbin /usr/bin /bin}"
+bin=""
+for d in "${dirs[@]}"; do
+  if [ -x "$d/$cmd" ]; then bin="$d/$cmd"; break; fi
+done
+[ -n "$bin" ] || die "no se encontro $cmd en los directorios de busqueda"
+
+nsenter_bin="${EASYZFS_HOSTNS_NSENTER:-nsenter}"
+target="${EASYZFS_HOSTNS_TARGET:-/proc/1/ns/mnt}"
+
+exec "$nsenter_bin" --mount="$target" "$bin" "$@"
