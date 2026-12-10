@@ -222,10 +222,13 @@ confirm() {
   # (Antes devolvía $def, así que con --yes un defecto "sí" salía como "no".)
   if [ "$OPT_YES" = "1" ]; then [ "$def" = "1" ] && return 0 || return 1; fi
   if [ "$USE_WHIPTAIL" = "1" ]; then
+    # whiptail --yesno marca "sí" por defecto. Solo hace falta forzar "no" con
+    # --defaultno. `--defaultyes` NO existe: whiptail muere con "opción
+    # desconocida" y la pregunta se responde "no" sin llegar a mostrarse.
     if [ "$def" = "1" ]; then
-      whiptail --title "$APP" --yesno "$text" 10 68 --defaultyes
-    else
       whiptail --title "$APP" --yesno "$text" 10 68
+    else
+      whiptail --title "$APP" --yesno "$text" 10 68 --defaultno
     fi
     return $?
   fi
