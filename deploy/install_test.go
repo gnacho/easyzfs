@@ -62,6 +62,13 @@ echo "hostname: invalid option -- 'I'" >&2
 exit 64
 `
 
+// fakeWhiptail registra los argumentos recibidos y devuelve un código fijo, para
+// comprobar qué opciones pasa confirm() a whiptail sin depender de un terminal.
+const fakeWhiptail = `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${WHIPTAIL_LOG:?WHIPTAIL_LOG no definida}"
+exit "${FAKE_WHIPTAIL_EXIT:-0}"
+`
+
 // host simula el estado del host antes de que corra el instalador.
 type host struct {
 	prev       string // "" = instalación nueva, "bin" o "unit" = ya instalado
@@ -430,5 +437,75 @@ func TestConfigureEnvKeepsOptionalVars(t *testing.T) {
 		if n := strings.Count(env, key); n != 1 {
 			t.Errorf("%s aparece %d veces, quiero 1:\n%s", key, n, env)
 		}
+	}
+}
+
+// runConfirmWhiptail ejecuta confirm() de install.sh con USE_WHIPTAIL=1 y un
+// whiptail falso que registra sus argumentos en WHIPTAIL_LOG. Devuelve las
+// líneas registradas (una por llamada).
+func runConfirmWhiptail(t *testing.T, def string) string {
+	t.Helper()
+	src, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcs := extractFuncs(t, string(src), "confirm")
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "whiptail"), []byte(fakeWhiptail), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "whiptail.log")
+
+	script := `set -euo pipefail
+APP="easyzfs"
+OPT_YES=0
+USE_WHIPTAIL=1
+_prompt_out() { :; }
+_read_line() { :; }
+` + funcs + `
+confirm "pregunta" "$1"
+`
+	path := binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	cmd := exec.Command("bash", "-c", script, "bash", def)
+	cmd.Env = append(os.Environ(), "PATH="+path, "WHIPTAIL_LOG="+logPath)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("confirm(%s): %v\n%s", def, err, out.String())
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("whiptail no registró argumentos: %v", err)
+	}
+	return string(log)
+}
+
+// TestConfirmWhiptailDefault (#178): confirm() con whiptail debe forzar el
+// defecto "no" con --defaultno y, para "sí", no pasar ningún flag (--yesno ya
+// marca "sí" por defecto). `--defaultyes` no existe en whiptail y lo mataba.
+func TestConfirmWhiptailDefault(t *testing.T) {
+	yes := runConfirmWhiptail(t, "1")
+	if strings.Contains(yes, "defaultyes") {
+		t.Errorf("con defecto sí no debe usar --defaultyes:\n%s", yes)
+	}
+	if strings.Contains(yes, "defaultno") {
+		t.Errorf("con defecto sí no debe usar --defaultno:\n%s", yes)
+	}
+	if !strings.Contains(yes, "--yesno") {
+		t.Errorf("falta --yesno en la llamada a whiptail:\n%s", yes)
+	}
+
+	no := runConfirmWhiptail(t, "0")
+	if strings.Contains(no, "defaultyes") {
+		t.Errorf("con defecto no no debe usar --defaultyes:\n%s", no)
+	}
+	if !strings.Contains(no, "--defaultno") {
+		t.Errorf("con defecto no falta --defaultno:\n%s", no)
 	}
 }
