@@ -425,6 +425,18 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.9.33
+
+- **Fresh installs reach the end again (#176)**: the installer downloads `deploy/easyzfs-hostns` in the privileged helpers step, but the file was never committed: a `.gitignore` pattern meant for binaries (`easyzfs-*`) silently ignored it, so `curl | bash` stopped there with a 404. The helper is now in the repository, the ignore is anchored to the root, and a test covers its command whitelist and its `nsenter` call.
+- **Public version endpoint (#168)**: `GET /api/public/version` answers without a session and returns only `{"name","version"}`, so another tool can show which version is installed while EasyZFS keeps updating itself. `/api/version` still needs a session, because it also reports paths, load and memory.
+- **Yes/no questions behave under whiptail (#178)**: `--defaultyes` is not a whiptail option, so on a host with a TTY the question exited with "unknown option" and was answered "no" without being shown, which silently turned the weekly auto-update off on a fresh install. And when the default was "no", Enter answered "yes", enough to start EasyZFS in demo mode by accident.
+- **The weekly auto-update keeps the choice of the host (#169)**: reinstalling no longer turns the timer back on when the user had said no. A fresh install still asks, and `--auto-update` or `--no-auto-update` still win.
+- **Reinstalling keeps the optional variables of the environment file (#173)**: `COOKIE_SECURE`, `RETENTION_DAYS`, `EASYZFS_MCP_ENABLED`, `EASYZFS_EMBED_ORIGIN` and the collector intervals survive, and the installer says how many it kept. It only rewrites the ones it manages.
+- **The web UI can be embedded from a configured origin (#172)**: set `EASYZFS_EMBED_ORIGIN` in `/etc/easyzfs/env` to one or more origins and responses carry `frame-ancestors` for them without `X-Frame-Options`. The default stays `DENY`. One limit: the session cookie is `SameSite=Lax`, so the session only sticks when the embedding page is on the same site.
+- **The installer no longer exits with code 64 after a correct install (#170)**: on hosts whose `hostname` has no `-I` option, such as Arch, the summary failed under `set -euo pipefail`. It now falls back to `127.0.0.1` and exits with 0.
+
+Thanks to @MacRimi, who found all of this while preparing EasyZFS as the first ProxMenux plugin.
+
 ### v2.9.32
 
 - **Datasets created from the UI are now mounted on the host (#166)**: the service runs inside its own mount namespace (`ProtectSystem=full`, `ProtectHome`, `PrivateTmp`), so `zfs create` mounted the new dataset only inside it and the host reported `mounted=no` with an empty directory. `zfs` and `zpool` now run through `deploy/easyzfs-hostns`, a helper that only accepts those two commands and executes them in the host mount namespace. `EASYZFS_HOSTNS=0` disables it.

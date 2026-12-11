@@ -435,6 +435,18 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.9.33
+
+- **Las instalaciones nuevas vuelven a llegar al final (#176)**: el instalador descarga `deploy/easyzfs-hostns` en el paso de helpers privilegiados, pero el fichero nunca llegó a entrar en el repo: un patrón del `.gitignore` pensado para binarios (`easyzfs-*`) lo ignoraba en silencio, así que `curl | bash` se paraba ahí con un 404. El helper ya está en el repositorio, el ignore queda anclado a la raíz y un test cubre su lista blanca de comandos y la llamada a `nsenter`.
+- **Endpoint público de versión (#168)**: `GET /api/public/version` responde sin sesión y devuelve solo `{"name","version"}`, de modo que otra herramienta puede mostrar qué versión está instalada mientras EasyZFS se sigue actualizando solo. `/api/version` continúa pidiendo sesión, porque también informa de rutas, carga y memoria.
+- **Las preguntas de sí/no se portan bien con whiptail (#178)**: `--defaultyes` no es una opción de whiptail, así que en un host con TTY la pregunta salía con "opción desconocida" y se respondía "no" sin mostrarse, lo que desactivaba en silencio el auto-update semanal en una instalación nueva. Y cuando el defecto era "no", Enter respondía "sí", suficiente para arrancar EasyZFS en modo demo sin querer.
+- **El auto-update semanal conserva la elección del host (#169)**: reinstalar ya no vuelve a activar el timer cuando el usuario había dicho que no. Una instalación nueva sigue preguntando, y `--auto-update` o `--no-auto-update` siguen mandando.
+- **Reinstalar conserva las variables opcionales del fichero de entorno (#173)**: `COOKIE_SECURE`, `RETENTION_DAYS`, `EASYZFS_MCP_ENABLED`, `EASYZFS_EMBED_ORIGIN` y los intervalos del colector sobreviven, y el instalador dice cuántas ha conservado. Solo reescribe las que gestiona él.
+- **La interfaz web se puede embeber desde un origen configurado (#172)**: pon `EASYZFS_EMBED_ORIGIN` en `/etc/easyzfs/env` con uno o varios orígenes y las respuestas llevan `frame-ancestors` para ellos sin `X-Frame-Options`. El valor por defecto sigue siendo `DENY`. Un límite: la cookie de sesión es `SameSite=Lax`, así que la sesión solo se mantiene si la página que embebe está en el mismo sitio.
+- **El instalador ya no termina con código 64 tras instalar bien (#170)**: en hosts cuyo `hostname` no tiene la opción `-I`, como Arch, el resumen fallaba con `set -euo pipefail`. Ahora cae a `127.0.0.1` y sale con 0.
+
+Gracias a @MacRimi, que encontró todo esto preparando EasyZFS como primer plugin de ProxMenux.
+
 ### v2.9.32
 
 - **Los datasets creados desde la UI quedan montados en el host (#166)**: el servicio corre en su propio namespace de montaje (`ProtectSystem=full`, `ProtectHome`, `PrivateTmp`), así que `zfs create` montaba el dataset nuevo solo dentro y el host lo veía `mounted=no` con el directorio vacío. `zfs` y `zpool` pasan ahora por `deploy/easyzfs-hostns`, un helper que solo acepta esos dos comandos y los ejecuta en el namespace del host. `EASYZFS_HOSTNS=0` lo desactiva.
