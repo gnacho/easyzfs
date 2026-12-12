@@ -78,9 +78,9 @@ func TestEmbedOrigin(t *testing.T) {
 		want  string // sufijo esperado de la CSP, "" = sin frame-ancestors
 	}{
 		{"sin variable", "", ""},
-		{"un origen", "https://panel.example", " frame-ancestors https://panel.example"},
-		{"origen con puerto", "http://nas.local:8080", " frame-ancestors http://nas.local:8080"},
-		{"varios orígenes", "https://a.example https://b.example", " frame-ancestors https://a.example https://b.example"},
+		{"un origen", "https://panel.example", "; frame-ancestors https://panel.example"},
+		{"origen con puerto", "http://nas.local:8080", "; frame-ancestors http://nas.local:8080"},
+		{"varios orígenes", "https://a.example https://b.example", "; frame-ancestors https://a.example https://b.example"},
 		{"sin esquema", "panel.example", ""},
 		{"con ruta", "https://panel.example/app", ""},
 		{"esquema distinto de http(s)", "ftp://panel.example", ""},
@@ -115,6 +115,22 @@ func TestEmbedOrigin(t *testing.T) {
 			}
 			if !strings.HasSuffix(csp, c.want) {
 				t.Errorf("CSP = %q\nesperaba que terminase en %q", csp, c.want)
+			}
+			// Sin el separador la directiva no existe: el token y el origen se
+			// leen como fuentes de la directiva anterior, así que no se
+			// restringe a nadie aunque X-Frame-Options ya se haya retirado
+			// (issue #183). Comprobar el ";" y que connect-src queda limpio.
+			if !strings.Contains(csp, "; frame-ancestors ") {
+				t.Errorf("frame-ancestors no es una directiva propia: %q", csp)
+			}
+			for _, d := range strings.Split(csp, ";") {
+				d = strings.TrimSpace(d)
+				if !strings.HasPrefix(d, "frame-ancestors ") && strings.Contains(d, "frame-ancestors") {
+					t.Errorf("frame-ancestors colado en otra directiva: %q", d)
+				}
+				if strings.HasPrefix(d, "connect-src ") && strings.Contains(d, c.value) {
+					t.Errorf("el origen de embebido se cuela en connect-src: %q", d)
+				}
 			}
 		})
 	}

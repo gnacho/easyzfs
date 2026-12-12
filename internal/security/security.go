@@ -84,7 +84,11 @@ func Middleware(next http.Handler) http.Handler {
 		// X-Frame-Options: DENY impide el embebido aunque la CSP lo permita,
 		// así que solo se envía cuando no hay orígenes permitidos.
 		if origins := embedOrigins(); len(origins) > 0 {
-			csp += " frame-ancestors " + strings.Join(origins, " ")
+			// El separador es obligatorio: sin el ";" la directiva no existe y
+			// tanto el token como el origen se leen como fuentes de la última
+			// directiva (connect-src), así que no se restringe a nadie mientras
+			// X-Frame-Options ya se ha retirado (issue #183).
+			csp += "; frame-ancestors " + strings.Join(origins, " ")
 		} else {
 			w.Header().Set("X-Frame-Options", "DENY")
 		}
