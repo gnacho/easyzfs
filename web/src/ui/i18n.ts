@@ -1360,9 +1360,26 @@ export function setDemoServer(v: boolean): void {
   }
 }
 
+// Idioma de la página que embebe la UI (issue #181). Igual que demoServer,
+// solo afecta al modo 'auto': una elección explícita del usuario sigue
+// mandando. Vive en memoria, no se persiste.
+let embedLang: 'es' | 'en' | null = null;
+
+export function setEmbedLang(v: 'es' | 'en' | null): void {
+  if (embedLang === v) return;
+  embedLang = v;
+  if (getLangMode() === 'auto') {
+    currentLang = resolveLang('auto');
+    document.documentElement.lang = currentLang;
+    subs.forEach((f) => f());
+  }
+}
+
 export function resolveLang(mode: LangMode): 'es' | 'en' {
   if (mode === 'auto') {
     if (demoServer) return 'en';
+    // Página que embebe la UI: su idioma es mejor pista que el del navegador.
+    if (embedLang) return embedLang;
     // Fallback a inglés: solo el español explícito usa el catálogo es. Antes
     // cualquier idioma que no empezara por "en" (fr, de, it...) caía en
     // español (issue #166).

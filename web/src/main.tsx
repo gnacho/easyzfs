@@ -5,6 +5,7 @@ import App from './App';
 import { hasDemoSession } from './data';
 import { fetchPublicDemo } from './data/http';
 import { setDemoServer } from './ui/i18n';
+import { startEmbedContext } from './ui/embed';
 // Fuentes self-hosted (offline/LAN): Archivo = voz UI, JetBrains Mono = datos
 import '@fontsource/archivo/400.css';
 import '@fontsource/archivo/500.css';
@@ -14,6 +15,10 @@ import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/600.css';
 import './index.css';
+
+// Si la UI va embebida (pestaña de ProxMenux Monitor), el tema y el idioma de
+// la página que embebe se aplican ANTES del primer render (issue #181).
+startEmbedContext();
 
 // En el despliegue demo (DEMO=1) el idioma automático se resuelve a inglés
 // ANTES del primer render para evitar un destello del idioma del navegador.

@@ -137,7 +137,21 @@ export function getMode(): ThemeMode {
   return m === 'light' || m === 'dark' ? m : 'system';
 }
 
+// Tema del entorno cuando la UI va embebida en otra página (issue #181). En el
+// modo 'system' el entorno manda, y dentro de un iframe el entorno es la página
+// que embebe, no el SO. Una elección explícita del usuario ('light' o 'dark')
+// sigue ganando, porque getMode() no llega hasta aquí en ese caso.
+let embedDark: boolean | null = null;
+
+export function setEmbedDark(v: boolean | null): void {
+  if (embedDark === v) return;
+  embedDark = v;
+  applyTheme();
+  subs.forEach((fn) => fn());
+}
+
 export function systemPrefersDark(): boolean {
+  if (embedDark !== null) return embedDark;
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
