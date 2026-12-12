@@ -509,3 +509,79 @@ func TestConfirmWhiptailDefault(t *testing.T) {
 		t.Errorf("con defecto no falta --defaultno:\n%s", no)
 	}
 }
+
+// runDepsDebian ejecuta deps_debian() de install.sh con apt-get y zpool falsos.
+// zpoolOK decide si el kernel de prueba ya trae ZFS. Devuelve lo que el
+// instalador mandó ejecutar (una línea por llamada a run()).
+func runDepsDebian(t *testing.T, zpoolOK bool) string {
+	t.Helper()
+	src, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcs := extractFuncs(t, string(src), "deps_debian", "zfs_already_in_kernel")
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// zpool: el kernel "sabe" de ZFS o no. modprobe nunca debe romper el paso.
+	zpoolBody := "#!/usr/bin/env bash\nexit 1\n"
+	if zpoolOK {
+		zpoolBody = "#!/usr/bin/env bash\necho 'zfs-2.4.4-pve1'\nexit 0\n"
+	}
+	for name, body := range map[string]string{
+		"zpool":    zpoolBody,
+		"modprobe": "#!/usr/bin/env bash\nexit 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logPath := filepath.Join(dir, "run.log")
+
+	script := `set -euo pipefail
+SUDO=()
+info() { :; }
+warn() { :; }
+die() { echo "DIE: $*" >&2; exit 1; }
+run() { echo "RUN: $*" >> "$RUN_LOG"; }
+` + funcs + `
+deps_debian
+`
+	path := binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+path, "RUN_LOG="+logPath)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("deps_debian(zpoolOK=%v): %v\n%s", zpoolOK, err, out.String())
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("run() no registró nada: %v", err)
+	}
+	return string(log)
+}
+
+// TestDepsDebianSkipsHeadersWhenZFSIsInTheKernel (#185): si el kernel ya trae
+// ZFS (Proxmox, o cualquier kernel con ZFS integrado), el instalador no debe
+// pedir las cabeceras: en PVE 9 el paquete ni existe (el paso fallaba con un
+// aviso alarmante) y donde resuelve deja ~105 MB por cada kernel nuevo. Cuando
+// el kernel no sabe de ZFS, el paso de DKMS sigue intacto.
+func TestDepsDebianSkipsHeadersWhenZFSIsInTheKernel(t *testing.T) {
+	withZFS := runDepsDebian(t, true)
+	if !strings.Contains(withZFS, "zfsutils-linux") {
+		t.Errorf("debe seguir instalando los paquetes base:\n%s", withZFS)
+	}
+	if strings.Contains(withZFS, "linux-headers") {
+		t.Errorf("con ZFS en el kernel no debe pedir cabeceras:\n%s", withZFS)
+	}
+
+	withoutZFS := runDepsDebian(t, false)
+	if !strings.Contains(withoutZFS, "linux-headers-") {
+		t.Errorf("sin ZFS en el kernel debe pedir cabeceras para DKMS:\n%s", withoutZFS)
+	}
+}
