@@ -425,6 +425,12 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.9.34
+
+- **The web UI follows the theme and language of the page that embeds it (#181)**: when the interface runs inside another panel, the first load carries `?proxmenux_theme=light|dark&proxmenux_lang=<code>` and later changes arrive as a `postMessage`. Both are applied to the `system` theme mode and the `auto` language, so the tab matches the page around it. An explicit choice made inside EasyZFS still wins, nothing is stored, and a direct install behaves exactly as before.
+- **Embedding is restricted again (#183)**: setting `EASYZFS_EMBED_ORIGIN` removed `X-Frame-Options` and appended `frame-ancestors` without the separator, so the directive never existed and any page could frame the UI. It is now a real directive, and an origin that is not on the list is refused by the browser.
+- **The installer no longer asks for kernel headers when the kernel already ships ZFS (#186)**: `zpool version` answering is enough to skip the DKMS step, which on Proxmox meant a failing `apt-get` on PVE 9 and, where the package resolves, about 105 MB of headers per new kernel. Kernels without ZFS keep the headers as before.
+
 ### v2.9.33
 
 - **Fresh installs reach the end again (#176)**: the installer downloads `deploy/easyzfs-hostns` in the privileged helpers step, but the file was never committed: a `.gitignore` pattern meant for binaries (`easyzfs-*`) silently ignored it, so `curl | bash` stopped there with a 404. The helper is now in the repository, the ignore is anchored to the root, and a test covers its command whitelist and its `nsenter` call.

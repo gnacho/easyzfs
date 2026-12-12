@@ -435,6 +435,12 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.9.34
+
+- **La interfaz sigue el tema y el idioma de la página que la embebe (#181)**: cuando la interfaz corre dentro de otro panel, la primera carga trae `?proxmenux_theme=light|dark&proxmenux_lang=<código>` y los cambios posteriores llegan por `postMessage`. Ambos se aplican al modo de tema `system` y al idioma `auto`, así la pestaña coincide con la página que la rodea. Una elección explícita hecha dentro de EasyZFS sigue mandando, no se guarda nada y una instalación directa se comporta igual que antes.
+- **El embebido vuelve a estar restringido (#183)**: definir `EASYZFS_EMBED_ORIGIN` retiraba `X-Frame-Options` y añadía `frame-ancestors` sin el separador, así que la directiva no existía y cualquier página podía embeber la interfaz. Ahora es una directiva real y el navegador rechaza un origen que no esté en la lista.
+- **El instalador ya no pide cabeceras del kernel cuando el kernel ya trae ZFS (#186)**: que `zpool version` responda basta para saltar el paso de DKMS, que en Proxmox significaba un `apt-get` que fallaba en PVE 9 y, donde el paquete resuelve, unos 105 MB de cabeceras por cada kernel nuevo. Los kernels sin ZFS siguen pidiendo las cabeceras como antes.
+
 ### v2.9.33
 
 - **Las instalaciones nuevas vuelven a llegar al final (#176)**: el instalador descarga `deploy/easyzfs-hostns` en el paso de helpers privilegiados, pero el fichero nunca llegó a entrar en el repo: un patrón del `.gitignore` pensado para binarios (`easyzfs-*`) lo ignoraba en silencio, así que `curl | bash` se paraba ahí con un 404. El helper ya está en el repositorio, el ignore queda anclado a la raíz y un test cubre su lista blanca de comandos y la llamada a `nsenter`.
