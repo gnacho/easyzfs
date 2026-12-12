@@ -432,12 +432,32 @@ deps_debian() {
   run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y \
       zfsutils-linux smartmontools util-linux curl ca-certificates \
     || die "apt-get falló instalando zfsutils-linux / smartmontools."
+  # Cabeceras del kernel para DKMS, solo si el kernel no trae ya ZFS. En Proxmox
+  # ZFS va dentro del propio kernel, así que no hay DKMS que compilar y las
+  # cabeceras solo suman: en PVE 9 el nombre linux-headers-$(uname -r) ni existe
+  # (el paso fallaba y soltaba un aviso alarmante en cada instalación), y donde
+  # sí resuelve deja ~105 MB de proxmox-headers por cada kernel nuevo (issue
+  # #185). Se comprueba con zpool, no con zfs.ko: en Proxmox no hay fichero de
+  # módulo que encontrar aunque ZFS esté funcionando.
+  if zfs_already_in_kernel; then
+    info "El kernel ya trae ZFS ($(zpool version 2>/dev/null | head -1)); no hacen falta cabeceras."
+    return 0
+  fi
   # Headers del kernel para DKMS (puede no aplicar en LXC/contenedores: solo aviso)
   if ! run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y \
       "linux-headers-$(uname -r)"; then
     warn "No se pudieron instalar los headers del kernel ($(uname -r)); normal en LXC/contenedores."
     warn "Si el módulo ZFS no carga, instala los headers correctos y ejecuta: dkms autoinstall"
   fi
+}
+
+# zfs_already_in_kernel: ¿el kernel en marcha ya sabe de ZFS? Si es así, DKMS y
+# las cabeceras sobran. Se intenta cargar el módulo (idempotente y sin efectos
+# si ya está) y se pregunta a zpool. Buscar zfs.ko no vale: en Proxmox ZFS va
+# integrado en el kernel y nunca aparece como fichero de módulo.
+zfs_already_in_kernel() {
+  modprobe zfs >/dev/null 2>&1 || true
+  zpool version >/dev/null 2>&1
 }
 
 deps_arch() {
