@@ -259,7 +259,7 @@ func (s *Server) Handler() http.Handler {
 		s.h.ServeSSE(w, r, actor(r))
 	}))
 
-	root.Handle("/api/", s.auth.Middleware(s.rateGuard(s.csrfGuard(s.demoGuard(a)))))
+	root.Handle("/api/", s.auth.Middleware(s.rateGuard(s.csrfGuard(s.viewerGuard(s.demoGuard(a))))))
 	return root
 }
 
@@ -366,6 +366,29 @@ func (s *Server) demoGuard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// viewerGuard — el rol viewer (modo integrado ProxMenux, #188) es de solo
+// lectura: solo GET/HEAD pasan; el resto responde 403 readonly.
+func (s *Server) viewerGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth.RoleFromContext(r.Context()) == "viewer" &&
+			r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeErr(w, http.StatusForbidden, "readonly", "el rol viewer es de solo lectura")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// integratedBlock — en modo integrado (ProxMenux) no hay login propio: las
+// rutas de login responden 403 y el acceso lo gestiona el Monitor.
+func (s *Server) integratedBlock(w http.ResponseWriter) bool {
+	if s.cfg.Integrated() {
+		writeErr(w, http.StatusForbidden, "integrated_mode", "el acceso se gestiona desde el Monitor; no hay login propio")
+		return true
+	}
+	return false
 }
 
 // --- helpers ---

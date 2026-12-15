@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getProvider } from '../data';
 import { errorMessage, useApp } from '../ui/store';
 import { fmtBytes, timeAgo } from '../ui/format';
+import { basePath } from '../data/base';
 import { Seg, Select, Spinner, Switch, Badge } from '../components/ui';
 import { Logo, IconCode, IconList, IconHeart, IconShield, IconCheck, IconUpload, IconCamera, IconChev, IconData, IconUser, IconX, IconTrash, IconLock, IconBell, IconMail, IconPencil, IconLogout, IconLanguages, IconSend, IconError, IconWarn } from '../components/icons';
 import { useModal } from '../components/Modal';
@@ -274,7 +275,7 @@ function BackupCard({ settings, onSave }: {
       {/* Acciones */}
       <div className="m-actions" style={{ justifyContent: 'flex-start' }}>
         <button className="btn" disabled={busy} onClick={() => { void runNow(); }}>{t('bk_run')}</button>
-        <a className="btn" href="/api/backup/download" download>{t('bk_export')}</a>
+        <a className="btn" href={basePath() + 'api/backup/download'} download>{t('bk_export')}</a>
         <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>{t('bk_import')}</button>
         <input ref={fileRef} type="file" accept=".db,application/octet-stream" style={{ display: 'none' }}
           onChange={(e) => setImportFile(e.target.files?.[0] ?? null)} />

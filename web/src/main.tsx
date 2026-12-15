@@ -6,6 +6,7 @@ import { hasDemoSession } from './data';
 import { fetchPublicDemo } from './data/http';
 import { setDemoServer } from './ui/i18n';
 import { startEmbedContext } from './ui/embed';
+import { basePath } from './data/base';
 // Fuentes self-hosted (offline/LAN): Archivo = voz UI, JetBrains Mono = datos
 import '@fontsource/archivo/400.css';
 import '@fontsource/archivo/500.css';
@@ -33,7 +34,7 @@ function render(): void {
   // Service worker (Web Push): solo si el navegador lo soporta y la sesión NO
   // es demo (en demo no hay push real; ver skill web-push-alerts).
   if ('serviceWorker' in navigator && !hasDemoSession()) {
-    navigator.serviceWorker.register('/sw.js').catch(() => { /* push no disponible */ });
+    navigator.serviceWorker.register(basePath() + 'sw.js').catch(() => { /* push no disponible */ });
   }
 }
 

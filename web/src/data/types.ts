@@ -1,7 +1,7 @@
 // Tipos del contrato API (ver docs/api-contract.md).
 // Números en bytes enteros; fechas RFC3339 UTC.
 
-export type Role = 'admin' | 'user';
+export type Role = 'admin' | 'user' | 'viewer';
 export type Lang = 'auto' | 'es' | 'en';
 
 export interface SessionUser {

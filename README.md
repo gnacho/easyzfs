@@ -280,6 +280,8 @@ The service reads `/etc/easyzfs/env`:
 | `EASYZFS_MCP_RATE_PER_MIN` | `60` | Per-IP rate limit for `/mcp` requests |
 | `EASYZFS_SUDO` | auto | `1`/`0` forces or disables `sudo -n` on zpool/zfs/smartctl/lsblk/crontab |
 | `EASYZFS_EMBED_ORIGIN` | - | Origin (or several, separated by spaces) allowed to embed the web UI in an iframe. When set, `frame-ancestors` is sent for those origins and `X-Frame-Options` is not. Unset: embedding is denied. See "Embedding the web UI in another panel" |
+| `EASYZFS_BASE_PATH` | - | Base path the app is served under in ProxMenux integrated mode (for example `/plugins/easyzfs`). Requires `EASYZFS_PLUGIN_SECRET` |
+| `EASYZFS_PLUGIN_SECRET` | - | Hex HMAC key (64 characters) that signs the ProxMenux Monitor identity headers in integrated mode |
 | `RETENTION_DAYS` | `30` | Series retention (daily purge 03:30) |
 | `EASYZFS_ZPOOL_INTERVAL` | `10` | Full collection interval (seconds) while the web UI is open |
 | `EASYZFS_ZPOOL_ALERT_INTERVAL` | `60` | Health/alert heartbeat interval (seconds) while the UI is closed |

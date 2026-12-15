@@ -146,6 +146,9 @@ func loginKey(r *http.Request, user string) string {
 // Si el usuario tiene 2FA activo, NO crea sesión: responde 200 con
 // {twofa_required:true, pending:"<token firmado>"} y el front pide el código.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if s.integratedBlock(w) {
+		return
+	}
 	var body struct {
 		User     string `json:"user"`
 		Password string `json:"password"`
@@ -199,6 +202,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // sesión. Un código TOTP erróneo no consume el pending (se puede reintentar);
 // un recovery code válido SÍ se gasta.
 func (s *Server) login2FA(w http.ResponseWriter, r *http.Request) {
+	if s.integratedBlock(w) {
+		return
+	}
 	var body struct {
 		Pending string `json:"pending"`
 		Code    string `json:"code"`

@@ -2,6 +2,7 @@
 // En modo HTTP: EventSource a /api/events (SSE).
 // En modo mock: el propio MockProvider emite eventos sintéticos por aquí.
 import type { AppEvent } from './types';
+import { basePath } from './base';
 
 type Listener = (ev: AppEvent) => void;
 
@@ -54,7 +55,7 @@ function clearRetry(): void {
 function openStream(): void {
   if (stopped) return;
   try {
-    es = new EventSource('/api/events');
+    es = new EventSource(basePath() + 'api/events');
   } catch {
     es = null;
     scheduleRetry();
@@ -93,7 +94,7 @@ async function probeAndRetry(): Promise<void> {
   if (stopped) return;
   let status = 0;
   try {
-    const res = await fetch('/api/me', { credentials: 'same-origin' });
+    const res = await fetch(basePath() + 'api/me', { credentials: 'same-origin' });
     status = res.status;
     if (res.ok) authFails = 0; // el servidor responde y la sesión sigue viva
   } catch {

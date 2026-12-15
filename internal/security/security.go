@@ -83,7 +83,11 @@ func Middleware(next http.Handler) http.Handler {
 		csp := cspValue()
 		// X-Frame-Options: DENY impide el embebido aunque la CSP lo permita,
 		// así que solo se envía cuando no hay orígenes permitidos.
-		if origins := embedOrigins(); len(origins) > 0 {
+		if os.Getenv("EASYZFS_BASE_PATH") != "" {
+			// Modo integrado (ProxMenux, #188): la app se muestra dentro del
+			// Monitor (mismo origen), así que solo 'self' puede embeberla.
+			csp += "; frame-ancestors 'self'"
+		} else if origins := embedOrigins(); len(origins) > 0 {
 			// El separador es obligatorio: sin el ";" la directiva no existe y
 			// tanto el token como el origen se leen como fuentes de la última
 			// directiva (connect-src), así que no se restringe a nadie mientras

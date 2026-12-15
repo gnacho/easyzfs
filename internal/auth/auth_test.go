@@ -2,10 +2,13 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -296,4 +299,116 @@ func TestMiddlewareAPIKeyReadOnly(t *testing.T) {
 	if rec.Code != 401 {
 		t.Fatalf("sin credenciales: %d, esperado 401", rec.Code)
 	}
+}
+
+// proxmenuxSig firma "user\nrole\ntimestamp" con la clave HMAC del contrato.
+func proxmenuxSig(secret []byte, user, role, stamp string) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(user + "\n" + role + "\n" + stamp))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestVerifyProxMenux(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	now := time.Now()
+	stamp := strconv.FormatInt(now.Unix(), 10)
+
+	req := func(user, role, stamp, sig string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/api/pools", nil)
+		r.Header.Set("X-ProxMenux-User", user)
+		r.Header.Set("X-ProxMenux-Role", role)
+		r.Header.Set("X-ProxMenux-Timestamp", stamp)
+		r.Header.Set("X-ProxMenux-Signature", sig)
+		return r
+	}
+
+	t.Run("firma valida admin", func(t *testing.T) {
+		sig := proxmenuxSig(secret, "alice", "admin", stamp)
+		got, role, ok := VerifyProxMenux(req("alice", "admin", stamp, sig), secret, now)
+		if !ok || got != "alice" || role != "admin" {
+			t.Fatalf("got=%q role=%q ok=%v", got, role, ok)
+		}
+	})
+
+	t.Run("usuario percent-encoded se des-encode", func(t *testing.T) {
+		enc := "nacho%20garc%C3%ADa"
+		sig := proxmenuxSig(secret, enc, "user", stamp)
+		got, role, ok := VerifyProxMenux(req(enc, "user", stamp, sig), secret, now)
+		if !ok || got != "nacho garcía" || role != "user" {
+			t.Fatalf("got=%q role=%q ok=%v", got, role, ok)
+		}
+	})
+
+	t.Run("rol viewer", func(t *testing.T) {
+		sig := proxmenuxSig(secret, "bob", "viewer", stamp)
+		_, role, ok := VerifyProxMenux(req("bob", "viewer", stamp, sig), secret, now)
+		if !ok || role != "viewer" {
+			t.Fatalf("role=%q ok=%v", role, ok)
+		}
+	})
+
+	t.Run("timestamp fuera de ventana", func(t *testing.T) {
+		old := strconv.FormatInt(now.Add(-10*time.Minute).Unix(), 10)
+		sig := proxmenuxSig(secret, "alice", "admin", old)
+		if _, _, ok := VerifyProxMenux(req("alice", "admin", old, sig), secret, now); ok {
+			t.Fatal("aceptó timestamp caducado")
+		}
+	})
+
+	t.Run("firma incorrecta", func(t *testing.T) {
+		sig := proxmenuxSig(secret, "alice", "admin", stamp)
+		sig = "0" + sig[1:]
+		if _, _, ok := VerifyProxMenux(req("alice", "admin", stamp, sig), secret, now); ok {
+			t.Fatal("aceptó firma incorrecta")
+		}
+	})
+
+	t.Run("rol desconocido", func(t *testing.T) {
+		sig := proxmenuxSig(secret, "alice", "owner", stamp)
+		if _, _, ok := VerifyProxMenux(req("alice", "owner", stamp, sig), secret, now); ok {
+			t.Fatal("aceptó rol desconocido")
+		}
+	})
+
+	t.Run("sin secret no valida", func(t *testing.T) {
+		if _, _, ok := VerifyProxMenux(req("alice", "admin", stamp, ""), nil, now); ok {
+			t.Fatal("validó sin secret")
+		}
+	})
+}
+
+func TestMiddlewareProxMenux(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	stamp := strconv.FormatInt(time.Now().Unix(), 10)
+	m := nuevoManager(t)
+	m.SetProxMenux(secret)
+
+	var gotUser, gotRole string
+	h := m.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser = UserFromContext(r.Context())
+		gotRole = RoleFromContext(r.Context())
+		w.WriteHeader(200)
+	}))
+
+	t.Run("firma valida inyecta rol", func(t *testing.T) {
+		gotUser, gotRole = "", ""
+		r := httptest.NewRequest(http.MethodGet, "/api/pools", nil)
+		r.Header.Set("X-ProxMenux-User", "alice")
+		r.Header.Set("X-ProxMenux-Role", "admin")
+		r.Header.Set("X-ProxMenux-Timestamp", stamp)
+		r.Header.Set("X-ProxMenux-Signature", proxmenuxSig(secret, "alice", "admin", stamp))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != 200 || gotUser != "alice" || gotRole != "admin" {
+			t.Fatalf("code=%d user=%q role=%q", rec.Code, gotUser, gotRole)
+		}
+	})
+
+	t.Run("sin headers → 401 (no cookie ni api key)", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/pools", nil))
+		if rec.Code != 401 {
+			t.Fatalf("code=%d, esperado 401", rec.Code)
+		}
+	})
 }

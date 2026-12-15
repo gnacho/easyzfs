@@ -50,6 +50,7 @@ interface AppCtx {
   setFamily: (f: ThemeFamily) => void;
   setMode: (m: ThemeMode) => void;
   isAdmin: boolean;
+  isViewer: boolean;
   // Capacidades de OpenZFS del host (feature-gating; null hasta conocerlas)
   caps: Capabilities | null;
   // Contador para forzar refresco de datos tras mutaciones
@@ -258,6 +259,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ready, demo, user, route, navigate, login, login2FA, logout, enterDemo, exitDemo,
     t, langMode, setLang, family, mode, themeEff, setFamily, setMode,
     isAdmin: user?.role === 'admin',
+    isViewer: user?.role === 'viewer',
     caps,
     refresh, dataVersion, reloadUser,
     toasts, notify, dismissToast,
