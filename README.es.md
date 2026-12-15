@@ -437,6 +437,10 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.9.35
+
+- **EasyZFS ya puede correr como plugin integrado de ProxMenux (#188)**: instalado por el Catálogo en modo integrado, el Monitor sirve la app bajo una ruta base (`/plugins/easyzfs/`) y esta escucha solo en la dirección local que le pasa (`PROXMENUX_LISTEN`), así que cada página, recurso, llamada a la API y stream SSE viven bajo esa ruta. También confía en las cabeceras firmadas `X-ProxMenux-*` en vez de su propio login, mapeando `admin`, `user` y un nuevo rol `viewer` de solo lectura (las mutaciones responden 403). La instalación independiente no cambia, y el instalador conserva `PROXMENUX_BASE_PATH`, `PROXMENUX_LISTEN` y `PROXMENUX_PLUGIN_SECRET` la próxima vez que se ejecuta.
+
 ### v2.9.34
 
 - **La interfaz sigue el tema y el idioma de la página que la embebe (#181)**: cuando la interfaz corre dentro de otro panel, la primera carga trae `?proxmenux_theme=light|dark&proxmenux_lang=<código>` y los cambios posteriores llegan por `postMessage`. Ambos se aplican al modo de tema `system` y al idioma `auto`, así la pestaña coincide con la página que la rodea. Una elección explícita hecha dentro de EasyZFS sigue mandando, no se guarda nada y una instalación directa se comporta igual que antes.
