@@ -142,7 +142,8 @@ func runInstaller(t *testing.T, mode string, h host) string {
 		"step", "info", "ok", "warn", "run", "write_root_file",
 		"was_installed", "weekly_update_state", "want_weekly_update",
 		"confirm", "_prompt_out", "_read_line", "write_unit", "summary",
-		"die", "configure_env", "random_password", "prompt_password")
+		"die", "configure_env", "random_password", "prompt_password",
+		"integrated_mode", "listen_addr", "check_url")
 	// Las funciones reales se instalan con otro nombre para envolverlas sin
 	// recursión: un envoltorio que llamase a `confirm` se llamaría a sí mismo.
 	// Se cuentan los prompts mostrados (no las llamadas a `confirm`): con --yes
@@ -583,5 +584,65 @@ func TestDepsDebianSkipsHeadersWhenZFSIsInTheKernel(t *testing.T) {
 	withoutZFS := runDepsDebian(t, false)
 	if !strings.Contains(withoutZFS, "linux-headers-") {
 		t.Errorf("sin ZFS en el kernel debe pedir cabeceras para DKMS:\n%s", withoutZFS)
+	}
+}
+
+// TestConfigureEnvIntegrated (#188): en modo integrado el instalador escribe
+// LISTEN_ADDR desde PROXMENUX_LISTEN y añade EASYZFS_BASE_PATH y
+// EASYZFS_PLUGIN_SECRET. Al reinstalar (update con --yes) se reescriben, no se
+// conservan como opcionales ni se duplican.
+func TestConfigureEnvIntegrated(t *testing.T) {
+	const secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	t.Setenv("PROXMENUX_BASE_PATH", "/plugins/easyzfs/")
+	t.Setenv("PROXMENUX_LISTEN", "127.0.0.1:8880")
+	t.Setenv("PROXMENUX_PLUGIN_SECRET", secret)
+
+	env := envFileSection(t, runInstaller(t, "configure_env", host{envWrite: true}))
+	for _, want := range []string{
+		"LISTEN_ADDR=127.0.0.1:8880",
+		"EASYZFS_BASE_PATH=/plugins/easyzfs/",
+		"EASYZFS_PLUGIN_SECRET=" + secret,
+	} {
+		if !hasLine(env, want) {
+			t.Errorf("falta la línea %q en el fichero de entorno:\n%s", want, env)
+		}
+	}
+
+	// Reinstalación: las claves gestionadas se reescriben (no se conservan como
+	// opcionales) y no se duplican.
+	existing := "LISTEN_ADDR=127.0.0.1:9999\n" +
+		"EASYZFS_BASE_PATH=/plugins/old/\n" +
+		"EASYZFS_PLUGIN_SECRET=" + strings.Repeat("0", 64) + "\n"
+	env = envFileSection(t, runInstaller(t, "configure_env", host{envWrite: true, envExisting: existing}))
+	for _, want := range []string{
+		"LISTEN_ADDR=127.0.0.1:8880",
+		"EASYZFS_BASE_PATH=/plugins/easyzfs/",
+		"EASYZFS_PLUGIN_SECRET=" + secret,
+	} {
+		if !hasLine(env, want) {
+			t.Errorf("reinstalación: falta la línea %q:\n%s", want, env)
+		}
+	}
+	if strings.Count(env, "EASYZFS_PLUGIN_SECRET=") != 1 {
+		t.Errorf("EASYZFS_PLUGIN_SECRET duplicado:\n%s", env)
+	}
+	if strings.Count(env, "EASYZFS_BASE_PATH=") != 1 {
+		t.Errorf("EASYZFS_BASE_PATH duplicado:\n%s", env)
+	}
+}
+
+// TestSummaryIntegrated (#188): el resumen en modo integrado menciona el Monitor
+// y la ruta base, no la URL http://ip:puerto de una instalación independiente.
+func TestSummaryIntegrated(t *testing.T) {
+	t.Setenv("PROXMENUX_BASE_PATH", "/plugins/easyzfs/")
+	t.Setenv("PROXMENUX_LISTEN", "127.0.0.1:8880")
+	out := runInstaller(t, "summary", host{hostnameBroken: true})
+	for _, want := range []string{"Instalación completada", "Modo integrado (ProxMenux)", "/plugins/easyzfs/", "127.0.0.1:8880"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("falta %q en el resumen:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "URL:      http://") {
+		t.Errorf("el resumen integrado no debe mostrar URL http://ip:puerto:\n%s", out)
 	}
 }

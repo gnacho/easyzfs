@@ -203,6 +203,9 @@ func main() {
 	keyStore := apikeys.NewStore(database)
 	authManager := auth.NewManager(database, cfg.SessionSecret, cfg.CookieSecure)
 	authManager.SetAPIKeys(keyStore)
+	if cfg.Integrated() {
+		authManager.SetProxMenux(cfg.PluginSecret)
+	}
 
 	// MCP para asistentes de IA (#146): opt-in por env, Bearer-only con API keys
 	// de solo lectura y tools de solo lectura sobre caches. Se monta fuera del
@@ -241,12 +244,26 @@ func main() {
 	if err != nil {
 		log.Fatalf("embed dist: %v", err)
 	}
-	mux.Handle("/", spaHandler(http.FS(webFS), gcIndexOverride(cfg.Demo, webFS)))
+	mux.Handle("/", spaHandler(http.FS(webFS), indexOverride(cfg, webFS)))
+
+	// Modo integrado (ProxMenux, #188): la app se sirve bajo una ruta base
+	// (p.ej. /plugins/easyzfs/). El Monitor manda las peticiones con el prefijo
+	// completo; aquí se quita para que el árbol de rutas de arriba las resuelva
+	// igual que en una instalación independiente.
+	var handler http.Handler = mux
+	if base := cfg.BasePath; base != "" {
+		root := http.NewServeMux()
+		root.Handle(base+"/", http.StripPrefix(base, mux))
+		root.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, base+"/", http.StatusMovedPermanently)
+		})
+		handler = root
+	}
 
 	httpSrv := &http.Server{
 		Addr: cfg.ListenAddr,
 		// Cabeceras de seguridad HTTP en TODAS las respuestas (auditoría P3).
-		Handler:           security.Middleware(mux),
+		Handler:           security.Middleware(handler),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Sin WriteTimeout global: mataría las conexiones SSE.
 	}
@@ -328,31 +345,42 @@ func spaHandler(fsys http.FileSystem, indexOverride []byte) http.Handler {
 	})
 }
 
-// gcIndexOverride inyecta el tracker GoatCounter en el index.html de la SPA
-// SOLO en la demo pública (issue #103): exige DEMO=1 y GC_ORIGIN (p. ej.
-// https://stats.easyzfs.cloudless.club). Se inyecta en RUNTIME y no en build
-// para que el asset oficial de cada release lleve el tracker en la demo sin
-// builds especiales; una instalación normal no define GC_ORIGIN y sirve el
-// index intacto (nunca llama a casa). Los hits se registran con prefijo
-// /demo en el mismo site que la landing. Devuelve nil para servir el index
-// tal cual.
-func gcIndexOverride(demo bool, fsys fs.FS) []byte {
-	origin := strings.TrimRight(os.Getenv("GC_ORIGIN"), "/")
-	if !demo || origin == "" {
+// indexOverride prepara el index.html servido a la SPA: inyecta la ruta base
+// (window.__EASYZFS_BASE__) en modo integrado (ProxMenux, #188) y el tracker
+// GoatCounter en la demo pública (issue #103). Se inyecta en RUNTIME y no en
+// build para que el asset oficial de cada release sirva para cualquier
+// instalación. Devuelve nil para servir el index tal cual (sin cambios).
+func indexOverride(cfg *config.Config, fsys fs.FS) []byte {
+	base := cfg.BasePath // "/plugins/easyzfs" o ""
+	tracker := cfg.Demo && os.Getenv("GC_ORIGIN") != ""
+	if base == "" && !tracker {
 		return nil
 	}
 	raw, err := fs.ReadFile(fsys, "index.html")
 	if err != nil {
-		log.Printf("gc: no pude leer index.html, sin tracker: %v", err)
+		log.Printf("index: no pude leer index.html, sin inyección: %v", err)
 		return nil
 	}
-	snippet := `<script>window.goatcounter={path:function(p){return '/demo'+p}}</script>` +
-		`<script async data-goatcounter="` + origin + `/count" src="` + origin + `/count.js"></script>`
-	out := bytes.Replace(raw, []byte("</head>"), []byte(snippet+"</head>"), 1)
+	out := raw
+	if base != "" {
+		snippet := fmt.Sprintf("<script>window.__EASYZFS_BASE__=%q;</script>", base+"/")
+		out = bytes.Replace(out, []byte("</head>"), []byte(snippet+"</head>"), 1)
+	}
+	if tracker {
+		origin := strings.TrimRight(os.Getenv("GC_ORIGIN"), "/")
+		snippet := `<script>window.goatcounter={path:function(p){return '/demo'+p}}</script>` +
+			`<script async data-goatcounter="` + origin + `/count" src="` + origin + `/count.js"></script>`
+		out = bytes.Replace(out, []byte("</head>"), []byte(snippet+"</head>"), 1)
+	}
 	if len(out) == len(raw) {
-		log.Printf("gc: index.html sin </head>, tracker no inyectado")
+		log.Printf("index: index.html sin </head>, inyección omitida")
 		return nil
 	}
-	log.Printf("gc: tracker GoatCounter activo en la demo (%s)", origin)
+	if base != "" {
+		log.Printf("modo integrado: ruta base %s/", base)
+	}
+	if tracker {
+		log.Printf("gc: tracker GoatCounter activo en la demo (%s)", strings.TrimRight(os.Getenv("GC_ORIGIN"), "/"))
+	}
 	return out
 }

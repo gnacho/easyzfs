@@ -877,6 +877,27 @@ random_password() {
   openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-20
 }
 
+# integrated_mode — ¿el comando corre como plugin ProxMenux en modo integrado?
+# (#188): el Monitor pasa PROXMENUX_BASE_PATH / PROXMENUX_LISTEN /
+# PROXMENUX_PLUGIN_SECRET en el entorno del comando.
+integrated_mode() { [ -n "${PROXMENUX_BASE_PATH:-}" ]; }
+
+# listen_addr — dirección de escucha efectiva: PROXMENUX_LISTEN en modo
+# integrado (p.ej. 127.0.0.1:8880) o :puerto en una instalación independiente.
+listen_addr() {
+  if integrated_mode; then printf '%s' "${PROXMENUX_LISTEN:-127.0.0.1:8080}"; else printf ':%s' "${OPT_PORT}"; fi
+}
+
+# check_url — URL de la comprobación HTTP final. En modo integrado la app
+# vive bajo la ruta base del Monitor; en independiente, en la raíz del puerto.
+check_url() {
+  if integrated_mode; then
+    printf 'http://%s%sapi/version' "${PROXMENUX_LISTEN:-127.0.0.1:8080}" "${PROXMENUX_BASE_PATH}"
+  else
+    printf 'http://127.0.0.1:%s/api/version' "${OPT_PORT}"
+  fi
+}
+
 # configure_env — /etc/easyzfs/env (0600) con las vars exactas que acepta el
 # binario (internal/config): LISTEN_ADDR, DB_PATH, SESSION_SECRET, ADMIN_PASSWORD.
 # Idempotente: en reinstalaciones reutiliza los secretos y el puerto ya existentes.
@@ -900,18 +921,20 @@ configure_env() {
     OPT_PORT="$existing_port"
   fi
 
-  if [ "$OPT_YES" = "0" ] && [ "$PORT_FROM_FLAG" = "0" ]; then
+  if ! integrated_mode && [ "$OPT_YES" = "0" ] && [ "$PORT_FROM_FLAG" = "0" ]; then
     prompt OPT_PORT "Puerto de escucha de la interfaz web" "$OPT_PORT"
   fi
-  if ! [[ "$OPT_PORT" =~ ^[0-9]+$ ]] || [ "$OPT_PORT" -lt 1 ] || [ "$OPT_PORT" -gt 65535 ]; then
-    die "Puerto inválido: ${OPT_PORT}"
+  if ! integrated_mode; then
+    if ! [[ "$OPT_PORT" =~ ^[0-9]+$ ]] || [ "$OPT_PORT" -lt 1 ] || [ "$OPT_PORT" -gt 65535 ]; then
+      die "Puerto inválido: ${OPT_PORT}"
+    fi
   fi
 
   # Puerto ocupado: si coincide con el del env existente es NUESTRO propio
   # servicio corriendo (reinstalación) y no hay conflicto. Si es otro proceso:
   # --port explícito aborta; interactivo pregunta (sugiere el siguiente libre);
   # no interactivo usa el siguiente libre con aviso.
-  if [ "$DRY_RUN" != "1" ] && [ "$OPT_PORT" != "$existing_port" ] && port_in_use "$OPT_PORT"; then
+  if ! integrated_mode && [ "$DRY_RUN" != "1" ] && [ "$OPT_PORT" != "$existing_port" ] && port_in_use "$OPT_PORT"; then
     if [ "$PORT_FROM_FLAG" = "1" ]; then
       die "El puerto ${OPT_PORT} ya está en uso (se pidió con --port). Elige otro: ss -tlnp | grep :${OPT_PORT}"
     fi
@@ -1005,7 +1028,7 @@ configure_env() {
 
   # OJO: $(...) elimina los \n finales; por eso el contenido se compone con
   # saltos de línea literales y se escribe con un único printf '%s\n'.
-  local env_content="LISTEN_ADDR=:${OPT_PORT}
+  local env_content="LISTEN_ADDR=$(listen_addr)
 DB_PATH=${DATA_DIR}/app.db
 SESSION_SECRET=${secret}
 ADMIN_PASSWORD=${admin}
@@ -1020,12 +1043,17 @@ VAPID_SUBJECT=${vapid_sub}"
     env_content+="
 DEMO=1"
   fi
+  if integrated_mode; then
+    env_content+="
+EASYZFS_BASE_PATH=${PROXMENUX_BASE_PATH}
+EASYZFS_PLUGIN_SECRET=${PROXMENUX_PLUGIN_SECRET}"
+  fi
 
   # Variables opcionales que el instalador no gestiona (COOKIE_SECURE,
   # EASYZFS_*, RETENTION_DAYS, ...): se conservan tal cual al reinstalar
   # (issue #173). Las claves que el instalador escribe arriba se sustituyen por
   # su valor nuevo y los comentarios del fichero anterior no se copian.
-  local managed_re='^(LISTEN_ADDR|DB_PATH|SESSION_SECRET|ADMIN_PASSWORD|WEBHOOK_SECRET|VAPID_PUBLIC_KEY|VAPID_PRIVATE_KEY|VAPID_SUBJECT|DEMO)='
+  local managed_re='^(LISTEN_ADDR|DB_PATH|SESSION_SECRET|ADMIN_PASSWORD|WEBHOOK_SECRET|VAPID_PUBLIC_KEY|VAPID_PRIVATE_KEY|VAPID_SUBJECT|DEMO|EASYZFS_BASE_PATH|EASYZFS_PLUGIN_SECRET)='
   local kept=0 line=""
   if [ "$DRY_RUN" != "1" ] && [ -r "$ENV_FILE" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
@@ -1038,11 +1066,12 @@ DEMO=1"
 
   if [ "$DRY_RUN" = "1" ]; then
     info "[DRY-RUN] escribiría ${ENV_FILE} (modo 0600):"
-    printf '    %s\n' "LISTEN_ADDR=:${OPT_PORT}" "DB_PATH=${DATA_DIR}/app.db" \
+    printf '    %s\n' "LISTEN_ADDR=$(listen_addr)" "DB_PATH=${DATA_DIR}/app.db" \
       "SESSION_SECRET=***" "ADMIN_PASSWORD=***" \
       "WEBHOOK_SECRET=***" \
       "VAPID_PUBLIC_KEY=***" "VAPID_PRIVATE_KEY=***" "VAPID_SUBJECT=${vapid_sub}" \
-      "$(if [ "$OPT_DEMO" = "1" ]; then echo 'DEMO=1'; fi)"
+      "$(if [ "$OPT_DEMO" = "1" ]; then echo 'DEMO=1'; fi)" \
+      "$(if integrated_mode; then echo "EASYZFS_BASE_PATH=${PROXMENUX_BASE_PATH}"; echo 'EASYZFS_PLUGIN_SECRET=***'; fi)"
   else
     printf '%s\n' "$env_content" | write_root_file "$ENV_FILE" 0600
   fi
@@ -1055,6 +1084,9 @@ DEMO=1"
     info "Para pasar a producción: quita DEMO=1 de ${ENV_FILE} y reinicia el servicio."
   else
     info "Opcionales que puedes añadir: COOKIE_SECURE=1 (tras proxy TLS), RETENTION_DAYS=30, EASYZFS_ZPOOL_INTERVAL=10 (segundos con UI abierta), EASYZFS_ZPOOL_ALERT_INTERVAL=60 (heartbeat cerrada), EASYZFS_ZPOOL_IDLE_INTERVAL=300 (full collect cerrada), EASYZFS_MCP_ENABLED=1 (endpoint MCP para asistentes de IA; crea una API key de solo lectura en Ajustes), EASYZFS_MCP_RATE_PER_MIN=60, EASYZFS_EMBED_ORIGIN=https://panel.example (origen al que se permite embeber la interfaz en un iframe), DEMO=1, MOCK=1."
+  fi
+  if integrated_mode; then
+    info "Modo integrado (ProxMenux): la interfaz la sirve el Monitor en ${PROXMENUX_BASE_PATH} y escucha solo en $(listen_addr). Sin login propio: la identidad la firma el Monitor."
   fi
 }
 
@@ -1265,7 +1297,7 @@ EOF
 verify_service() {
   step "Verificación"
   if [ "$DRY_RUN" = "1" ]; then
-    info "[DRY-RUN] comprobaría: systemctl is-active easyzfs y HTTP en 127.0.0.1:${OPT_PORT}"
+    info "[DRY-RUN] comprobaría: systemctl is-active easyzfs y HTTP en $(check_url)"
     return 0
   fi
   local i
@@ -1285,34 +1317,41 @@ verify_service() {
   local code="000" i
   for i in $(seq 1 10); do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
-        "http://127.0.0.1:${OPT_PORT}/api/version" 2>/dev/null)" || true
+        "$(check_url)" 2>/dev/null)" || true
     [ "$code" != "000" ] && break
     sleep 1
   done
   if [ "$code" = "000" ]; then
-    warn "Sin respuesta HTTP en 127.0.0.1:${OPT_PORT} (¿firewall o arranque lento?)."
+    warn "Sin respuesta HTTP en $(check_url) (¿firewall o arranque lento?)."
     warn "Comprueba: systemctl status easyzfs && journalctl -u easyzfs -n 50"
   else
-    ok "HTTP escuchando en 127.0.0.1:${OPT_PORT} (/api/version → código ${code})."
+    ok "HTTP escuchando en $(check_url) (código ${code})."
   fi
 }
 
 summary() {
-  local ip=""
-  # Mejor esfuerzo: `hostname -I` no existe en todas las implementaciones
-  # (uutils, en Arch, lo rechaza con código 64) y con set -e y pipefail cortaba
-  # el instalador después de una instalación correcta (issue #170).
-  ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
-  ip="${ip:-127.0.0.1}"
   step "Instalación completada"
-  cat <<EOF
+  if integrated_mode; then
+    cat <<EOF
+  Modo integrado (ProxMenux): la interfaz la sirve el Monitor en ${PROXMENUX_BASE_PATH}.
+  Escucha solo en $(listen_addr) y usa la sesión del Monitor (sin login propio).
+EOF
+  else
+    local ip=""
+    # Mejor esfuerzo: `hostname -I` no existe en todas las implementaciones
+    # (uutils, en Arch, lo rechaza con código 64) y con set -e y pipefail cortaba
+    # el instalador después de una instalación correcta (issue #170).
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+    ip="${ip:-127.0.0.1}"
+    cat <<EOF
   URL:      http://${ip}:${OPT_PORT}
   Usuario:  admin
 EOF
-  if [ -n "$GENERATED_ADMIN" ]; then
+  fi
+  if [ -n "$GENERATED_ADMIN" ] && ! integrated_mode; then
     printf '  Clave:    %s  %s\n' "$GENERATED_ADMIN" \
       "${C_YELLOW:-}(guárdala: solo se muestra esta vez)${C_RESET:-}"
-  else
+  elif ! integrated_mode; then
     printf '  Clave:    la de ADMIN_PASSWORD en %s\n' "$ENV_FILE"
   fi
   cat <<EOF

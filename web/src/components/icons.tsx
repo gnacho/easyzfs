@@ -1,5 +1,6 @@
 // Iconos SVG del mockup (trazo, 24×24)
 import type { SVGProps } from 'react';
+import { basePath } from '../data/base';
 
 type P = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -59,7 +60,7 @@ export const IconPower = (p: P) => base(p, <><path d="M12 2v10" /><path d="M18.4
 // Logo de la app: diseño "E de capas" (assets de branding en /icons)
 export function Logo({ size = 30 }: { size?: number }) {
   return (
-    <img src="/icons/logo.svg" width={size} height={size} alt="EasyZFS"
+    <img src={basePath() + 'icons/logo.svg'} width={size} height={size} alt="EasyZFS"
       style={{ display: 'block', borderRadius: size * 0.22 }} />
   );
 }

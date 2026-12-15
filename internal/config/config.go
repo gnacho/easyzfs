@@ -4,6 +4,7 @@ package config
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"log"
 	"os"
 	"path/filepath"
@@ -72,6 +73,19 @@ type Config struct {
 	// y autentica con API keys de solo lectura existentes (ez_...).
 	MCPEnabled    bool // EASYZFS_MCP_ENABLED=1
 	MCPRatePerMin int  // EASYZFS_MCP_RATE_PER_MIN (def 60)
+
+	// Modo integrado (plugin ProxMenux, issue #188): la app se sirve bajo una
+	// ruta base y confía en la identidad firmada que envía el Monitor, en vez
+	// de su propio login. Vacíos = instalación independiente (sin cambios).
+	BasePath     string // EASYZFS_BASE_PATH (p.ej. "/plugins/easyzfs"), sin barra final
+	PluginSecret []byte // EASYZFS_PLUGIN_SECRET (hex) decodificado; nil = no integrado
+}
+
+// Integrated — ¿la app corre en modo integrado bajo ProxMenux Monitor?
+// Requiere ruta base Y secreto de firma; con uno solo se trata como
+// independiente (se avisa en Load).
+func (c *Config) Integrated() bool {
+	return c.BasePath != "" && len(c.PluginSecret) > 0
 }
 
 // DataDir — directorio de datos del daemon (deriva de DB_PATH): ahí viven la
@@ -136,6 +150,9 @@ func Load() *Config {
 
 		MCPEnabled:    envBool("EASYZFS_MCP_ENABLED"),
 		MCPRatePerMin: envInt("EASYZFS_MCP_RATE_PER_MIN", 60),
+
+		BasePath:     normalizeBasePath(os.Getenv("EASYZFS_BASE_PATH")),
+		PluginSecret: decodePluginSecret(os.Getenv("EASYZFS_PLUGIN_SECRET")),
 	}
 	if cfg.Demo {
 		cfg.Mock = true // demo implica colectores mock
@@ -190,7 +207,48 @@ func Load() *Config {
 		}
 		log.Printf("aviso: %s sin valor; canal de Telegram incompleto y desactivado (faltan ambos: TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID)", missing)
 	}
+	// Modo integrado a medias (issue #188): hace falta ruta base Y secreto.
+	if (cfg.BasePath == "") != (len(cfg.PluginSecret) == 0) {
+		log.Println("aviso: EASYZFS_BASE_PATH y EASYZFS_PLUGIN_SECRET deben ir juntos; modo integrado desactivado")
+	}
 	return cfg
+}
+
+// normalizeBasePath devuelve la ruta base con barra inicial y sin barra final.
+// "" o "/" se tratan como "sin ruta base" (instalación independiente en la raíz).
+func normalizeBasePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || p == "/" {
+		return ""
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = strings.TrimRight(p, "/")
+	if p == "" {
+		return ""
+	}
+	return p
+}
+
+// decodePluginSecret convierte el secreto hexadecimal del contrato de ProxMenux
+// (64 caracteres -> 32 bytes) en la clave HMAC. Un valor no hexadecimal o vacío
+// devuelve nil (modo integrado desactivado, con aviso).
+func decodePluginSecret(s string) []byte {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		log.Printf("aviso: EASYZFS_PLUGIN_SECRET no es hexadecimal; modo integrado desactivado")
+		return nil
+	}
+	if len(b) != 32 {
+		log.Printf("aviso: EASYZFS_PLUGIN_SECRET tiene %d bytes (se esperan 32); modo integrado desactivado", len(b))
+		return nil
+	}
+	return b
 }
 
 func env(key, def string) string {

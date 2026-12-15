@@ -9,13 +9,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-
-	"easyzfs/internal/apikeys"
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"easyzfs/internal/apikeys"
 )
 
 // CookieName — nombre de la cookie de sesión (contrato).
@@ -38,6 +40,9 @@ type Manager struct {
 	secret []byte
 	secure bool
 	keys   *apikeys.Store // opcional: API keys de solo lectura (#87)
+	// proxmenux, si no es nil, activa el modo integrado (ProxMenux, #188):
+	// solo se acepta la identidad firmada del Monitor, nunca cookie ni API key.
+	proxmenux []byte
 }
 
 // NewManager crea el gestor de sesiones.
@@ -48,6 +53,9 @@ func NewManager(d *sql.DB, secret []byte, secureCookies bool) *Manager {
 // SetAPIKeys conecta el store de API keys de solo lectura (opcional; nil =
 // sin soporte de API keys).
 func (m *Manager) SetAPIKeys(s *apikeys.Store) { m.keys = s }
+
+// SetProxMenux activa el modo integrado con la clave HMAC del Monitor.
+func (m *Manager) SetProxMenux(secret []byte) { m.proxmenux = secret }
 
 // CreateSession crea una sesión para el usuario y devuelve la cookie lista.
 func (m *Manager) CreateSession(ctx context.Context, user string) (*http.Cookie, error) {
@@ -168,6 +176,47 @@ func (m *Manager) VerifyPending(token string) (string, bool) {
 	return user, true
 }
 
+// VerifyProxMenux valida los headers X-ProxMenux-* (contrato de plugins de
+// ProxMenux, issue #188) y devuelve el usuario y el rol mapeado. La firma es
+// HMAC-SHA256 sobre "user\nrole\ntimestamp" usando el usuario tal y como llega
+// (percent-encoded); tras verificar se des-encode. Rechaza timestamps fuera de
+// una ventana de 5 minutos y roles desconocidos.
+func VerifyProxMenux(r *http.Request, secret []byte, now time.Time) (user, role string, ok bool) {
+	if len(secret) == 0 {
+		return "", "", false
+	}
+	hUser := r.Header.Get("X-ProxMenux-User")
+	hRole := r.Header.Get("X-ProxMenux-Role")
+	hStamp := r.Header.Get("X-ProxMenux-Timestamp")
+	hSig := r.Header.Get("X-ProxMenux-Signature")
+	if hStamp == "" || hSig == "" {
+		return "", "", false
+	}
+	stamp, err := strconv.ParseInt(hStamp, 10, 64)
+	if err != nil {
+		return "", "", false
+	}
+	if d := now.Unix() - stamp; d > 300 || d < -300 {
+		return "", "", false
+	}
+	switch hRole {
+	case "admin", "user", "viewer":
+	default:
+		return "", "", false
+	}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(hUser + "\n" + hRole + "\n" + hStamp))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(hSig), []byte(expected)) != 1 {
+		return "", "", false
+	}
+	user, err = url.QueryUnescape(hUser)
+	if err != nil {
+		return "", "", false
+	}
+	return user, hRole, true
+}
+
 // Middleware exige sesión válida en todo lo que envuelve; inyecta user+role en ctx.
 // Las rutas públicas (login) se registran FUERA de este middleware.
 // Además de la cookie de sesión, acepta una API key de solo lectura
@@ -175,6 +224,18 @@ func (m *Manager) VerifyPending(token string) (string, bool) {
 // 'user' (nunca admin, las mutaciones admin siguen protegidas).
 func (m *Manager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Modo integrado (ProxMenux, #188): solo identidad firmada del Monitor.
+		if m.proxmenux != nil {
+			user, role, ok := VerifyProxMenux(r, m.proxmenux, time.Now())
+			if !ok {
+				writeAuthErr(w, http.StatusUnauthorized, "unauthorized", "identidad del Monitor no válida")
+				return
+			}
+			ctx := context.WithValue(r.Context(), ctxUser, user)
+			ctx = context.WithValue(ctx, ctxRole, role)
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
 		// 1. Sesión por cookie (preferente).
 		if c, err := r.Cookie(CookieName); err == nil {
 			if user, role, ok := m.Validate(r.Context(), c.Value); ok {

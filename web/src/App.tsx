@@ -187,7 +187,7 @@ function Clock() {
 }
 
 function Shell() {
-  const { t, route, navigate, demo, exitDemo, user, isAdmin, ready, family, mode, themeEff, setMode } = useApp();
+  const { t, route, navigate, demo, exitDemo, user, isAdmin, isViewer, ready, family, mode, themeEff, setMode } = useApp();
   const { openModal } = useModal();
   const [showAlerts, setShowAlerts] = useState(false);
   const [hasPending, setHasPending] = useState(false);
@@ -402,7 +402,7 @@ function Shell() {
                 </span>
                 <span className="tulbl">
                   <b>{user.display_name || user.user}</b>
-                  <span>{isAdmin ? t('mu_r_admin') : t('mu_r_user')}</span>
+                  <span>{isAdmin ? t('mu_r_admin') : isViewer ? t('mu_r_viewer') : t('mu_r_user')}</span>
                 </span>
               </button>
               {showAlerts && <AlertsPanel onClose={() => setShowAlerts(false)} />}
