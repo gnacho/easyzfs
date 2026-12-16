@@ -357,7 +357,13 @@ func TestVerifyProxMenux(t *testing.T) {
 
 	t.Run("firma incorrecta", func(t *testing.T) {
 		sig := proxmenuxSig(secret, "alice", "admin", stamp)
-		sig = "0" + sig[1:]
+		// Cambia el primer carácter por otro distinto: con "0" fijo, una
+		// firma que ya empezaba por "0" seguía siendo válida.
+		first := "0"
+		if sig[0] == '0' {
+			first = "1"
+		}
+		sig = first + sig[1:]
 		if _, _, ok := VerifyProxMenux(req("alice", "admin", stamp, sig), secret, now); ok {
 			t.Fatal("aceptó firma incorrecta")
 		}
