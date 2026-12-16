@@ -867,6 +867,11 @@ setup_dirs() {
   local owner="root" group="root"
   if [ "$OPT_ROOT_MODE" = "0" ]; then owner="$SVC_USER"; group="$SVC_USER"; fi
   run "${SUDO[@]}" install -d -m 0755 -o "$owner" -g "$group" "$DATA_DIR"
+  # install -d solo cambia el directorio. Si antes corrió como root, app.db y
+  # backups/ siguen siendo de root y el servicio no podría escribir en ellos.
+  if [ "$OPT_ROOT_MODE" = "0" ]; then
+    run "${SUDO[@]}" chown -R "${owner}:${group}" "$DATA_DIR"
+  fi
   run "${SUDO[@]}" install -d -m 0750 "$ENV_DIR"
   ok "${DATA_DIR} (datos) y ${ENV_DIR} (config) listos."
 }

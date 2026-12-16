@@ -225,8 +225,9 @@ export function PoolCard({ pool, onChanged }: { pool: Pool; onChanged: () => voi
           }
           return (
           <div className={`vdev${v.status !== 'ONLINE' ? ' faulted' : ''}`} key={v.dev} style={v.replacing ? { flexWrap: 'wrap' } : undefined}>
-            <span className={`led ${v.status === 'ONLINE' ? 'g' : v.status === 'OFFLINE' ? 'o' : 'r'}`} />
-            <span className={`badge ${v.status === 'ONLINE' ? 'ok' : 'err'}`} style={{ padding: '2px 7px' }}>
+            <span className={`led ${v.status === 'ONLINE' ? 'g' : v.status === 'OFFLINE' ? 'o' : 'r'}`}
+              title={statusLabel(v.status, t)} aria-label={statusLabel(v.status, t)} role="img" />
+            <span className={`badge vstate ${v.status === 'ONLINE' ? 'ok' : 'err'}`} style={{ padding: '2px 7px' }} aria-hidden="true">
               <span style={{ display: 'inline-flex' }}>{v.status === 'ONLINE' ? <IconCheck size={11} /> : <IconError size={11} />}</span>
               {statusLabel(v.status, t)}
             </span>
