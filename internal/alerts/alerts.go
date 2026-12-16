@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"easyzfs/internal/channels"
@@ -34,6 +35,12 @@ type Alerter struct {
 	// poolMissingAfter — ventana para alertar de pool conocido no importado
 	// (#136). 0 = default (5 min).
 	poolMissingAfter time.Duration
+
+	// present — pools de la última lectura de zpool list. MissingPools los
+	// descarta aunque known_pools no se haya podido actualizar (p. ej. con la
+	// base de datos en solo lectura): un pool importado nunca sale como perdido.
+	presentMu sync.RWMutex
+	present   map[string]bool
 }
 
 // New crea el Alerter.
@@ -280,6 +287,9 @@ func (a *Alerter) trackPools(ctx context.Context, pools []model.Pool) {
 			log.Printf("alerts: known_pools upsert %s: %v", p.Name, err)
 		}
 	}
+	a.presentMu.Lock()
+	a.present = seen
+	a.presentMu.Unlock()
 	cutoff := now.Add(-a.poolMissingAfter).Format(time.RFC3339)
 	rows, err := a.db.QueryContext(ctx,
 		"SELECT name, last_seen_at FROM known_pools WHERE last_seen_at < ?", cutoff)
@@ -332,12 +342,18 @@ func (a *Alerter) MissingPools(ctx context.Context) ([]model.MissingPool, error)
 		return nil, err
 	}
 	defer rows.Close()
+	a.presentMu.RLock()
+	present := a.present
+	a.presentMu.RUnlock()
 	out := []model.MissingPool{}
 	for rows.Next() {
 		var m model.MissingPool
 		var last string
 		if err := rows.Scan(&m.Name, &last); err != nil {
 			return nil, err
+		}
+		if present[m.Name] {
+			continue
 		}
 		m.LastSeen = parseTS(last)
 		out = append(out, m)

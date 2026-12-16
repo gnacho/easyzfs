@@ -646,3 +646,37 @@ func TestSummaryIntegrated(t *testing.T) {
 		t.Errorf("el resumen integrado no debe mostrar URL http://ip:puerto:\n%s", out)
 	}
 }
+
+// TestSetupDirsOwnsExistingData: con el usuario de servicio, setup_dirs pasa a
+// ese usuario lo que ya había en el directorio de datos (app.db y backups/ de
+// una instalación anterior como root); en modo root no cambia dueños.
+func TestSetupDirsOwnsExistingData(t *testing.T) {
+	src, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcs := extractFuncs(t, string(src), "step", "ok", "run", "setup_dirs")
+	for _, tc := range []struct {
+		rootMode string
+		chown    bool
+	}{{"0", true}, {"1", false}} {
+		script := funcs + `
+DRY_RUN=1
+SUDO=(sudo)
+SVC_USER=easyzfs
+DATA_DIR=/var/lib/easyzfs
+ENV_DIR=/etc/easyzfs
+OPT_ROOT_MODE=` + tc.rootMode + `
+setup_dirs
+`
+		out, err := exec.Command("bash", "-c", script).CombinedOutput()
+		if err != nil {
+			t.Fatalf("setup_dirs (root=%s): %v\n%s", tc.rootMode, err, out)
+		}
+		has := strings.Contains(string(out), "chown -R easyzfs:easyzfs /var/lib/easyzfs")
+		if has != tc.chown {
+			t.Errorf("root=%s: chown -R del directorio de datos = %v, esperado %v\n%s",
+				tc.rootMode, has, tc.chown, out)
+		}
+	}
+}

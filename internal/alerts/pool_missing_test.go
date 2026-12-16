@@ -167,3 +167,37 @@ func TestMissingPools_Contrato(t *testing.T) {
 		}
 	}
 }
+
+// known_pools sin poder escribirse (p. ej. app.db de otro usuario y en solo
+// lectura): un pool que sí aparece en zpool list no sale en MissingPools.
+func TestMissingPools_PoolImportadoConBaseDeDatosSinEscritura(t *testing.T) {
+	a, closeDB := newTestAlerter(t)
+	defer closeDB()
+	a.SetPoolMissingAfter(time.Minute)
+	ctx := context.Background()
+
+	stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
+	for _, name := range []string{"tank", "vault"} {
+		if _, err := a.db.Exec(
+			"INSERT INTO known_pools(name, first_seen_at, last_seen_at) VALUES(?,?,?)",
+			name, stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.db.Exec(`CREATE TRIGGER known_pools_ro BEFORE UPDATE ON known_pools
+		BEGIN SELECT RAISE(ABORT, 'attempt to write a readonly database'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	a.EvaluatePools(ctx, []model.Pool{
+		{Name: "tank", TotalBytes: 100, UsedBytes: 10, Status: "ONLINE"},
+	})
+
+	m, err := a.MissingPools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 1 || m[0].Name != "vault" {
+		t.Fatalf("MissingPools = %v, esperado solo vault (tank está importado)", m)
+	}
+}
