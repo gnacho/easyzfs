@@ -196,8 +196,18 @@ type Scheduler struct {
 	store   *Store
 	actions *actions.Service
 	h       *hub.Hub
-	disks   func() []model.Disk // caché de discos para smart_* con target 'all'
+	disks   func() []model.Disk   // caché de discos para smart_* con target 'all'
+	refresh func(context.Context) // refresca la caché de pools (nil: sin refresco)
 }
+
+// refreshTimeout acota la espera del refresco tras un job.
+const refreshTimeout = 10 * time.Second
+
+// SetRefresher — función que refresca la caché de pools, datasets y
+// snapshots. runJob la llama antes de publicar job.finished: la UI relee las
+// listas al recibir el evento y así ya ve los snapshots que creó o purgó el
+// job. Se fija antes de arrancar Run.
+func (s *Scheduler) SetRefresher(f func(context.Context)) { s.refresh = f }
 
 // New crea el scheduler.
 func New(st *Store, act *actions.Service, h *hub.Hub, disks func() []model.Disk) *Scheduler {
@@ -279,6 +289,14 @@ func (s *Scheduler) runJob(ctx context.Context, j Job) {
 	}
 	if err := s.store.RecordHistory(ctx, j.ID, j.Tipo, j.Target, ok, detail); err != nil {
 		log.Printf("scheduler: history: %v", err)
+	}
+	// Los SMART no cambian nada de la caché de pools; sin nadie con la UI
+	// abierta no hay quien relea, y el job no espera.
+	if s.refresh != nil && s.h.SubscriberCount() > 0 &&
+		(j.Tipo == "snapshot" || j.Tipo == "scrub" || j.Tipo == "trim") {
+		rctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+		s.refresh(rctx)
+		cancel()
 	}
 	s.h.Publish("job.finished", map[string]any{"id": j.ID, "ok": ok, "detail": detail})
 }

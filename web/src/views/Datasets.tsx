@@ -12,7 +12,7 @@ import { getProvider } from '../data';
 export default function Datasets() {
   const { t, isAdmin, caps } = useApp();
   const { openModal } = useModal();
-  const { data, loading } = useData((p) => p.getDatasets());
+  const { data, loading, reload } = useData((p) => p.getDatasets());
   const ops = useData((p) => p.getLongOps());
 
   // Operaciones largas en vivo (rewrite…): refresca el indicador por fila
@@ -26,7 +26,9 @@ export default function Datasets() {
   const [err, setErr] = useState('');
   const dsAct = async (fn: () => Promise<void>) => {
     setErr('');
-    try { await fn(); } catch (e) { setErr(errorMessage(e, t)); }
+    // Tras montar/desmontar/promover se relee la lista (promover mueve el
+    // espacio usado entre el clon y su origen)
+    try { await fn(); reload(); } catch (e) { setErr(errorMessage(e, t)); }
   };
 
   // Glifo de árbol estilo mockup: "├─" para hijos, "└─" para el último hijo

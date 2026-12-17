@@ -68,6 +68,16 @@ type ZpoolCollector struct {
 	// sin el la UI veria el valor antiguo hasta el proximo tick.
 	// Buffer 1 = debounce: una rafaga de mutaciones produce UNA recolecta.
 	refreshCh chan struct{}
+
+	// refreshWaiters — peticiones de Refresh que esperan a que termine la
+	// siguiente recolecta bajo demanda; Run las cierra al acabarla.
+	refreshMu      sync.Mutex
+	refreshWaiters []chan struct{}
+	// stopped se cierra al salir Run: Refresh deja de esperar recolectas que
+	// ya nadie hará (apagado del servicio).
+	stopped chan struct{}
+	// historyCh avisa a runHistory tras cada recolecta completa (buffer 1).
+	historyCh chan struct{}
 }
 
 // NewZpoolCollector crea el colector. Cero en cualquier intervalo usa su default.
@@ -99,6 +109,8 @@ func NewZpoolCollector(d *sql.DB, h *hub.Hub, al *alerts.Alerter,
 		history:        map[string][]model.HistoryEntry{},
 		historyAt:      map[string]time.Time{},
 		refreshCh:      make(chan struct{}, 1),
+		stopped:        make(chan struct{}),
+		historyCh:      make(chan struct{}, 1),
 	}
 }
 
@@ -116,14 +128,49 @@ func (c *ZpoolCollector) RefreshSoon() {
 	}
 }
 
+// Refresh pide una recolecta completa y espera a que termine (o a que venza
+// ctx). Los handlers de mutaciones lo llaman antes de responder: la UI vuelve
+// a pedir la lista en cuanto recibe la respuesta y así ya ve el pool, el
+// dataset o el snapshot nuevo en vez de la caché anterior.
+func (c *ZpoolCollector) Refresh(ctx context.Context) {
+	done := make(chan struct{})
+	c.refreshMu.Lock()
+	c.refreshWaiters = append(c.refreshWaiters, done)
+	c.refreshMu.Unlock()
+	c.RefreshSoon()
+	select {
+	case <-done:
+	case <-c.stopped:
+	case <-ctx.Done():
+	}
+}
+
+// takeRefreshWaiters devuelve las esperas registradas hasta ahora. Run las
+// toma ANTES de recolectar: una espera que llega durante la recolecta deja su
+// aviso en refreshCh y la atiende la pasada siguiente, que ya ve su cambio.
+func (c *ZpoolCollector) takeRefreshWaiters() []chan struct{} {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	w := c.refreshWaiters
+	c.refreshWaiters = nil
+	return w
+}
+
 // Run — bucle con ticker dinamico: full collect con UI abierta, heartbeat
 // ligero con UI cerrada, y backoff tras 3 fallos seguidos.
 func (c *ZpoolCollector) Run(ctx context.Context) {
+	defer func() {
+		close(c.stopped)
+		for _, w := range c.takeRefreshWaiters() {
+			close(w)
+		}
+	}()
 	// Primera pasada completa para llenar la caché antes de que nadie abra la UI.
 	if err := c.fullCollect(ctx); err != nil {
 		log.Printf("zpool: %v", err)
 		c.fails++
 	}
+	go c.runHistory(ctx)
 
 	interval := c.nextInterval(false)
 	t := time.NewTicker(interval)
@@ -136,11 +183,15 @@ func (c *ZpoolCollector) Run(ctx context.Context) {
 		case <-c.refreshCh:
 			// Refresco bajo demanda (mutacion reciente): recolecta completa y
 			// reinicia el tick periodico desde este momento.
+			waiters := c.takeRefreshWaiters()
 			if err := c.fullCollect(ctx); err != nil {
 				log.Printf("zpool refresh: %v", err)
 				c.fails++
 			} else {
 				c.fails = 0
+			}
+			for _, w := range waiters {
+				close(w)
 			}
 			t.Reset(c.nextInterval(c.presenceFn() > 0))
 		case <-t.C:
@@ -225,6 +276,7 @@ func (c *ZpoolCollector) SnapshotGroups() []model.SnapGroup {
 }
 
 // collectOnce — una pasada completa: list → status por pool → datasets → snapshots.
+// El historial de cada pool lo lee runHistory en su propia goroutine.
 func (c *ZpoolCollector) fullCollect(ctx context.Context) error {
 	pools, err := c.listPools(ctx)
 	if err != nil {
@@ -237,19 +289,6 @@ func (c *ZpoolCollector) fullCollect(ctx context.Context) error {
 		c.fillCompressRatio(ctx, &pools[i], now)
 		c.fillPoolProps(ctx, &pools[i], now)
 		c.resolveVdevPaths(ctx, &pools[i])
-	}
-	history := map[string][]model.HistoryEntry{}
-	for i := range pools {
-		// TTL por pool: el historial solo cambia cuando alguien ejecuta
-		// comandos, y en pools grandes la lectura cuesta segundos/cientos
-		// de MB de salida — no tiene sentido en cada tick de 30 s.
-		if time.Since(c.historyAt[pools[i].Name]) < historyTTL {
-			continue
-		}
-		if h := c.fetchHistory(ctx, pools[i].Name); h != nil {
-			history[pools[i].Name] = h
-			c.historyAt[pools[i].Name] = time.Now()
-		}
 	}
 	datasets, err := c.listDatasets(ctx)
 	if err != nil {
@@ -264,23 +303,8 @@ func (c *ZpoolCollector) fullCollect(ctx context.Context) error {
 	c.pools = pools
 	c.datasets = datasets
 	c.snaps = snaps
-	for name, h := range history {
-		c.history[name] = h
-	}
-	// Olvida historiales de pools que ya no existen
-	for name := range c.history {
-		found := false
-		for i := range pools {
-			if pools[i].Name == name {
-				found = true
-				break
-			}
-		}
-		if !found {
-			delete(c.history, name)
-		}
-	}
 	c.mu.Unlock()
+	c.kickHistory()
 
 	c.publishChanges(pools)
 	if c.al != nil {
@@ -372,6 +396,72 @@ func (c *ZpoolCollector) fillPoolProps(ctx context.Context, p *model.Pool, now t
 		}
 	}
 	c.lastPropsAt[key] = now
+}
+
+// runHistory relee 'zpool history' tras cada recolecta completa (aviso por
+// historyCh), con el mismo TTL por pool de siempre, pero en su propia
+// goroutine: en pools grandes tarda decenas de segundos (o hasta
+// historyTimeout) y, dentro de Run, retrasaría las recolectas que esperan
+// las mutaciones. historyAt solo lo toca esta goroutine; history va bajo mu.
+func (c *ZpoolCollector) runHistory(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.historyCh:
+			c.refreshHistory(ctx)
+		}
+	}
+}
+
+// kickHistory avisa a runHistory sin bloquear (si ya hay un aviso pendiente,
+// basta con ese).
+func (c *ZpoolCollector) kickHistory() {
+	select {
+	case c.historyCh <- struct{}{}:
+	default:
+	}
+}
+
+// refreshHistory — una pasada: pools con el TTL vencido y olvido de los que
+// ya no existen.
+func (c *ZpoolCollector) refreshHistory(ctx context.Context) {
+	pools := c.Pools()
+	for i := range pools {
+		if ctx.Err() != nil {
+			return
+		}
+		// TTL por pool: el historial solo cambia cuando alguien ejecuta
+		// comandos, y en pools grandes la lectura cuesta segundos/cientos
+		// de MB de salida — no tiene sentido releerlo en cada tick.
+		if time.Since(c.historyAt[pools[i].Name]) < historyTTL {
+			continue
+		}
+		if h := c.fetchHistory(ctx, pools[i].Name); h != nil {
+			c.mu.Lock()
+			c.history[pools[i].Name] = h
+			c.mu.Unlock()
+			c.historyAt[pools[i].Name] = time.Now()
+		}
+	}
+	// Olvida historiales de pools que ya no existen (la caché de pools puede
+	// haber cambiado mientras se leían los historiales: se consulta de nuevo).
+	current := map[string]bool{}
+	for _, p := range c.Pools() {
+		current[p.Name] = true
+	}
+	c.mu.Lock()
+	for name := range c.history {
+		if !current[name] {
+			delete(c.history, name)
+		}
+	}
+	c.mu.Unlock()
+	for name := range c.historyAt {
+		if !current[name] {
+			delete(c.historyAt, name)
+		}
+	}
 }
 
 // fetchHistory — 'zpool history -i <pool>' parseado EN STREAMING (nil si
