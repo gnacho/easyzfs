@@ -178,6 +178,12 @@ func main() {
 	// Replicación ZFS send/recv (lote C): store propio + ejecución vía longops.
 	longOps := longops.New(h)
 	replRunner := replication.NewRunner(replication.NewStore(database), longOps, h, jobStore, cfg.DataDir(), cfg.Mock)
+	// Jobs y replicaciones refrescan la caché de pools antes de avisar de que
+	// terminaron, para que la UI, que relee al recibir el aviso, vea su resultado.
+	if rf, ok := providers.Pools.(interface{ Refresh(context.Context) }); ok {
+		sched.SetRefresher(rf.Refresh)
+		replRunner.SetRefresher(rf.Refresh)
+	}
 	go replRunner.Run(ctx)
 
 	// Copia de seguridad de la BD: colector por frecuencia horaria + handlers.

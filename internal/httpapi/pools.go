@@ -2,9 +2,39 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"time"
 )
+
+// refreshTimeout acota cuánto espera una mutación a la recolecta: pasado el
+// plazo se responde igual y la UI ve el cambio en el siguiente tick.
+const refreshTimeout = 10 * time.Second
+
+// refreshCache — tras una mutación correcta, pide al colector una recolecta
+// completa y espera a que termine antes de responder. La UI vuelve a pedir la
+// lista en cuanto recibe la respuesta; sin esta espera leería la caché
+// anterior y el pool o dataset recién creado no aparecería hasta cambiar de
+// vista. Con el mock (MOCK=1) no hace nada: sus mutaciones ya tocan su caché.
+func (s *Server) refreshCache(r *http.Request) {
+	switch p := s.pools.(type) {
+	case interface{ Refresh(context.Context) }:
+		ctx, cancel := context.WithTimeout(r.Context(), refreshTimeout)
+		defer cancel()
+		p.Refresh(ctx)
+	case interface{ RefreshSoon() }:
+		p.RefreshSoon()
+	}
+}
+
+// refreshCacheSoon — pide la recolecta sin esperarla (rutas de error, donde
+// el estado pudo cambiar a medias y no conviene retrasar la respuesta).
+func (s *Server) refreshCacheSoon() {
+	if p, ok := s.pools.(interface{ RefreshSoon() }); ok {
+		p.RefreshSoon()
+	}
+}
 
 // listPools — GET /api/pools (caché; vdevs con temp cruzada con discos).
 // missingPools — pools conocidos que no aparecen en zpool list desde hace
@@ -63,6 +93,7 @@ func (s *Server) createPool(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -87,6 +118,7 @@ func (s *Server) importPool(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -103,6 +135,7 @@ func (s *Server) scrubPool(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -124,6 +157,7 @@ func (s *Server) exportPool(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -146,6 +180,7 @@ func (s *Server) addVdev(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -250,6 +285,7 @@ func (s *Server) replaceDisk(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -272,6 +308,7 @@ func (s *Server) vdevAction(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -298,12 +335,7 @@ func (s *Server) setAutotrim(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
-	// Refresco inmediato del colector: sin él la UI (y el SSE) verían el
-	// valor antiguo hasta el próximo tick de 30 s y el toggle "no cambiaría".
-	type refresher interface{ RefreshSoon() }
-	if rc, ok := s.pools.(refresher); ok {
-		rc.RefreshSoon()
-	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -350,6 +382,7 @@ func (s *Server) poolCheckpoint(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -441,6 +474,7 @@ func (s *Server) expandPool(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -463,6 +497,7 @@ func (s *Server) clearPool(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 

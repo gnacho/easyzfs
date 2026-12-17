@@ -42,7 +42,18 @@ type Runner struct {
 	inFlight   map[int64]struct{}
 	inFlightMu sync.Mutex
 	testGate   chan struct{} // solo tests de concurrencia: execute bloquea aquí si != nil
+
+	refresh func(context.Context) // refresca la caché de pools (nil: sin refresco)
 }
+
+// refreshTimeout acota la espera del refresco tras una ejecución.
+const refreshTimeout = 10 * time.Second
+
+// SetRefresher — función que refresca la caché de pools, datasets y
+// snapshots. execute la llama antes de publicar replication.finished y
+// job.finished: la UI relee al recibirlos y así ve los snapshots y el
+// dataset destino nuevos. Se fija antes de arrancar Run.
+func (r *Runner) SetRefresher(f func(context.Context)) { r.refresh = f }
 
 // NewRunner crea el runner de replicación.
 func NewRunner(st *Store, ops *longops.Manager, h *hub.Hub, hist HistoryRecorder, dataDir string, mock bool) *Runner {
@@ -184,6 +195,12 @@ func (r *Runner) execute(ctx context.Context, j Job) {
 		if err := r.hist.RecordHistory(ctx, j.ID, "replication", Target(&j), ok, detail); err != nil {
 			log.Printf("replication: history: %v", err)
 		}
+	}
+	// Sin nadie con la UI abierta no hay quien relea: no se espera.
+	if r.refresh != nil && !r.mock && r.h.SubscriberCount() > 0 {
+		rctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+		r.refresh(rctx)
+		cancel()
 	}
 	r.h.Publish("replication.finished", map[string]any{"id": j.ID, "ok": ok, "detail": detail})
 	r.h.Publish("job.finished", map[string]any{"id": j.ID, "ok": ok, "detail": detail})

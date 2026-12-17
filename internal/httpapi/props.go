@@ -117,6 +117,7 @@ func (s *Server) patchDatasetProps(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	propsCache.Lock()
 	delete(propsCache.m, name) // invalidar tras mutación
 	propsCache.Unlock()
@@ -168,6 +169,7 @@ func (s *Server) inheritDatasetProp(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	propsCache.Lock()
 	delete(propsCache.m, name)
 	propsCache.Unlock()

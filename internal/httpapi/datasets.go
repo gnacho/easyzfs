@@ -70,6 +70,7 @@ func (s *Server) createDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	writeJSON(w, http.StatusCreated, map[string]string{"name": body.Pool + "/" + body.Name})
 }
 
@@ -128,6 +129,7 @@ func (s *Server) unlockDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -151,6 +153,7 @@ func (s *Server) lockDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -206,6 +209,7 @@ func (s *Server) patchDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -221,6 +225,7 @@ func (s *Server) promoteDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -241,6 +246,7 @@ func (s *Server) renameDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -256,6 +262,7 @@ func (s *Server) mountDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -271,6 +278,7 @@ func (s *Server) unmountDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -291,5 +299,6 @@ func (s *Server) deleteDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
 }
