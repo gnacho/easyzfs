@@ -279,7 +279,18 @@ menu() {
   local __var="$1" title="$2" text="$3" __choice=""
   shift 3
   if [ "$USE_WHIPTAIL" = "1" ]; then
-    __choice=$(whiptail --title "$title" --menu "$text" 17 72 7 "$@" 3>&1 1>&2 2>&3) || __choice=""
+    # Ancho: al menos 72, lo que pida la opción más larga (etiqueta, texto y
+    # márgenes del cuadro) y nunca más que el terminal.
+    local __w=72 __cols __len __i __args=("$@")
+    for ((__i = 0; __i + 1 < ${#__args[@]}; __i += 2)); do
+      __len=$(( ${#__args[__i]} + ${#__args[__i+1]} + 10 ))
+      if [ "$__len" -gt "$__w" ]; then __w=$__len; fi
+    done
+    __cols=$(tput cols 2>/dev/null || echo 80)
+    case "$__cols" in ''|*[!0-9]*) __cols=80 ;; esac
+    if [ "$__w" -gt $((__cols - 4)) ]; then __w=$((__cols - 4)); fi
+    if [ "$__w" -lt 72 ]; then __w=72; fi
+    __choice=$(whiptail --title "$title" --menu "$text" 17 "$__w" 7 "$@" 3>&1 1>&2 2>&3) || __choice=""
   else
     local i=1 n=""
     local tags=()

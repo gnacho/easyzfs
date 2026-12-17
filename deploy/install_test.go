@@ -511,6 +511,77 @@ func TestConfirmWhiptailDefault(t *testing.T) {
 	}
 }
 
+// runMenuWhiptail ejecuta menu() de install.sh con USE_WHIPTAIL=1, un
+// whiptail falso que registra sus argumentos y un tput que dice que el
+// terminal tiene cols columnas. Devuelve la línea registrada.
+func runMenuWhiptail(t *testing.T, cols string, options ...string) string {
+	t.Helper()
+	src, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	funcs := extractFuncs(t, string(src), "menu")
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "whiptail"), []byte(fakeWhiptail), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeTput := "#!/usr/bin/env bash\necho \"$FAKE_COLS\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "tput"), []byte(fakeTput), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(dir, "whiptail.log")
+
+	script := `set -euo pipefail
+USE_WHIPTAIL=1
+_prompt_out() { :; }
+_read_line() { :; }
+` + funcs + `
+menu choice "titulo" "texto" "$@"
+`
+	path := binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	cmd := exec.Command("bash", append([]string{"-c", script, "bash"}, options...)...)
+	cmd.Env = append(os.Environ(), "PATH="+path, "WHIPTAIL_LOG="+logPath, "FAKE_COLS="+cols)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("menu (cols=%s): %v\n%s", cols, err, out.String())
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("whiptail no registró argumentos: %v", err)
+	}
+	return string(log)
+}
+
+// TestMenuWhiptailWidthFitsOptions: el cuadro del menú se ensancha hasta la
+// opción más larga, sin pasar del terminal y sin bajar de 72 columnas.
+func TestMenuWhiptailWidthFitsOptions(t *testing.T) {
+	long := strings.Repeat("x", 64) // 1 + 64 + 10 = 75 columnas
+	cases := []struct {
+		name, cols string
+		options    []string
+		width      string
+	}{
+		{"opciones cortas", "200", []string{"a", "corta", "b", "otra"}, "72"},
+		{"opción larga en terminal ancho", "200", []string{"a", long}, "75"},
+		{"opción larga en terminal justo", "78", []string{"a", long}, "74"},
+		{"terminal estrecho", "60", []string{"a", long}, "72"},
+		{"tput sin número", "", []string{"a", long}, "75"},
+	}
+	for _, c := range cases {
+		got := runMenuWhiptail(t, c.cols, c.options...)
+		if !strings.Contains(got, "--menu texto 17 "+c.width+" 7 ") {
+			t.Errorf("%s: se esperaba ancho %s:\n%s", c.name, c.width, got)
+		}
+	}
+}
+
 // runDepsDebian ejecuta deps_debian() de install.sh con apt-get y zpool falsos.
 // zpoolOK decide si el kernel de prueba ya trae ZFS. Devuelve lo que el
 // instalador mandó ejecutar (una línea por llamada a run()).
