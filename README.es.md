@@ -437,6 +437,13 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.9.36
+
+- **Las listas muestran un pool, dataset o snapshot nuevo en cuanto termina la acción (#193)**: crear, importar, borrar o cambiar un pool, dataset, propiedad o snapshot ahora espera a que el colector refresque la caché antes de responder (como máximo 10 s), así que la vista en la que estás enseña el cambio sin cambiar de página ni recargar. Los jobs programados de snapshot, scrub y trim y las replicaciones también refrescan antes de avisar de que terminaron, la vista de Datasets recarga tras montar, desmontar y promover, y la lectura de `zpool history` pasa a su propia goroutine para que un historial grande no retrase una acción.
+- **Los menús del instalador ya no se salen del cuadro (#192)**: whiptail abría todos los menús a 72 columnas y el de privilegios necesita unas 78. El ancho ahora se ajusta a la opción más larga, con tope en el tamaño del terminal y nunca por debajo de 72.
+- **Un pool presente en `zpool list` no se anuncia como perdido (#190)**: cuando no se puede actualizar `known_pools.last_seen_at` (base de datos en solo lectura), la última lista de `zpool list` basta para que un pool importado no salga en el aviso de perdidos. En modo no-root el instalador devuelve `app.db` y `backups/` existentes al usuario del servicio, así que una primera ejecución como root ya no rompe el servicio. En móviles, el badge de estado del disco se oculta solo en vdevs ONLINE; uno con fallo conserva el badge y sus botones pasan a una segunda línea.
+- **Dependencias**: vite actualizado a 8.4.4 en /web (#191).
+
 ### v2.9.35
 
 - **EasyZFS ya puede correr como plugin integrado de ProxMenux (#188)**: instalado por el Catálogo en modo integrado, el Monitor sirve la app bajo una ruta base (`/plugins/easyzfs/`) y esta escucha solo en la dirección local que le pasa (`PROXMENUX_LISTEN`), así que cada página, recurso, llamada a la API y stream SSE viven bajo esa ruta. También confía en las cabeceras firmadas `X-ProxMenux-*` en vez de su propio login, mapeando `admin`, `user` y un nuevo rol `viewer` de solo lectura (las mutaciones responden 403). La instalación independiente no cambia, y el instalador conserva `PROXMENUX_BASE_PATH`, `PROXMENUX_LISTEN` y `PROXMENUX_PLUGIN_SECRET` la próxima vez que se ejecuta.

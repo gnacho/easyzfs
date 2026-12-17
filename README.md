@@ -427,6 +427,13 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.9.36
+
+- **Lists show a new pool, dataset or snapshot as soon as the action finishes (#193)**: creating, importing, deleting or changing a pool, dataset, property or snapshot now waits for the collector to refresh the cache before answering (at most 10 s), so the view you are on shows the change without switching pages or reloading. Scheduled snapshot, scrub and trim jobs and replications also refresh before announcing completion, the Datasets view reloads after mount, unmount and promote, and reading `zpool history` moved to its own goroutine so a large history never delays an action.
+- **Installer menus no longer draw past their box (#192)**: whiptail opened every menu at 72 columns, and the privileges menu needs about 78. The width now fits the longest option, capped by the terminal size and never below 72.
+- **A pool present in `zpool list` is not reported as missing (#190)**: when `known_pools.last_seen_at` cannot be updated (read-only database), the last `zpool list` is enough to keep an imported pool out of the missing banner. In non-root mode the installer now gives existing `app.db` and `backups/` back to the service user, so a first root run no longer breaks the service. On phones, the disk state badge is hidden only for ONLINE vdevs; a faulty one keeps the badge and its buttons wrap to a second line.
+- **Dependencies**: vite bumped to 8.4.4 in /web (#191).
+
 ### v2.9.35
 
 - **EasyZFS can now run as an integrated ProxMenux plugin (#188)**: installed through the Catalog in integrated mode, the app is served by the Monitor under a base path (`/plugins/easyzfs/`) and listens only on the local address it is given (`PROXMENUX_LISTEN`), so every page, asset, API call and SSE stream lives under that path. It also trusts the signed `X-ProxMenux-*` identity headers instead of its own sign-in, mapping `admin`, `user` and a new read-only `viewer` role (mutations answer 403). The standalone install is unchanged, and the installer keeps the `PROXMENUX_BASE_PATH`, `PROXMENUX_LISTEN` and `PROXMENUX_PLUGIN_SECRET` it received the next time it runs.
