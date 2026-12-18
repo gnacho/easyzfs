@@ -156,6 +156,7 @@ export class HttpProvider implements DataProvider {
 
   getPools = () => get<Pool[]>('/pools');
   getMissingPools = () => get<MissingPool[]>('/pools/missing');
+  forgetMissingPool = async (name: string) => { await del<void>(`/pools/missing/${enc(name)}`); };
   createPool = (r: CreatePoolReq) => post<void>('/pools', r);
   importPool = async (name?: string): Promise<string[]> => {
     const r = await post<{ importable?: string[] } | string[]>('/pools/import', name ? { name } : {});

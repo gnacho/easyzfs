@@ -53,6 +53,9 @@ type Pool struct {
 type MissingPool struct {
 	Name     string    `json:"name"`
 	LastSeen time.Time `json:"last_seen"`
+	// Importable — 'zpool import' lo encuentra. false: sus discos no están o
+	// el pool se destruyó, y el admin puede olvidarlo.
+	Importable bool `json:"importable"`
 }
 
 // Capabilities — capacidades derivadas de la versión de OpenZFS del host

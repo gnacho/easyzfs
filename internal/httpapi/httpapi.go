@@ -173,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 	// pools (mutaciones: admin — son potencialmente destructivas)
 	a.HandleFunc("GET /api/pools", s.listPools)
 	a.HandleFunc("GET /api/pools/missing", s.missingPools)
+	a.HandleFunc("DELETE /api/pools/missing/{name}", s.auth.RequireAdmin(s.forgetMissingPool))
 	a.HandleFunc("POST /api/pools", s.auth.RequireAdmin(s.createPool))
 	a.HandleFunc("POST /api/pools/import", s.auth.RequireAdmin(s.importPool))
 	a.HandleFunc("POST /api/pools/{name}/scrub", s.auth.RequireAdmin(s.scrubPool))

@@ -69,6 +69,7 @@ export interface DataProvider {
   // Pools
   getPools(): Promise<Pool[]>;
   getMissingPools(): Promise<MissingPool[]>;
+  forgetMissingPool(name: string): Promise<void>;
   createPool(r: CreatePoolReq): Promise<void>;
   importPool(name?: string): Promise<string[]>;
   scrubAction(pool: string, action: 'start' | 'pause' | 'stop'): Promise<void>;

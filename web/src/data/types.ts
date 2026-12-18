@@ -254,6 +254,8 @@ export interface Pool {
 export interface MissingPool {
   name: string;
   last_seen: string; // RFC3339
+  // 'zpool import' lo encuentra. false: sus discos no están o se destruyó.
+  importable: boolean;
 }
 
 // Entrada de 'zpool history -i' (GET /api/pools/{name}/history).
