@@ -335,6 +335,8 @@ func (s *Server) setAutotrim(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
+	// La siguiente recolecta relee autotrim sin esperar a su TTL.
+	s.forgetPoolProps(name)
 	s.refreshCache(r)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -384,6 +386,14 @@ func (s *Server) poolCheckpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// forgetPoolProps — la próxima recolecta relee autotrim, compressratio y
+// TRIM del pool sin esperar a su TTL (no-op en el mock).
+func (s *Server) forgetPoolProps(name string) {
+	if f, ok := s.pools.(interface{ ForgetPoolProps(string) }); ok {
+		f.ForgetPoolProps(name)
+	}
 }
 
 // expandPool — POST /api/pools/{name}/expand {vdev:"raidz2-0", disk:"sdX",

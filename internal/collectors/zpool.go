@@ -63,6 +63,15 @@ type ZpoolCollector struct {
 	// Cache de propiedades estables y de trim para no repetir comandos en
 	// cada tick del colector.
 	lastPropsAt map[string]time.Time
+	// ttlVals — últimos valores leídos con TTL, por pool. Cada pasada crea
+	// los Pool desde cero; sin esta copia, autotrim, compressratio y el
+	// estado de TRIM quedaban a cero hasta vencer el TTL.
+	ttlVals map[string]*poolTTLVals
+
+	// forget — pools cuyas lecturas con TTL se repiten en la próxima
+	// recolecta completa (tras cambiar autotrim). Lo vacía Run.
+	forgetMu sync.Mutex
+	forget   map[string]bool
 
 	// refreshCh despierta el bucle Run tras una mutacion (autotrim, trim...):
 	// sin el la UI veria el valor antiguo hasta el proximo tick.
@@ -111,6 +120,79 @@ func NewZpoolCollector(d *sql.DB, h *hub.Hub, al *alerts.Alerter,
 		refreshCh:      make(chan struct{}, 1),
 		stopped:        make(chan struct{}),
 		historyCh:      make(chan struct{}, 1),
+	}
+}
+
+// poolTTLVals — valores de un pool que se leen con TTL.
+type poolTTLVals struct {
+	autotrim  bool
+	compRatio float64
+	trim      *model.ScrubInfo // último estado de TRIM leído (nil: ninguno)
+}
+
+// ttl devuelve (creándolos si hace falta) los valores con TTL de un pool.
+func (c *ZpoolCollector) ttl(pool string) *poolTTLVals {
+	if c.ttlVals == nil {
+		c.ttlVals = map[string]*poolTTLVals{}
+	}
+	v := c.ttlVals[pool]
+	if v == nil {
+		v = &poolTTLVals{}
+		c.ttlVals[pool] = v
+	}
+	return v
+}
+
+// applyTTLVals copia en p los últimos valores leídos con TTL, sin ejecutar
+// comandos (pasadas ligeras). Un scrub/resilver en curso manda sobre el TRIM.
+func (c *ZpoolCollector) applyTTLVals(p *model.Pool) {
+	v := c.ttlVals[p.Name]
+	if v == nil {
+		return
+	}
+	p.Autotrim, p.CompRatio = v.autotrim, v.compRatio
+	if v.trim != nil && p.Scrub.State != "running" {
+		p.Scrub = *v.trim
+	}
+}
+
+// ForgetPoolProps hace que la próxima recolecta completa vuelva a leer
+// autotrim, compressratio y TRIM del pool sin esperar a su TTL
+// (tras una mutación que los cambia). Se puede llamar desde cualquier goroutine.
+func (c *ZpoolCollector) ForgetPoolProps(pool string) {
+	c.forgetMu.Lock()
+	defer c.forgetMu.Unlock()
+	if c.forget == nil {
+		c.forget = map[string]bool{}
+	}
+	c.forget[pool] = true
+}
+
+// expireTTLVals — al inicio de cada recolecta completa: aplica los
+// ForgetPoolProps pendientes y olvida los pools que ya no existen (un pool
+// nuevo con el mismo nombre no hereda los valores del anterior).
+func (c *ZpoolCollector) expireTTLVals(pools []model.Pool) {
+	c.forgetMu.Lock()
+	forget := c.forget
+	c.forget = nil
+	c.forgetMu.Unlock()
+	present := map[string]bool{}
+	for i := range pools {
+		present[pools[i].Name] = true
+	}
+	drop := func(name string) {
+		delete(c.ttlVals, name)
+		for _, k := range []string{"props:", "compress:", "trim:"} {
+			delete(c.lastPropsAt, k+name)
+		}
+	}
+	for name := range forget {
+		drop(name)
+	}
+	for name := range c.ttlVals {
+		if !present[name] {
+			drop(name)
+		}
 	}
 }
 
@@ -282,6 +364,7 @@ func (c *ZpoolCollector) fullCollect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	c.expireTTLVals(pools)
 	now := time.Now()
 	for i := range pools {
 		c.fillStatus(ctx, &pools[i]) // tolerante: degrada, no falla la pasada
@@ -325,6 +408,7 @@ func (c *ZpoolCollector) lightCollect(ctx context.Context) error {
 	for i := range pools {
 		c.fillStatus(ctx, &pools[i])
 		c.resolveVdevPaths(ctx, &pools[i])
+		c.applyTTLVals(&pools[i])
 	}
 
 	c.mu.Lock()
@@ -375,12 +459,18 @@ func (c *ZpoolCollector) listPools(ctx context.Context) ([]model.Pool, error) {
 // Estas propiedades cambian muy poco: se cachean con TTL para reducir sudo.
 func (c *ZpoolCollector) fillPoolProps(ctx context.Context, p *model.Pool, now time.Time) {
 	key := "props:" + p.Name
+	v := c.ttl(p.Name)
 	if time.Since(c.lastPropsAt[key]) < propTTL {
+		p.Autotrim = v.autotrim
 		return
 	}
+	// El checkpoint no se lee aquí: la propiedad 'checkpoint' es el espacio
+	// que ocupa ("-" si 0, también mientras se descarta); su existencia la da
+	// 'zpool status' en cada pasada (fillStatus).
 	out, err := executil.Run(ctx, 5*time.Second, "zpool", "get", "-Hp",
-		"-o", "property,value", "autotrim,checkpoint", p.Name)
+		"-o", "property,value", "autotrim", p.Name)
 	if err != nil {
+		p.Autotrim = v.autotrim
 		return
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
@@ -391,10 +481,9 @@ func (c *ZpoolCollector) fillPoolProps(ctx context.Context, p *model.Pool, now t
 		switch f[0] {
 		case "autotrim":
 			p.Autotrim = f[1] == "on"
-		case "checkpoint":
-			p.Checkpoint = f[1] != "-" && f[1] != ""
 		}
 	}
+	v.autotrim = p.Autotrim
 	c.lastPropsAt[key] = now
 }
 
@@ -504,18 +593,22 @@ func (c *ZpoolCollector) History(name string) []model.HistoryEntry {
 // Propiedad estable: se cachea con TTL para reducir llamadas a zfs get.
 func (c *ZpoolCollector) fillCompressRatio(ctx context.Context, p *model.Pool, now time.Time) {
 	key := "compress:" + p.Name
+	v := c.ttl(p.Name)
 	if time.Since(c.lastPropsAt[key]) < propTTL {
+		p.CompRatio = v.compRatio
 		return
 	}
 	out, err := executil.Run(ctx, 5*time.Second, "zfs", "get", "-Hp", "-o", "value",
 		"compressratio", p.Name)
 	if err != nil {
+		p.CompRatio = v.compRatio
 		return
 	}
-	v := strings.TrimSuffix(strings.TrimSpace(string(out)), "x")
-	if n, err := strconv.ParseFloat(v, 64); err == nil {
+	s := strings.TrimSuffix(strings.TrimSpace(string(out)), "x")
+	if n, err := strconv.ParseFloat(s, 64); err == nil {
 		p.CompRatio = n
 	}
+	v.compRatio = p.CompRatio
 	c.lastPropsAt[key] = now
 }
 
@@ -537,6 +630,9 @@ type zpoolStatusJSON struct {
 			Errors        flexInt `json:"errors"`
 			EndTime       string  `json:"end_time"`
 		} `json:"scan_stats"`
+		CheckpointStats *struct {
+			State string `json:"state"` // "EXISTS" | "DISCARDING"
+		} `json:"checkpoint_stats"`
 	} `json:"pools"`
 }
 
@@ -596,6 +692,7 @@ func (c *ZpoolCollector) parseStatusJSON(out []byte, p *model.Pool) bool {
 		c.walkVdev(root, "stripe", p, roles, false)
 	}
 	p.Topo = topoFromRoles(roles)
+	p.Checkpoint = pj.CheckpointStats != nil && pj.CheckpointStats.State == "EXISTS"
 	if ss := pj.ScanStats; ss != nil {
 		kind := "scrub"
 		if ss.Function == "RESILVER" {
@@ -815,6 +912,11 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 				})
 			}
 		}
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "checkpoint:") {
+			// "checkpoint: created <fecha>, consumes <tamaño>" | "checkpoint: discarding"
+			p.Checkpoint = !strings.Contains(t, "discarding")
+			continue
+		}
 		if strings.HasPrefix(strings.TrimSpace(line), "scan:") {
 			c.parseScanLine(line, p)
 		} else if p.Scrub.State == "running" {
@@ -855,14 +957,29 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 // Se ejecuta con TTL: reduce llamadas sudo cuando no hay trim activo.
 func (c *ZpoolCollector) fillTrim(ctx context.Context, p *model.Pool, now time.Time) {
 	key := "trim:" + p.Name
+	v := c.ttl(p.Name)
+	// Sin lectura nueva se repite el último estado de TRIM, salvo que haya
+	// un scrub/resilver en curso (manda, como en parseTrimStatus).
+	reuse := func() {
+		if v.trim != nil && p.Scrub.State != "running" {
+			p.Scrub = *v.trim
+		}
+	}
 	if time.Since(c.lastPropsAt[key]) < trimTTL {
+		reuse()
 		return
 	}
 	out, err := executil.Run(ctx, 15*time.Second, "zpool", "status", "-t", p.Name)
 	if err != nil {
+		reuse()
 		return
 	}
 	c.parseTrimStatus(string(out), p)
+	v.trim = nil
+	if p.Scrub.Kind == "trim" {
+		st := p.Scrub
+		v.trim = &st
+	}
 	c.lastPropsAt[key] = now
 }
 
