@@ -427,6 +427,18 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.9.37
+
+- **Repeated TOTP codes are rejected during sign-in and when enabling 2FA (#199, CWE-294)**: a TOTP code could be replayed within its 30 s validity window because nothing tracked which codes had already been accepted. Each account now remembers the last code consumed and refuses to accept it again until the time step moves on.
+- **Opening the 2FA panel no longer invalidates existing recovery codes (#207)**: the panel re-fetched status every time it was shown and that call regenerated the recovery codes as a side effect, unlike the explicit "Regenerate" button, which asks for confirmation. Checking 2FA status no longer touches the codes.
+- **Replication: a failed run no longer leaks an orphan snapshot (#196)**: when a replication run failed after taking its snapshot, the temporary `ezrepl-*` snapshot on the source stayed behind forever. It is now cleaned up whenever the run does not complete.
+- **A pool recreated with the same name no longer inherits stale state (#197)**: autotrim, compressratio and TRIM state could briefly show the values of the destroyed pool it replaced, because they were keyed only by name. They are now keyed by pool GUID as well, so a new pool starts clean.
+- **A missing pool is only offered for import when `zpool import` actually finds it (#195, thanks @MacRimi)**: a pool could be shown as importable from the exports table even after it had been destroyed outside EasyZFS. The import list now cross-checks `zpool import` before offering a pool.
+- **Pool autotrim, checkpoint, compression ratio and TRIM state no longer drop to zero between reads (#194)**: these values have a TTL and are now kept per pool across collector passes; checkpoint detection also moved to `zpool status`'s `checkpoint_stats.state`, which is reliable on OpenZFS 2.3+, instead of the `checkpoint` property, which is a size, not a flag.
+- **Fixed a data race on the backup subsystem's running flag (#201)**: a plain bool read and written from different goroutines without synchronization could report backups as finished while one was still running, or the other way round. It is now behind a mutex.
+- **`Check()` no longer breaks the Apply/Rollback concurrency guard (#203)**: the health check reset the "update in progress" flag mid-flight, so an update applied while a check happened to run could lose its own guard against a second apply or a concurrent rollback.
+- **`RollupSeriesToDaily` no longer duplicates counts if the process dies mid-rollup (#205)**: the daily rollup inserted the new row and only afterwards deleted the source rows; a crash between the two steps left both the raw rows and the rollup counted. The operation is now atomic.
+
 ### v2.9.36
 
 - **Lists show a new pool, dataset or snapshot as soon as the action finishes (#193)**: creating, importing, deleting or changing a pool, dataset, property or snapshot now waits for the collector to refresh the cache before answering (at most 10 s), so the view you are on shows the change without switching pages or reloading. Scheduled snapshot, scrub and trim jobs and replications also refresh before announcing completion, the Datasets view reloads after mount, unmount and promote, and reading `zpool history` moved to its own goroutine so a large history never delays an action.
