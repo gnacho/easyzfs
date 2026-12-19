@@ -5,6 +5,7 @@ package db
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // Una BD que se quedó en la v5 (antes de push origin/preferencias/quiet hours)
@@ -77,6 +78,82 @@ func TestMigrateDesdeVersionesAnteriores(t *testing.T) {
 	}
 	if err := Migrate(ctx, d); err != nil {
 		t.Fatalf("segunda pasada de Migrate: %v", err)
+	}
+}
+
+// RollupSeriesToDaily (#205) agrega + purga en UNA transacción: si el proceso
+// muere a mitad (modelado aquí como Rollback en vez de Commit — exactamente
+// lo que SQLite hace con una transacción no confirmada tras un corte), la
+// siguiente pasada arranca desde el estado previo intacto y agrega la
+// muestra UNA sola vez, nunca dos.
+func TestRollupSeriesToDailyEsAtomicoAnteCrashSimulado(t *testing.T) {
+	ctx := context.Background()
+	d, err := Open(t.TempDir() + "/rollup-atomico.db")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.Close()
+	if err := Migrate(ctx, d); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	oldTs := time.Now().UTC().Add(-40 * 24 * time.Hour).Format(time.RFC3339)
+	if _, err := d.ExecContext(ctx,
+		"INSERT INTO series(source, ts, value) VALUES ('pool.tank.used', ?, 100)", oldTs); err != nil {
+		t.Fatalf("insert cruda: %v", err)
+	}
+
+	// Modela el "crash": abre tx, hace el INSERT de agregación (misma SQL que
+	// la función real) y en vez de Commit hace Rollback — lo que ocurre si el
+	// proceso muere antes de confirmar; SQLite nunca persiste esa transacción.
+	cutoff := "datetime('now', '-' || 30 || ' days')"
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx simulada: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO series_daily (source, day, avg, min, max, count)
+		SELECT source, substr(ts, 1, 10) AS day,
+		       AVG(value), MIN(value), MAX(value), COUNT(*)
+		FROM series
+		WHERE ts < `+cutoff+`
+		GROUP BY source, day
+		ON CONFLICT(source, day) DO UPDATE SET
+		  avg = (avg * count + excluded.avg * excluded.count) / (count + excluded.count),
+		  min = MIN(min, excluded.min),
+		  max = MAX(max, excluded.max),
+		  count = count + excluded.count`); err != nil {
+		t.Fatalf("insert rollup simulado: %v", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("rollback simulado: %v", err)
+	}
+
+	// Tras el "crash" (rollback), no quedó rastro: ni agregado ni purga.
+	var nDaily, nRaw int
+	d.QueryRow("SELECT COUNT(*) FROM series_daily WHERE source='pool.tank.used'").Scan(&nDaily)
+	d.QueryRow("SELECT COUNT(*) FROM series WHERE source='pool.tank.used'").Scan(&nRaw)
+	if nDaily != 0 || nRaw != 1 {
+		t.Fatalf("tras crash simulado: series_daily=%d (esperado 0), series=%d (esperado 1)", nDaily, nRaw)
+	}
+
+	// El "reinicio" relanza el mantenimiento con la función real (ya con el fix).
+	if _, err := RollupSeriesToDaily(ctx, d, 30); err != nil {
+		t.Fatalf("RollupSeriesToDaily tras reinicio: %v", err)
+	}
+
+	var countFinal int
+	if err := d.QueryRow("SELECT count FROM series_daily WHERE source='pool.tank.used'").
+		Scan(&countFinal); err != nil {
+		t.Fatalf("select final: %v", err)
+	}
+	if countFinal != 1 {
+		t.Fatalf("count final = %d, esperado 1 (una sola muestra real, sin duplicar)", countFinal)
+	}
+	var rawFinal int
+	d.QueryRow("SELECT COUNT(*) FROM series WHERE source='pool.tank.used'").Scan(&rawFinal)
+	if rawFinal != 0 {
+		t.Fatalf("crudas tras rollup real = %d, esperado 0 (ya agregada y purgada)", rawFinal)
 	}
 }
 
