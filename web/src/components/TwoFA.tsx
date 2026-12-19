@@ -22,17 +22,19 @@ export function TwoFAPanel() {
   const [err, setErr] = useState('');
   const [copied, setCopied] = useState(false);
 
+  // Solo refleja el estado (activo/inactivo). NUNCA debe regenerar los
+  // recovery codes como efecto de simplemente abrir/ver el panel (#207):
+  // regenerateRecoveryCodes() es destructivo (borra los códigos anteriores),
+  // y aquí se llamaba sin confirmación cada vez que se montaba el componente
+  // (p. ej. al expandir el acordeón "Verificación en dos pasos" en Ajustes).
+  // Esa acción solo debe dispararla el usuario explícitamente: al confirmar
+  // el alta (confirmSetup, los códigos son legítimamente nuevos) o con el
+  // botón "Regenerar" (regen, con window.confirm de aviso).
   const loadStatus = useCallback(async () => {
     setErr('');
     try {
       const st = await getProvider().get2FAStatus();
       setPhase(st.enabled ? 'active' : 'off');
-      if (st.enabled) {
-        try {
-          const c = await getProvider().regenerateRecoveryCodes();
-          setCodes(c.codes);
-        } catch { /* sin códigos: no bloquear el estado activo */ }
-      }
     } catch {
       setPhase('off');
     }
