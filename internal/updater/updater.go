@@ -298,10 +298,13 @@ func (u *Updater) setProgress(step string, pct int) {
 // Check consulta GitHub y devuelve si hay una release semver más reciente.
 // No aplica nada. Se puede llamar bajo demanda (botón) o en un ticker.
 func (u *Updater) Check(ctx context.Context) (Status, error) {
-	u.mu.Lock()
-	u.inProgress = false // un check no es un apply
-	u.mu.Unlock()
-
+	// NO tocar u.inProgress aquí: esa bandera la poseen Apply/Rollback (son
+	// los únicos que pueden estar "en curso"). inProgress es estado solo en
+	// memoria (arranca en false en cada arranque del proceso), así que no
+	// existe un "inProgress colgado" real que este Check deba limpiar; lo
+	// único que conseguía era pisar la bandera de un Apply/Rollback genuino
+	// si un Check (botón manual o el ticker de 24h) se solapaba en el tiempo,
+	// rompiendo la guarda de "no hay dos operaciones a la vez" (bug #203).
 	up, err := u.newUpdater()
 	if err != nil {
 		return Status{Current: u.current}, fmt.Errorf("updater: config: %w", err)
