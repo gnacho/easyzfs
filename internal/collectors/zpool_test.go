@@ -224,7 +224,7 @@ func fakePoolWithData(t *testing.T) (dir, logFile string) {
 echo "$@" >> ` + logFile + `
 case "$1" in
 list)
-  printf 'tank\t123456789\t12345678\t0\tONLINE\n'
+  printf 'tank\t123456789\t12345678\t0\tONLINE\t1111111111111111111\n'
   ;;
 status)
   printf '{"pools":{"tank":{"name":"tank","state":"ONLINE","vdevs":{"tank":{"name":"tank","vdev_type":"root","state":"ONLINE","vdevs":{}}}}}}'
@@ -271,6 +271,36 @@ func TestLightCollectFewerCommandsThanFull(t *testing.T) {
 
 	if fullCalls <= lightCalls {
 		t.Fatalf("fullCollect deberia generar mas llamadas que lightCollect (full=%d light=%d)", fullCalls, lightCalls)
+	}
+}
+
+// issue #197: lightCollect debe detectar, por GUID, que "tank" es un pool
+// distinto al que se vio en la pasada anterior (destruido y recreado con el
+// mismo nombre sin que listPools lo viera nunca ausente) y no heredarle el
+// autotrim/compressratio/TRIM del anterior.
+func TestLightCollectDoesNotInheritStaleTTLValues(t *testing.T) {
+	fakePoolWithData(t)
+
+	c := NewZpoolCollector(nil, hub.NewHub(), nil, 0, 0, 0, func() int { return 0 })
+	// Simula una pasada anterior que vio "tank" con OTRO guid (el pool
+	// destruido), con su autotrim/ratio/TRIM cacheados con TTL.
+	c.lastGUID = map[string]string{"tank": "9999999999999999999"}
+	v := c.ttl("tank")
+	v.autotrim = true
+	v.compRatio = 3.0
+
+	// El fake "zpool list" de fakePoolWithData devuelve "tank" con un guid
+	// distinto (1111111111111111111): mismo nombre, pool nuevo.
+	if err := c.lightCollect(context.Background()); err != nil {
+		t.Fatalf("lightCollect: %v", err)
+	}
+	pools := c.Pools()
+	if len(pools) != 1 {
+		t.Fatalf("esperaba 1 pool, hay %d", len(pools))
+	}
+	if pools[0].Autotrim || pools[0].CompRatio != 0 {
+		t.Fatalf("el pool 'tank' recreado heredó autotrim=%v compRatio=%v del pool anterior borrado",
+			pools[0].Autotrim, pools[0].CompRatio)
 	}
 }
 

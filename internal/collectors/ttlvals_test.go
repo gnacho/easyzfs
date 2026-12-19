@@ -137,6 +137,33 @@ func TestLightPassKeepsTTLValues(t *testing.T) {
 	checkProps(t, "pasada ligera", p)
 }
 
+// issue #197: lightCollect también debe olvidar los valores de un pool que
+// ha cambiado de identidad (mismo nombre, GUID distinto), igual que
+// fullCollect, para que un pool nuevo con el mismo nombre no herede el
+// autotrim/compressratio/TRIM del anterior mientras la UI está cerrada
+// (antes de este fix solo fullCollect llamaba a expireTTLVals; lightCollect
+// llamaba a applyTTLVals directamente, y expireTTLVals solo miraba ausencia
+// por nombre, que no detecta una recreación atómica con el mismo nombre).
+func TestLightCollectForgetsVanishedPool(t *testing.T) {
+	fakePoolProps(t)
+	c := NewZpoolCollector(nil, nil, nil, 0, 0, 0, func() int { return 0 })
+	fill(c, &model.Pool{Name: "tank"}, time.Now())
+	c.lastGUID = map[string]string{"tank": "old-guid"}
+
+	// El pool "tank" se destruye y se recrea fuera de la app (CLI directo),
+	// con un GUID distinto: listPools lo sigue viendo presente con el mismo
+	// nombre, nunca ausente. Reproduce exactamente lo que hace lightCollect:
+	// expireTTLVals(pools) seguido de applyTTLVals.
+	pools := []model.Pool{{Name: "tank", GUID: "new-guid"}}
+	c.expireTTLVals(pools)
+	c.applyTTLVals(&pools[0])
+
+	if pools[0].Autotrim || pools[0].CompRatio != 0 || pools[0].Scrub.Kind == "trim" {
+		t.Fatalf("el pool 'tank' recreado heredó valores del anterior: autotrim=%v compRatio=%v scan=%s/%s",
+			pools[0].Autotrim, pools[0].CompRatio, pools[0].Scrub.Kind, pools[0].Scrub.State)
+	}
+}
+
 // El checkpoint se toma de 'zpool status': la propiedad 'checkpoint' es su
 // tamaño y vale "-" mientras se descarta.
 func TestCheckpointFromStatus(t *testing.T) {

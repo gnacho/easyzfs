@@ -67,6 +67,12 @@ type ZpoolCollector struct {
 	// los Pool desde cero; sin esta copia, autotrim, compressratio y el
 	// estado de TRIM quedaban a cero hasta vencer el TTL.
 	ttlVals map[string]*poolTTLVals
+	// lastGUID — último GUID visto por nombre de pool (issue #197). Si el
+	// nombre persiste pero el GUID cambia, es un pool distinto (destruido y
+	// recreado con el mismo nombre sin que listPools lo viera nunca
+	// ausente): expireTTLVals usa esto para no heredarle los valores con
+	// TTL del pool anterior.
+	lastGUID map[string]string
 
 	// forget — pools cuyas lecturas con TTL se repiten en la próxima
 	// recolecta completa (tras cambiar autotrim). Lo vacía Run.
@@ -168,17 +174,25 @@ func (c *ZpoolCollector) ForgetPoolProps(pool string) {
 	c.forget[pool] = true
 }
 
-// expireTTLVals — al inicio de cada recolecta completa: aplica los
-// ForgetPoolProps pendientes y olvida los pools que ya no existen (un pool
-// nuevo con el mismo nombre no hereda los valores del anterior).
+// expireTTLVals — en cada recolecta (completa o ligera): aplica los
+// ForgetPoolProps pendientes y olvida los pools que ya no existen o que han
+// cambiado de identidad (un pool nuevo con el mismo nombre no hereda los
+// valores del anterior, issue #197).
+//
+// La ausencia en la lista (zpool destruido y aún no recreado) es la señal
+// obvia, pero no detecta la recreación atómica: si el pool se destruye y se
+// recrea con el MISMO nombre entre dos listados, nunca aparece ausente. Para
+// ese caso se compara el GUID (identificador estable de ZFS, no cambia con
+// export/import pero sí al crear un pool nuevo): si el nombre persiste con
+// un GUID distinto al último visto, es un pool distinto.
 func (c *ZpoolCollector) expireTTLVals(pools []model.Pool) {
 	c.forgetMu.Lock()
 	forget := c.forget
 	c.forget = nil
 	c.forgetMu.Unlock()
-	present := map[string]bool{}
+	present := map[string]string{} // nombre -> guid (puede ser "" si no se leyó)
 	for i := range pools {
-		present[pools[i].Name] = true
+		present[pools[i].Name] = pools[i].GUID
 	}
 	drop := func(name string) {
 		delete(c.ttlVals, name)
@@ -189,9 +203,25 @@ func (c *ZpoolCollector) expireTTLVals(pools []model.Pool) {
 	for name := range forget {
 		drop(name)
 	}
+	if c.lastGUID == nil {
+		c.lastGUID = map[string]string{}
+	}
 	for name := range c.ttlVals {
-		if !present[name] {
+		guid, stillPresent := present[name]
+		recreated := stillPresent && guid != "" && c.lastGUID[name] != "" && guid != c.lastGUID[name]
+		if !stillPresent || recreated {
 			drop(name)
+		}
+	}
+	// Pools que ya no existen tampoco necesitan seguir recordando su GUID.
+	for name := range c.lastGUID {
+		if _, ok := present[name]; !ok {
+			delete(c.lastGUID, name)
+		}
+	}
+	for name, guid := range present {
+		if guid != "" {
+			c.lastGUID[name] = guid
 		}
 	}
 }
@@ -405,6 +435,11 @@ func (c *ZpoolCollector) lightCollect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Mismo olvido que fullCollect (issue #197): si un pool se destruye y se
+	// recrea con el mismo nombre por CLI directo mientras la UI está cerrada,
+	// sin esto el nuevo pool heredaría el autotrim/compressratio/TRIM del
+	// anterior hasta la próxima recolecta completa.
+	c.expireTTLVals(pools)
 	for i := range pools {
 		c.fillStatus(ctx, &pools[i])
 		c.resolveVdevPaths(ctx, &pools[i])
@@ -422,10 +457,12 @@ func (c *ZpoolCollector) lightCollect(ctx context.Context) error {
 	return nil
 }
 
-// listPools — 'zpool list -Hp' con columnas explícitas por nombre.
+// listPools — 'zpool list -Hp' con columnas explícitas por nombre. Incluye
+// "guid" (gratis, mismo comando): identifica el pool aunque se destruya y se
+// recree con el mismo nombre (issue #197).
 func (c *ZpoolCollector) listPools(ctx context.Context) ([]model.Pool, error) {
 	out, err := executil.Run(ctx, 10*time.Second, "zpool", "list", "-Hp",
-		"-o", "name,size,alloc,fragmentation,health")
+		"-o", "name,size,alloc,fragmentation,health,guid")
 	if err != nil {
 		return nil, err
 	}
@@ -447,6 +484,9 @@ func (c *ZpoolCollector) listPools(ctx context.Context) ([]model.Pool, error) {
 			Status:     f[4],
 			Scrub:      model.ScrubInfo{State: "none"},
 			Vdevs:      []model.Vdev{},
+		}
+		if len(f) >= 6 {
+			p.GUID = f[5]
 		}
 		pools = append(pools, p)
 	}
