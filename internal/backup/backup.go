@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -45,7 +46,12 @@ type Store struct {
 	db       *sql.DB
 	dir      string
 	settings *settings.Store
-	running  bool
+	// running: guarda de un solo respaldo en vuelo. atomic.Bool porque Run
+	// se llama desde goroutines distintas sin ninguna otra sincronización:
+	// el ticker de RunLoop y el handler HTTP de "Forzar ahora" pueden
+	// solaparse en el tiempo (detectado con -race: data race real sobre un
+	// bool plano, no solo una hipótesis teórica).
+	running atomic.Bool
 }
 
 // New crea el store; dir por defecto = <dir de la BD>/backups.
@@ -106,7 +112,7 @@ func (s *Store) Status(ctx context.Context) Status {
 		Enabled:       st.BackupEnabled,
 		FreqHours:     st.BackupFreqHours,
 		RetentionDays: st.BackupRetentionDays,
-		Running:       s.running,
+		Running:       s.running.Load(),
 		Last:          last,
 		Dir:           s.dir,
 	}
@@ -120,11 +126,15 @@ func (s *Store) Status(ctx context.Context) Status {
 // Run ejecuta un respaldo ahora (VACUUM INTO) y purga por retención.
 // Devuelve el fichero creado.
 func (s *Store) Run(ctx context.Context) (*File, error) {
-	if s.running {
+	// CompareAndSwap: check-and-set atómico. Con un bool plano, dos llamadas
+	// concurrentes (ticker de RunLoop + "Forzar ahora" del admin) podían leer
+	// ambas running=false antes de que ninguna escribiera running=true, y
+	// lanzar dos VACUUM INTO a la vez (además de la data race en sí, marcada
+	// por -race).
+	if !s.running.CompareAndSwap(false, true) {
 		return nil, fmt.Errorf("ya hay un respaldo en curso")
 	}
-	s.running = true
-	defer func() { s.running = false }()
+	defer s.running.Store(false)
 
 	if err := os.MkdirAll(s.dir, 0o750); err != nil {
 		return nil, err
