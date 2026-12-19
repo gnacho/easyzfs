@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -104,6 +105,30 @@ func TestStatusIncludesRestartConfigured(t *testing.T) {
 
 	if !u.Status().RestartConfigured {
 		t.Error("expected RestartConfigured=true when units are present")
+	}
+}
+
+// TestCheckNoPisaInProgressDeApplyEnCurso (#203): Check() (botón manual o el
+// ticker de 24h) no debe tocar inProgress; esa bandera es de Apply/Rollback.
+// Antes del fix, Check() ponía inProgress=false incondicionalmente nada más
+// entrar, así que si se solapaba en el tiempo con un Apply/Rollback real
+// (p.ej. el admin pulsa "comprobar actualizaciones" mientras una actualización
+// ya está descargándose), pisaba la bandera y rompía la guarda de "no hay dos
+// operaciones a la vez" tanto en Plan() como en el propio Apply()/Rollback().
+func TestCheckNoPisaInProgressDeApplyEnCurso(t *testing.T) {
+	u := New("1.0.0", t.TempDir(), "")
+	u.mu.Lock()
+	u.inProgress = true // simula un Apply()/Rollback() genuino en curso
+	u.mu.Unlock()
+
+	// Check() fallará (sin red real), pero eso es irrelevante para esta
+	// prueba: lo que importa es que no toque inProgress en ningún punto.
+	u.Check(context.Background())
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.inProgress {
+		t.Fatal("Check() reseteó inProgress a false mientras un Apply/Rollback real seguía en curso")
 	}
 }
 
