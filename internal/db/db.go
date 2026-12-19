@@ -270,10 +270,21 @@ func PurgeSeries(ctx context.Context, d *sql.DB, retentionDays int) (int64, erro
 // RollupSeriesToDaily agrega a series_daily (AVG/MIN/MAX por source y día)
 // todas las muestras crudas más viejas que retentionDays, y luego las borra.
 // UPSERT: re-agregar un día ya presente lo recalcula (idempotente).
+//
+// Agregado + purga van en UNA transacción (#205): si el proceso muere entre
+// ambos pasos (corte de luz, OOM-kill) sin el commit, la próxima pasada de
+// mantenimiento repite limpio desde el mismo estado consistente — sin esto,
+// las crudas seguían sin borrar y la siguiente pasada las volvía a agregar
+// sobre el rollup ya hecho, duplicando count/avg/min/max para siempre.
 func RollupSeriesToDaily(ctx context.Context, d *sql.DB, retentionDays int) (int64, error) {
 	cutoff := "datetime('now', '-' || " + strconv.Itoa(retentionDays) + " || ' days')"
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op tras Commit
 	// 1. Agregar crudas viejas → series_daily (por source y día).
-	if _, err := d.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO series_daily (source, day, avg, min, max, count)
 		SELECT source, substr(ts, 1, 10) AS day,
 		       AVG(value), MIN(value), MAX(value), COUNT(*)
@@ -288,11 +299,18 @@ func RollupSeriesToDaily(ctx context.Context, d *sql.DB, retentionDays int) (int
 		return 0, err
 	}
 	// 2. Borrar las crudas ya agregadas.
-	res, err := d.ExecContext(ctx, "DELETE FROM series WHERE ts < "+cutoff)
+	res, err := tx.ExecContext(ctx, "DELETE FROM series WHERE ts < "+cutoff)
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // PurgeSeriesDaily borra agregados diarios más viejos que days (retención
