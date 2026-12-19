@@ -110,6 +110,10 @@ case "$cmd" in
       echo "cannot open 'tank/a#ezrepl-last': bookmark does not exist" >&2
       exit 1
     fi
+    if [[ "$*" != *" -i "* && -f "$FAKE_STATE/fail_full" ]]; then
+      echo "broken pipe" >&2
+      exit 1
+    fi
     echo "datos-del-send" ;;
   recv)
     cat > /dev/null ;;
@@ -231,6 +235,61 @@ func TestRunIncrementalFailureWithoutForceFull(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "force_full") {
 		t.Errorf("el error debe indicar la opción force_full: %v", err)
+	}
+	// issue #196: el snapshot que run() crea al principio no debe quedar
+	// huérfano en el origen cuando la ejecución falla; prune() antes solo
+	// corría en el camino de éxito (postSuccess).
+	snaps := strings.Fields(readLog(t, filepath.Join(stateDir, "snaps")))
+	if len(snaps) != 0 {
+		t.Errorf("run() fallido dejó snapshot(s) huérfano(s) sin podar: %v", snaps)
+	}
+}
+
+// issue #196: un envío completo (no incremental, primera ejecución del job)
+// que falla tampoco debe dejar el snapshot que acaba de crear.
+func TestRunFullSendFailureLeavesNoOrphanSnapshot(t *testing.T) {
+	_, stateDir := fakeBin(t)
+	os.WriteFile(filepath.Join(stateDir, "fail_full"), []byte("1"), 0o644)
+	r := newTestRunner(t)
+	j := localJob() // sin LastBookmark: primera ejecución, send completo
+
+	err := r.run(context.Background(), j)
+	if err == nil {
+		t.Fatal("el envío completo debería fallar")
+	}
+	if !strings.Contains(err.Error(), "envío completo falló") {
+		t.Errorf("error inesperado: %v", err)
+	}
+	snaps := strings.Fields(readLog(t, filepath.Join(stateDir, "snaps")))
+	if len(snaps) != 0 {
+		t.Errorf("run() fallido (envío completo) dejó snapshot(s) huérfano(s) sin podar: %v", snaps)
+	}
+}
+
+// issue #196: si el reintento con force_full también falla (destino
+// vuelve a fallar tras destruirlo), el snapshot creado al principio de run()
+// tampoco debe quedar huérfano.
+func TestRunForceFullRetryFailureLeavesNoOrphanSnapshot(t *testing.T) {
+	_, stateDir := fakeBin(t)
+	r := newTestRunner(t)
+	j := localJob()
+	j.ForceFull = true
+	j.LastBookmark = "ezrepl-20000101-000000"
+	// El incremental falla por divergencia; el reintento completo con
+	// force_full también falla (fail_full queda activo desde el principio).
+	os.WriteFile(filepath.Join(stateDir, "fail_incr"), []byte("1"), 0o644)
+	os.WriteFile(filepath.Join(stateDir, "fail_full"), []byte("1"), 0o644)
+
+	err := r.run(context.Background(), j)
+	if err == nil {
+		t.Fatal("el reintento completo también debería fallar")
+	}
+	if !strings.Contains(err.Error(), "envío completo también falló") {
+		t.Errorf("error inesperado: %v", err)
+	}
+	snaps := strings.Fields(readLog(t, filepath.Join(stateDir, "snaps")))
+	if len(snaps) != 0 {
+		t.Errorf("run() fallido (force_full) dejó snapshot(s) huérfano(s) sin podar: %v", snaps)
 	}
 }
 

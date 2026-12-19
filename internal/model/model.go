@@ -46,6 +46,11 @@ type Pool struct {
 	// RaidzVdevs — nombres de los vdevs raidz del pool ("raidz2-0"…), objetivo
 	// válido de 'zpool attach <pool> <vdev> <disco>' (RAID-Z expansion, lote D).
 	RaidzVdevs []string `json:"raidz_vdevs,omitempty"`
+	// GUID — identificador estable del pool (propiedad "guid" de ZFS). No
+	// cambia con zpool export/import, pero SÍ cambia si el pool se destruye
+	// y se crea uno nuevo, aunque reutilice el mismo nombre. Uso interno del
+	// colector (issue #197): no se expone al frontend.
+	GUID string `json:"-"`
 }
 
 // MissingPool — pool conocido (visto antes por el colector) que ya no aparece
