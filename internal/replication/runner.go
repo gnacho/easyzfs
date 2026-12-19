@@ -227,6 +227,19 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	if _, err := executil.Run(ctx, 60*time.Second, "zfs", "snapshot", fullSnap); err != nil {
 		return fmt.Errorf("snapshot %s: %w", fullSnap, err)
 	}
+	// Si la función vuelve sin pasar por postSuccess (cualquier error o
+	// cancelación), el snapshot recién creado no sirve de base para el
+	// próximo incremental: se borra aquí para no dejarlo huérfano en cada
+	// intento fallido (issue #196 — prune() solo corre en el camino de éxito).
+	ok := false
+	defer func() {
+		if ok {
+			return
+		}
+		if _, err := executil.Run(ctx, 30*time.Second, "zfs", "destroy", fullSnap); err != nil {
+			log.Printf("replication: job %d: limpieza de %s tras fallo: %v", j.ID, fullSnap, err)
+		}
+	}()
 	incremental := j.LastBookmark != ""
 	op, err := r.ops.Start("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, incremental))
 	if err != nil {
@@ -234,7 +247,11 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	}
 	res := r.waitOp(ctx, op.ID)
 	if res.Status == longops.StatusDone {
-		return r.postSuccess(ctx, j, snap)
+		if err := r.postSuccess(ctx, j, snap); err != nil {
+			return err
+		}
+		ok = true
+		return nil
 	}
 	if res.Status == longops.StatusCanceled {
 		return errors.New("cancelada por el usuario")
@@ -262,7 +279,11 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	if res2.Status != longops.StatusDone {
 		return fmt.Errorf("force_full: el envío completo también falló: %s", opError(res2))
 	}
-	return r.postSuccess(ctx, j, snap)
+	if err := r.postSuccess(ctx, j, snap); err != nil {
+		return err
+	}
+	ok = true
+	return nil
 }
 
 // postSuccess — tras un send|recv correcto: mover el bookmark ezrepl-last al
