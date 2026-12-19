@@ -230,7 +230,7 @@ func (s *Server) login2FA(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "bad_code", "código incorrecto")
 		return
 	}
-	if totp.Validate(strings.TrimSpace(body.Code), secret, now) {
+	if s.validateTOTPOnce(r.Context(), user, secret, body.Code, now) {
 		s.loginLimiter.success(key)
 		s.finishLogin2FA(w, r, user)
 		return
@@ -261,6 +261,32 @@ func (s *Server) finishLogin2FA(w http.ResponseWriter, r *http.Request, user str
 func (s *Server) require2FA(ctx context.Context, user string) bool {
 	enabled, err := s.users.TOTPEnabled(ctx, user)
 	return err == nil && enabled
+}
+
+// validateTOTPOnce valida un código TOTP e impide su repetición (anti-replay,
+// RFC 6238 §5.2): si el código coincide con un time-step ya consumido antes
+// (p.ej. la misma petición repetida por un atacante que la capturó), lo
+// rechaza aunque esté dentro de la ventana de tolerancia habitual. El avance
+// del último step consumido es un UPDATE condicionado atómico, así que dos
+// peticiones paralelas con el mismo código solo pueden colar una.
+//
+// Se usa solo en login2FA: es el único punto donde un código TOTP capturado
+// permite crear una sesión nueva e independiente cada vez que se repite (el
+// pending token no es de un solo uso, ver VerifyPending). my2FAConfirm y
+// my2FADisable no lo necesitan: ambos exigen sesión ya autenticada y son
+// idempotentes tras el primer éxito (already_enabled / not_enabled bloquean
+// cualquier repetición con sentido, con o sin anti-replay del código).
+func (s *Server) validateTOTPOnce(ctx context.Context, user, secret, code string, now time.Time) bool {
+	lastStep, err := s.users.TOTPLastStep(ctx, user)
+	if err != nil {
+		return false
+	}
+	ok, step := totp.ValidateReplaySafe(code, secret, now, lastStep)
+	if !ok {
+		return false
+	}
+	advanced, err := s.users.AdvanceTOTPStep(ctx, user, step)
+	return err == nil && advanced
 }
 
 // useRecoveryCode — verifica y gasta un recovery code (hash SHA-256).
