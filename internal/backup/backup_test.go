@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -82,9 +83,41 @@ func TestPurge(t *testing.T) {
 
 func TestConcurrentRunRejected(t *testing.T) {
 	s := newTestStore(t)
-	s.running = true
+	s.running.Store(true)
 	if _, err := s.Run(context.Background()); err == nil {
 		t.Fatal("segundo Run concurrente debería fallar")
+	}
+}
+
+// TestConcurrentRunRealConcurrency reproduce el escenario real: el ticker de
+// RunLoop y el handler HTTP de "Forzar ahora" pueden llamar a Run() desde
+// goroutines distintas al mismo tiempo. Con un bool plano esto era una data
+// race (detectada con -race) y podía dejar pasar dos VACUUM INTO a la vez;
+// con atomic.Bool + CompareAndSwap, de N llamadas concurrentes exactamente 1
+// debe tener éxito.
+func TestConcurrentRunRealConcurrency(t *testing.T) {
+	s := newTestStore(t)
+	const n = 8
+	var wg sync.WaitGroup
+	oks := make([]bool, n)
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			_, err := s.Run(context.Background())
+			oks[i] = err == nil
+		}()
+	}
+	wg.Wait()
+	wins := 0
+	for _, ok := range oks {
+		if ok {
+			wins++
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("respaldos concurrentes aceptados = %d, want exactamente 1", wins)
 	}
 }
 
