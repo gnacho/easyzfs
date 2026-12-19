@@ -188,6 +188,11 @@ var migrations = []string{
 	  first_seen_at TEXT NOT NULL,
 	  last_seen_at  TEXT NOT NULL
 	);`,
+	// v24: anti-replay de TOTP (RFC 6238 §5.2: un código no debe aceptarse dos
+	// veces). totp_last_step guarda el time-step del último código aceptado;
+	// la validación solo acepta steps estrictamente posteriores y el avance se
+	// hace con un UPDATE condicionado (atómico frente a peticiones paralelas).
+	`ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open abre la BD con WAL, busy_timeout y una sola conexión escritora.

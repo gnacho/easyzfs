@@ -324,6 +324,32 @@ func (s *Store) TOTPEnabled(ctx context.Context, name string) (bool, error) {
 	return enabled == 1, err
 }
 
+// TOTPLastStep devuelve el time-step del último código TOTP aceptado para el
+// usuario (0 si nunca validó ninguno; anti-replay, RFC 6238 §5.2).
+func (s *Store) TOTPLastStep(ctx context.Context, name string) (int64, error) {
+	var step int64
+	err := s.db.QueryRowContext(ctx,
+		"SELECT totp_last_step FROM users WHERE user=?", name).Scan(&step)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return step, err
+}
+
+// AdvanceTOTPStep marca step como el último time-step TOTP consumido, solo si
+// es estrictamente posterior al guardado (UPDATE condicionado atómico: dos
+// peticiones paralelas con el mismo código no pueden colar ambas). Devuelve
+// false si step ya estaba consumido (o superado) por otra petición.
+func (s *Store) AdvanceTOTPStep(ctx context.Context, name string, step int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		"UPDATE users SET totp_last_step=? WHERE user=? AND totp_last_step<?", step, name, step)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // TOTPActivate marca el 2FA como activo (tras confirmar el primer código).
 func (s *Store) TOTPActivate(ctx context.Context, name string) error {
 	res, err := s.db.ExecContext(ctx,

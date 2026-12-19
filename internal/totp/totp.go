@@ -6,6 +6,7 @@ package totp
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base32"
 	"errors"
 	"strings"
@@ -45,6 +46,41 @@ func Validate(code, secret string, now time.Time) bool {
 		Algorithm: otp.AlgorithmSHA1,
 	})
 	return err == nil && ok
+}
+
+// ValidateReplaySafe comprueba un código TOTP igual que Validate (ventana
+// ±skew slots), pero además impide reutilizar un código ya aceptado antes
+// (RFC 6238 §5.2: "the verifier MUST NOT accept the second attempt of the
+// OTP after the successful validation has been issued for the first OTP").
+// lastStep es el time-step del último código consumido por el usuario (0 si
+// nunca validó ninguno). Devuelve ok=true y el step que coincidió solo si ese
+// step es estrictamente posterior a lastStep; el llamante debe persistir ese
+// step (p.ej. con un UPDATE condicionado atómico) antes de dar la petición
+// por buena, para que una repetición en paralelo del mismo código no pueda
+// colarse entre la validación y el guardado.
+func ValidateReplaySafe(code, secret string, now time.Time, lastStep int64) (ok bool, step int64) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return false, 0
+	}
+	cur := now.Unix() / period
+	for s := cur - skew; s <= cur+skew; s++ {
+		if s <= lastStep {
+			continue // ya consumido (o anterior al último consumido): no reintentable
+		}
+		cand, err := totp.GenerateCodeCustom(secret, time.Unix(s*period, 0), totp.ValidateOpts{
+			Period:    period,
+			Digits:    otp.DigitsSix,
+			Algorithm: otp.AlgorithmSHA1,
+		})
+		if err != nil {
+			continue
+		}
+		if subtle.ConstantTimeCompare([]byte(cand), []byte(code)) == 1 {
+			return true, s
+		}
+	}
+	return false, 0
 }
 
 // URI construye la otpauth URI para el QR del autenticador.
