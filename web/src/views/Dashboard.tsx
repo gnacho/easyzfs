@@ -3,7 +3,8 @@ import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { subscribeEvents } from '../data/events';
 import { useData } from '../ui/useData';
-import { useApp, alertTargetView } from '../ui/store';
+import { useApp, alertTargetView, errorMessage } from '../ui/store';
+import { getProvider } from '../data';
 import { useModal } from '../components/Modal';
 import { fmtBytes, fmtBytesPair, fmtDateTime, fmtInt, fmtPct, timeAgo } from '../ui/format';
 import { Meter, Spinner } from '../components/ui';
@@ -51,7 +52,7 @@ function DashCard({ title, extra, className, flush, children }: {
 }
 
 export default function Dashboard() {
-  const { t, navigate, isAdmin } = useApp();
+  const { t, navigate, isAdmin, notify } = useApp();
   const { openModal } = useModal();
   const ov = useData((p) => p.getOverview());
   const pools = useData((p) => p.getPools());
@@ -59,6 +60,13 @@ export default function Dashboard() {
   const disks = useData((p) => p.getDisks());
   const recs = useData((p) => p.getRecommendations());
   const missing = useData((p) => p.getMissingPools());
+  // Deja de avisar de un pool que ya no existe (destruido fuera de la app o
+  // con sus discos retirados); vuelve a seguirse si reaparece.
+  const forgetMissing = (name: string) => {
+    getProvider().forgetMissingPool(name)
+      .then(() => missing.reload())
+      .catch((e) => notify(errorMessage(e, t), 'err'));
+  };
 
   useEffect(() => subscribeEvents((ev) => {
     if (ev.type === 'overview' || ev.type === 'alert.new' || ev.type === 'pool.status') {
@@ -131,11 +139,18 @@ export default function Dashboard() {
                   <div className="alert" key={m.name}>
                     <div className="ico err"><IconError size={17} /></div>
                     <div className="grow" style={{ flex: 1, minWidth: 0 }}>
-                      <b>{t('dash_missing_title')}: {m.name}</b>
-                      <div className="muted" style={{ marginTop: 2 }}>{t('dash_missing_body', { pools: m.name, mins })}</div>
+                      <b>{t(m.importable ? 'dash_missing_title' : 'dash_gone_title')}: {m.name}</b>
+                      <div className="muted" style={{ marginTop: 2 }}>
+                        {t(m.importable ? 'dash_missing_body' : 'dash_gone_body', { pools: m.name, mins })}
+                      </div>
                     </div>
-                    <button className="btn sm" disabled={!isAdmin} title={!isAdmin ? t('no_permission') : undefined}
-                      onClick={() => openModal('importpool', { name: m.name })}>{t('dash_missing_import')}</button>
+                    {m.importable ? (
+                      <button className="btn sm" disabled={!isAdmin} title={!isAdmin ? t('no_permission') : undefined}
+                        onClick={() => openModal('importpool', { name: m.name })}>{t('dash_missing_import')}</button>
+                    ) : (
+                      <button className="btn sm" disabled={!isAdmin} title={!isAdmin ? t('no_permission') : undefined}
+                        onClick={() => forgetMissing(m.name)}>{t('dash_gone_forget')}</button>
+                    )}
                     <button className="btn sm" onClick={() => navigate('pools')}>{t('dash_see_all')}</button>
                   </div>
                 );

@@ -41,7 +41,20 @@ type Alerter struct {
 	// base de datos en solo lectura): un pool importado nunca sale como perdido.
 	presentMu sync.RWMutex
 	present   map[string]bool
+
+	// importable — lista los pools que 'zpool import' encuentra. Un pool
+	// conocido que falta y no está en ella no se puede importar: sus discos
+	// no están o se destruyó. nil = sin comprobación (se asume importable).
+	importable   func(ctx context.Context) ([]string, error)
+	importMu     sync.Mutex
+	importNames  map[string]bool
+	importAt     time.Time
+	importFailed bool
 }
+
+// importableTTL — 'zpool import' recorre todos los discos: se repite como
+// mucho cada dos minutos, y solo si falta algún pool conocido.
+const importableTTL = 2 * time.Minute
 
 // New crea el Alerter.
 func New(d *sql.DB, h *hub.Hub, st *settings.Store) *Alerter {
@@ -69,6 +82,50 @@ func (a *Alerter) SetPoolMissingAfter(d time.Duration) {
 		return
 	}
 	a.poolMissingAfter = d
+}
+
+// SetImportable conecta la lista de pools importables ('zpool import').
+func (a *Alerter) SetImportable(fn func(ctx context.Context) ([]string, error)) {
+	a.importable = fn
+}
+
+// importableSet devuelve los pools que se pueden importar, con caché. ok=false
+// si no se pudo comprobar: entonces todo pool que falta cuenta como importable.
+func (a *Alerter) importableSet(ctx context.Context) (map[string]bool, bool) {
+	if a.importable == nil {
+		return nil, false
+	}
+	a.importMu.Lock()
+	defer a.importMu.Unlock()
+	if !a.importAt.IsZero() && time.Since(a.importAt) < importableTTL {
+		return a.importNames, !a.importFailed
+	}
+	names, err := a.importable(ctx)
+	a.importAt = time.Now()
+	a.importFailed = err != nil
+	a.importNames = make(map[string]bool, len(names))
+	for _, n := range names {
+		a.importNames[n] = true
+	}
+	return a.importNames, !a.importFailed
+}
+
+// ForgetPool deja de seguir un pool: lo quita de known_pools y reconoce su
+// alerta de pool sin importar. Se llama al exportarlo o destruirlo desde la
+// app y cuando el admin descarta un pool que ya no existe.
+func (a *Alerter) ForgetPool(ctx context.Context, name string) error {
+	if _, err := a.db.ExecContext(ctx, "DELETE FROM known_pools WHERE name=?", name); err != nil {
+		return err
+	}
+	if _, err := a.db.ExecContext(ctx,
+		"UPDATE alerts SET acked_at=? WHERE source=? AND kind='pool_missing' AND acked_at IS NULL",
+		time.Now().UTC().Format(time.RFC3339), "pool."+name); err != nil {
+		return err
+	}
+	a.importMu.Lock()
+	a.importAt = time.Time{}
+	a.importMu.Unlock()
+	return nil
 }
 
 // Raise inserta una alerta sin metadatos estructurados (kind "").
@@ -320,11 +377,19 @@ func (a *Alerter) trackPools(ctx context.Context, pools []model.Pool) {
 		log.Printf("alerts: known_pools: %v", err)
 		return
 	}
+	if len(missingPools) == 0 {
+		return
+	}
+	importable, checked := a.importableSet(ctx)
 	for _, m := range missingPools {
 		mins := int(now.Sub(m.lastSeen).Minutes())
-		a.RaiseKind(ctx, "crit", "pool."+m.name, "pools:"+m.name,
-			fmt.Sprintf("Pool %s no importado (no aparece en zpool list; visto por última vez hace %d min)",
-				m.name, mins),
+		message := fmt.Sprintf("Pool %s no importado (no aparece en zpool list; visto por última vez hace %d min)",
+			m.name, mins)
+		if checked && !importable[m.name] {
+			message = fmt.Sprintf("Pool %s no encontrado: no está importado y zpool import no lo ve "+
+				"(discos no disponibles o pool eliminado; visto por última vez hace %d min)", m.name, mins)
+		}
+		a.RaiseKind(ctx, "crit", "pool."+m.name, "pools:"+m.name, message,
 			"pool_missing", map[string]any{"pool": m.name, "mins": mins})
 	}
 }
@@ -356,9 +421,20 @@ func (a *Alerter) MissingPools(ctx context.Context) ([]model.MissingPool, error)
 			continue
 		}
 		m.LastSeen = parseTS(last)
+		m.Importable = true
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) > 0 {
+		if importable, checked := a.importableSet(ctx); checked {
+			for i := range out {
+				out[i].Importable = importable[out[i].Name]
+			}
+		}
+	}
+	return out, nil
 }
 
 // EvaluateDisks aplica umbrales de temperatura y estado SMART.

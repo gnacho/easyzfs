@@ -201,3 +201,117 @@ func TestMissingPools_PoolImportadoConBaseDeDatosSinEscritura(t *testing.T) {
 		t.Fatalf("MissingPools = %v, esperado solo vault (tank está importado)", m)
 	}
 }
+
+// Un pool que falta y que 'zpool import' no ve no se ofrece importar: sus
+// discos no están o el pool se destruyó fuera de la app.
+func TestMissingPools_SoloImportableSiZpoolImportLoVe(t *testing.T) {
+	a, closeDB := newTestAlerter(t)
+	defer closeDB()
+	a.SetPoolMissingAfter(time.Minute)
+	ctx := context.Background()
+
+	stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
+	for _, name := range []string{"exportado", "destruido"} {
+		if _, err := a.db.Exec(
+			"INSERT INTO known_pools(name, first_seen_at, last_seen_at) VALUES(?,?,?)",
+			name, stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	a.SetImportable(func(context.Context) ([]string, error) {
+		calls++
+		return []string{"exportado"}, nil
+	})
+
+	m, err := a.MissingPools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, mp := range m {
+		got[mp.Name] = mp.Importable
+	}
+	if !got["exportado"] || got["destruido"] {
+		t.Fatalf("importable = %v, esperado exportado=true destruido=false", got)
+	}
+
+	a.EvaluatePools(ctx, nil)
+	var msg string
+	if err := a.db.QueryRow("SELECT message FROM alerts WHERE source='pool.destruido'").Scan(&msg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "zpool import no lo ve") {
+		t.Errorf("mensaje de pool no importable: %q", msg)
+	}
+	if calls != 1 {
+		t.Errorf("zpool import ejecutado %d veces, esperada 1 (caché)", calls)
+	}
+}
+
+// Si no se puede comprobar 'zpool import', se mantiene la oferta de importar.
+func TestMissingPools_SinComprobacionSeAsumeImportable(t *testing.T) {
+	a, closeDB := newTestAlerter(t)
+	defer closeDB()
+	a.SetPoolMissingAfter(time.Minute)
+	ctx := context.Background()
+
+	stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
+	if _, err := a.db.Exec(
+		"INSERT INTO known_pools(name, first_seen_at, last_seen_at) VALUES('tank',?,?)",
+		stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	a.SetImportable(func(context.Context) ([]string, error) { return nil, context.DeadlineExceeded })
+
+	m, err := a.MissingPools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 1 || !m[0].Importable {
+		t.Fatalf("MissingPools = %+v, esperado tank importable", m)
+	}
+}
+
+// ForgetPool quita el pool de los conocidos y reconoce su alerta.
+func TestForgetPool(t *testing.T) {
+	a, closeDB := newTestAlerter(t)
+	defer closeDB()
+	a.SetPoolMissingAfter(time.Minute)
+	ctx := context.Background()
+
+	stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
+	if _, err := a.db.Exec(
+		"INSERT INTO known_pools(name, first_seen_at, last_seen_at) VALUES('tank',?,?)",
+		stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	a.EvaluatePools(ctx, nil)
+
+	if err := a.ForgetPool(ctx, "tank"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := a.MissingPools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m) != 0 {
+		t.Fatalf("MissingPools = %+v, esperado vacío tras olvidar", m)
+	}
+	var active int
+	if err := a.db.QueryRow(
+		"SELECT COUNT(*) FROM alerts WHERE source='pool.tank' AND acked_at IS NULL").Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if active != 0 {
+		t.Fatalf("alertas activas de tank = %d, esperada 0", active)
+	}
+	a.EvaluatePools(ctx, nil)
+	if err := a.db.QueryRow(
+		"SELECT COUNT(*) FROM alerts WHERE source='pool.tank' AND acked_at IS NULL").Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if active != 0 {
+		t.Fatalf("un pool olvidado no debe volver a alertar (activas = %d)", active)
+	}
+}

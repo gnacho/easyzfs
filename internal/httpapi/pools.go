@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -46,6 +47,34 @@ func (s *Server) missingPools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+// forgetMissingPool — DELETE /api/pools/missing/{name}: deja de avisar de un
+// pool conocido que ya no está ni se puede importar (destruido fuera de la
+// app o con sus discos retirados). Uno que aún se puede importar no se olvida.
+func (s *Server) forgetMissingPool(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	missing, err := s.alerter.MissingPools(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	for _, m := range missing {
+		if m.Name != name {
+			continue
+		}
+		if m.Importable {
+			writeErr(w, http.StatusConflict, "importable", "el pool se puede importar")
+			return
+		}
+		if err := s.alerter.ForgetPool(r.Context(), name); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeErr(w, http.StatusNotFound, "not_found", "pool no encontrado entre los que faltan")
 }
 
 func (s *Server) listPools(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +185,12 @@ func (s *Server) exportPool(w http.ResponseWriter, r *http.Request) {
 	if err := s.act.PoolExport(r.Context(), actor(r), name, body.Force, body.Destroy); err != nil {
 		actionErr(w, err)
 		return
+	}
+	// Exportado o destruido a propósito: no es un pool que se haya perdido.
+	if s.alerter != nil {
+		if err := s.alerter.ForgetPool(r.Context(), name); err != nil {
+			log.Printf("pools: olvidar %s tras exportar: %v", name, err)
+		}
 	}
 	s.refreshCache(r)
 	w.WriteHeader(http.StatusAccepted)

@@ -172,6 +172,8 @@ func main() {
 	providers, cols := collectors.Build(cfg, database, h, alerter)
 
 	act := actions.NewService(database)
+	// Un pool conocido que falta solo se ofrece importar si zpool import lo ve.
+	alerter.SetImportable(act.PoolImportList)
 	jobStore := scheduler.NewStore(database)
 	sched := scheduler.New(jobStore, act, h, providers.Disks.Disks)
 
