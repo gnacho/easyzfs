@@ -683,6 +683,20 @@ type jsonVdev struct {
 	// vdev special: su vdev_type es 'disk' o 'mirror' como el de los datos.
 	Class string              `json:"class"`
 	Vdevs map[string]jsonVdev `json:"vdevs"`
+	// Contadores de error. NO son enteros: zpool los pasa por zfs_nicenum
+	// (base 1024) salvo con '-p', así que 1045 errores llegan como "1.02K".
+	// Por eso son string y se parsean con parseHumanSize; con flexInt
+	// cualquier valor abreviado se habría leído como cero.
+	ReadErrors  string `json:"read_errors"`
+	WriteErrors string `json:"write_errors"`
+	CksumErrors string `json:"checksum_errors"`
+}
+
+// errCount — contador de error de zpool, abreviado o no ("0", "37", "1.02K").
+// Devuelve 0 si no se reconoce: aquí un cero de más es preferible a inventar.
+func errCount(s string) uint64 {
+	n, _ := parseHumanSize(s)
+	return n
 }
 
 // flexInt tolera números JSON como número o string ("0").
@@ -843,10 +857,13 @@ func (c *ZpoolCollector) walkVdev(v jsonVdev, role string, p *model.Pool, roles 
 	if len(v.Vdevs) == 0 {
 		if v.Name != p.Name && v.VdevType != "root" {
 			p.Vdevs = append(p.Vdevs, model.Vdev{
-				Dev:       baseName(v.Name),
-				Role:      role,
-				Status:    v.State,
-				Replacing: replacing,
+				Dev:         baseName(v.Name),
+				Role:        role,
+				Status:      v.State,
+				Replacing:   replacing,
+				ReadErrors:  errCount(v.ReadErrors),
+				WriteErrors: errCount(v.WriteErrors),
+				CksumErrors: errCount(v.CksumErrors),
 			})
 		}
 		return
@@ -1037,7 +1054,12 @@ func parseZfsTime(s string) time.Time {
 // --- Fallback texto (OpenZFS <2.2, sin --json). Mejor esfuerzo documentado. ---
 
 var (
-	vdevLineRe  = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+\d+`)
+	// vdevLineRe — fila de dispositivo de 'zpool status'. Los tres grupos
+	// finales son READ/WRITE/CKSUM: se exige que el primero empiece por
+	// dígito (como antes), pero no que sean enteros, porque zpool los
+	// abrevia a partir de 1024 ("1.02K"). Los contenedores raidz/mirror
+	// también los traen, pero solo se guardan los de las hojas.
+	vdevLineRe = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+(\d\S*)(?:\s+(\S+)(?:\s+(\S+))?)?`)
 	copiedRe    = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+copied`)
 	scrubDoneRe = regexp.MustCompile(`scrub .* with (\d+) errors on (.+)$`)
 	scrubPctRe  = regexp.MustCompile(`(\d+(?:\.\d+)?)%\s+done`)
@@ -1083,10 +1105,13 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 					continue
 				}
 				p.Vdevs = append(p.Vdevs, model.Vdev{
-					Dev:       baseName(name),
-					Role:      curRole,
-					Status:    state,
-					Replacing: replacing,
+					Dev:         baseName(name),
+					Role:        curRole,
+					Status:      state,
+					Replacing:   replacing,
+					ReadErrors:  errCount(m[4]),
+					WriteErrors: errCount(m[5]),
+					CksumErrors: errCount(m[6]),
 				})
 			}
 		}

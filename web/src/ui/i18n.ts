@@ -146,6 +146,8 @@ const es = {
   vdev_outgoing: 'saliente', vdev_new: 'nuevo',
   vdev_outgoing_hint: 'disco viejo · desaparece solo al terminar la reconstrucción',
   vdev_new_hint: 'disco incorporado al RAID; reconstrucción en curso',
+  vdev_errors: 'errores',
+  vdev_errors_hint: 'lectura / escritura / checksum acumulados desde el último «zpool clear». Un disco puede seguir ONLINE y estar fallando: ZFS solo lo degrada cuando los errores pasan de su umbral.',
   vdev_joining: 'Incorporándose al RAID',
   vdev_joining_hint: 'El disco nuevo se está llenando con los datos reconstruidos (resilver)',
   // RAID-Z expansion (lote D; OpenZFS ≥ 2.3)
@@ -842,6 +844,8 @@ const en: Record<I18nKey, string> = {
   vdev_outgoing: 'outgoing', vdev_new: 'new',
   vdev_outgoing_hint: 'old disk · disappears by itself when the rebuild finishes',
   vdev_new_hint: 'disk just joined the RAID; rebuild in progress',
+  vdev_errors: 'errors',
+  vdev_errors_hint: 'read / write / checksum, accumulated since the last "zpool clear". A disk can read ONLINE and still be failing: ZFS only degrades it once the errors pass its threshold.',
   vdev_joining: 'Joining the RAID',
   vdev_joining_hint: 'The new disk is being filled with the rebuilt data (resilver)',
   // RAID-Z expansion (batch D; OpenZFS ≥ 2.3)
