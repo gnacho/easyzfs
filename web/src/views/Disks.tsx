@@ -9,6 +9,7 @@ import { Badge, InfoBubble, Spinner } from '../components/ui';
 import { Sparkline } from '../components/Sparkline';
 import { IconZap, IconClock, IconPower } from '../components/icons';
 import type { Disk, SeriesPoint } from '../data/types';
+import type { TFunc } from '../ui/i18n';
 import { useModal } from '../components/Modal';
 
 // DiskTempSpark — sparkline de temperatura 24h bajo el valor actual.
@@ -35,7 +36,7 @@ const TIPO_SMART: Record<string, 'ok' | 'warn' | 'err' | 'info'> = {
 };
 
 // smartBase — palabra de estado del badge (Correcto/FALLO/no disponible).
-function smartBase(d: Disk, t: (k: string) => string): string {
+function smartBase(d: Disk, t: TFunc): string {
   if (d.smart === 'unknown') return t('dk_smart_na');
   if (d.smart === 'crit') return t('dk_smart_failed');
   return t('dk_smart_ok');
@@ -44,7 +45,7 @@ function smartBase(d: Disk, t: (k: string) => string): string {
 // smartParts — contadores como línea aparte bajo el badge (así la píldora
 // queda en una línea y los contadores "bajan a dos líneas" según el ancho).
 // El CRC (histórico o reciente) vive en el detalle del disco (#112), no aquí.
-function smartParts(d: Disk, t: (k: string, v?: Record<string, string | number>) => string): string[] {
+function smartParts(d: Disk, t: TFunc): string[] {
   if (d.smart === 'unknown' || d.smart === 'crit') return [];
   const parts: string[] = [];
   if ((d.realloc_sectors ?? 0) > 0) parts.push(t('dk_realloc', { n: d.realloc_sectors! }));
@@ -165,8 +166,8 @@ export default function Disks() {
                   {(recs.data ?? []).filter((r) => r.dev === d.dev).slice(0, 1).map((r) => (
                     <div key={r.kind} style={{ fontSize: 11.5, marginTop: 4, fontWeight: 600,
                       color: `var(--${r.level === 'crit' ? 'err' : r.level === 'warn' ? 'warn' : 'info'})` }}>
-                      {t('rec_' + r.kind)}
-                      {r.hold && r.hold_reason && <span style={{ color: 'var(--warn)' }}> · {t('rec_hold_' + r.hold_reason)}</span>}
+                      {t(`rec_${r.kind}`)}
+                      {r.hold && r.hold_reason && <span style={{ color: 'var(--warn)' }}> · {t(`rec_hold_${r.hold_reason}`)}</span>}
                     </div>
                   ))}
                 </td>

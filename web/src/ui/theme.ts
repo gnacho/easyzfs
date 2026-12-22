@@ -12,6 +12,8 @@
 // Persistencia canónica webapp-shell (<slug>-*): easyzfs-theme (familia),
 // easyzfs-theme-mode (modo), easyzfs-accent, easyzfs-density,
 // easyzfs-reduce-motion. Las claves legacy zfc-* (era zfsctl) migran una vez.
+import type { I18nKey } from './i18n';
+
 export type ThemeFamily = 'classic' | 'modern' | 'phosphor' | 'brutalist';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type AccentId = 'cyan' | 'steel' | 'emerald' | 'amber';
@@ -85,7 +87,7 @@ export const ACCENTS: Record<AccentId, { light: [string, string]; dark: [string,
 // Acento por familia: cada tema ofrece su propia paleta con un acento por
 // defecto (su identidad). Para 'classic' se reutilizan ACCENTS. El label es
 // una clave i18n que Settings resuelve con t().
-export interface AccentOption { v: string; light: [string, string]; dark: [string, string]; labelKey: string }
+export interface AccentOption { v: string; light: [string, string]; dark: [string, string]; labelKey: I18nKey }
 export const FAMILY_ACCENTS: Record<ThemeFamily, { default: string; options: AccentOption[] }> = {
   classic: {
     default: 'emerald',

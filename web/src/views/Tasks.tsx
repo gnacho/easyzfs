@@ -119,7 +119,7 @@ export default function Tasks() {
                   <span className="mono">{j.target === 'all' ? t('nt_all_disks') : j.target}</span>
                 </div>
                 <div className="t2">
-                  {describeSchedule(j.schedule, t as never)}
+                  {describeSchedule(j.schedule, t)}
                   {j.retention ? ` · ${j.retention}` : ''}
                   {j.last_run ? ` · ${t('tk_last')}: ${timeAgo(j.last_run, t)} · ${j.last_result}` : ''}
                 </div>
@@ -162,7 +162,7 @@ export default function Tasks() {
                     {j.raw && <Badge tone="warn" dot={false} style={{ padding: '1px 6px', marginLeft: 6 }}>{t('repl_raw_tag')}</Badge>}
                   </div>
                   <div className="t2">
-                    {describeSchedule(j.schedule, t as never)}
+                    {describeSchedule(j.schedule, t)}
                     {j.last_run ? ` · ${t('tk_last')}: ${timeAgo(j.last_run, t)}` : ''}
                     {j.last_ok === true ? ' · OK' : ''}
                     {j.last_ok === false ? ` · ${j.last_error}` : ''}
@@ -248,7 +248,7 @@ export default function Tasks() {
             <div className="rowitem" key={o.id}>
               <Badge tone={o.status === 'running' ? 'info' : o.status === 'done' ? 'ok' : o.status === 'error' ? 'err' : 'warn'}
                 dot={false} style={{ padding: '2px 8px' }}>
-                {t(`ops_st_${o.status}` as never)}
+                {t(`ops_st_${o.status}`)}
               </Badge>
               <div className="grow">
                 <div className="t1" style={{ fontSize: 13.5 }}>

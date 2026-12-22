@@ -285,8 +285,8 @@ function Shell() {
               return (
                 <a key={n.id} href={`#/${n.id}`} className={n.id === active ? 'active' : ''}
                   aria-current={n.id === active ? 'page' : undefined}
-                  title={collapsed ? t(n.id as never) : undefined}>
-                  <Ico /><span className="nlbl">{t(n.id as never)}</span>
+                  title={collapsed ? t(n.id) : undefined}>
+                  <Ico /><span className="nlbl">{t(n.id)}</span>
                 </a>
               );
             })}
@@ -296,8 +296,8 @@ function Shell() {
             <div className="sideactions">
               <a href="#/settings" className={active === 'settings' ? 'active' : ''}
                 aria-current={active === 'settings' ? 'page' : undefined}
-                title={collapsed ? t('settings' as never) : undefined}>
-                <IconGear /><span className="nlbl">{t('settings' as never)}</span>
+                title={collapsed ? t('settings') : undefined}>
+                <IconGear /><span className="nlbl">{t('settings')}</span>
               </a>
               <button type="button" className="iconbtn fold" onClick={toggleCollapsed}
                 aria-label={collapsed ? t('a11y_expand') : t('a11y_collapse')}
@@ -357,11 +357,11 @@ function Shell() {
           )}
           <header className="top">
             <div>
-              <h1>{t(active as never)}</h1>
+              <h1>{t(active)}</h1>
               <div className="sub">
                 {active === 'dash' && user.display_name
                   ? t('dash_hello', { name: user.display_name })
-                  : t(`sub_${active}` as never)}
+                  : t(`sub_${active}`)}
               </div>
             </div>
             <div className="head-actions">
@@ -384,10 +384,10 @@ function Shell() {
                     {([['system', IconMonitor], ['light', IconSun], ['dark', IconMoon]] as const).map(([m, Icon]) => (
                       <button key={m} type="button" role="radio" aria-checked={mode === m}
                         className={mode === m ? 'active' : ''}
-                        title={t(m === 'system' ? 's_theme_auto' : (`s_theme_${m}` as never))}
+                        title={t(m === 'system' ? 's_theme_auto' : `s_theme_${m}`)}
                         onClick={() => setMode(m)}>
                         <Icon size={14} />
-                        <span className="plbl">{t(m === 'system' ? 's_theme_auto' : (`s_theme_${m}` as never))}</span>
+                        <span className="plbl">{t(m === 'system' ? 's_theme_auto' : `s_theme_${m}`)}</span>
                       </button>
                     ))}
                   </div>
@@ -396,7 +396,7 @@ function Shell() {
               <button type="button" className={`topuser${active === 'settings' ? ' active' : ''}`}
                 onClick={() => navigate('settings')}
                 aria-label={user.display_name || user.user}
-                title={t('settings' as never)}>
+                title={t('settings')}>
                 <span className="avatar" aria-hidden="true">
                   {user.avatar ? <img src={getProvider().avatarUrl(user.avatar)} alt="" /> : <IconUser size={16} />}
                 </span>
@@ -424,7 +424,7 @@ function Shell() {
           return (
             <button key={n.id} className={n.id === active ? 'active' : ''} onClick={() => { scrollTopIfActive(n.id)(); navigate(n.id); }}>
               <Ico size={22} />
-              <span>{t(n.id as never)}</span>
+              <span>{t(n.id)}</span>
             </button>
           );
         })}

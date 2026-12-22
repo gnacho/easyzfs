@@ -85,12 +85,15 @@ export interface VersionInfo {
 // Estado de actualización (GET /api/update/status). El apply lo ejecuta el
 // servidor (descarga+valida y toca el flag para que easyzfs-update.path
 // reinicie con el binario nuevo).
+// Paso del actualizador: espejo de internal/updater/updater.go (Progress.Step).
+export type UpdateStep = 'downloading' | 'installing' | 'restarting';
+
 export interface UpdateStatus {
   current: string;
   latest: string;
   available: boolean;
   inProgress?: boolean;
-  progress?: { step: string; percentage: number };
+  progress?: { step: UpdateStep; percentage: number };
   restartConfigured?: boolean;
   releaseNotes?: string; // notas del release (changelog) truncadas
   releaseUrl?: string;   // enlace a la release en GitHub

@@ -9,7 +9,7 @@ import { syncPushSubscription } from '../data/push';
 import { AUTH_EXPIRED_EVENT, connectSSE, disconnectSSE } from '../data/events';
 import { ApiError } from '../data/types';
 import { initLang, onLangChange, setLangMode, t as translate, getLangMode } from './i18n';
-import type { LangMode, I18nKey } from './i18n';
+import type { LangMode, TFunc } from './i18n';
 import { applyTheme, applyDensity, applyReduceMotion, onThemeChange, startThemeWatcher, effectiveTheme, getFamily, getMode, setThemeFamily, setThemeMode } from './theme';
 import type { ThemeFamily, ThemeMode } from './theme';
 
@@ -39,9 +39,7 @@ interface AppCtx {
   logout: () => Promise<void>;
   enterDemo: () => Promise<void>;
   exitDemo: () => void;
-  // Sobrecargada: acepta claves del diccionario y también strings genéricos
-  // (para helpers como timeAgo/describeSchedule que construyen claves dinámicas)
-  t: ((k: I18nKey, vars?: Record<string, string | number>) => string) & ((k: string) => string);
+  t: TFunc;
   langMode: LangMode;
   setLang: (m: LangMode) => void;
   family: ThemeFamily;
@@ -224,8 +222,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setDataVersion((v) => v + 1);
   }, []);
 
-  const t = useCallback(
-    ((k: I18nKey, vars?: Record<string, string | number>) => translate(k, vars)) as AppCtx['t'],
+  const t = useCallback<TFunc>(
+    (k, vars) => translate(k, vars),
     // langMode fuerza nueva identidad al cambiar idioma
     [langMode],
   );
