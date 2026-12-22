@@ -249,12 +249,21 @@ configuración del `easyzfs.service` incluido (por eso **no** lleva
 `deploy/easyzfs.sudoers`:
 
 ```
-easyzfs ALL=(root) NOPASSWD: /usr/sbin/zpool, /usr/sbin/zfs, /usr/sbin/smartctl, /usr/bin/lsblk, /usr/bin/crontab -l, /usr/sbin/hdparm -y /dev/*, /usr/bin/udisksctl power-off -b /dev/*, /usr/local/libexec/easyzfs-sysd
+easyzfs ALL=(root) NOPASSWD: /usr/sbin/zpool, /usr/sbin/zfs, /usr/sbin/smartctl, /usr/bin/lsblk, /usr/bin/crontab -l, /usr/sbin/hdparm -y /dev/*, /usr/bin/udisksctl power-off -b /dev/*, /usr/bin/dd if=/dev/* of=/dev/null bs=1M count=2048, /usr/local/libexec/easyzfs-sysd, /usr/local/libexec/easyzfs-hostns
 ```
 
-`crontab`, `hdparm` y `udisksctl` quedan fijados a los argumentos exactos
-que usa el código (lectura del crontab; standby/apagado de disco), de modo
+`crontab`, `hdparm`, `udisksctl` y `dd` quedan fijados a los argumentos
+exactos que usa el código (lectura del crontab; standby/apagado de disco;
+una lectura acotada del dispositivo para hacer parpadear su LED), de modo
 que no puedan usarse como vía de ejecución de código como root.
+
+Fíjate en lo que **no** está en la lista: ningún intérprete de shell y
+ningún `ssh`. Autorizar cualquiera de los dos equivaldría a `NOPASSWD: ALL`,
+porque `bash -c` acepta código arbitrario y `ssh -o ProxyCommand=...`
+ejecuta un comando local arbitrario. Por eso el pipeline de replicación
+lanza su shell sin privilegios y eleva los `zfs` de dentro, y `ssh` no se
+eleva nunca: su clave vive en el directorio de datos del propio usuario del
+servicio.
 
 **Opción B: root consciente.** Cambia `User=easyzfs`/`Group=easyzfs` a
 `User=root` en la unit (o define `EASYZFS_SUDO=0` con otro usuario lo

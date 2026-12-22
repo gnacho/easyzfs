@@ -198,9 +198,43 @@ func Zero(b []byte) {
 // caben en el patrón Run+timeout.
 func NewCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
 	name, args = command(name, args)
+	return newCmd(ctx, name, args)
+}
+
+// NewCommandDirect construye el *exec.Cmd sin anteponer sudo NUNCA, el
+// equivalente de RunDirect para procesos largos. Es lo que necesita un
+// intérprete de shell que orquesta un pipeline: elevar el propio `bash` sería
+// conceder root a secas, así que el privilegio va en los comandos de dentro
+// (ver ShellPrefix) y el shell corre sin él.
+func NewCommandDirect(ctx context.Context, name string, args ...string) *exec.Cmd {
+	return newCmd(ctx, name, args)
+}
+
+func newCmd(ctx context.Context, name string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
+}
+
+// ShellPrefix devuelve lo que hay que anteponer a name DENTRO de un pipeline
+// de shell para que reciba el mismo trato que le daría Run: `sudo -n ` cuando
+// el proceso no corre como root, y el helper de namespace cuando aplica. El
+// llamador lo concatena al comando:
+//
+//	executil.ShellPrefix("zfs") + "zfs send -v tank/a@s"
+//
+// Existe porque el shell que une el pipeline NO debe ir elevado (ver
+// NewCommandDirect) y, aun así, cada comando de dentro sí lo necesita. La
+// coherencia con command() la vigila TestShellPrefixMatchesCommandPolicy.
+func ShellPrefix(name string) string {
+	var p string
+	if useSudo {
+		p = "sudo -n "
+	}
+	if hostns && (name == "zfs" || name == "zpool") {
+		p += hostnsHelper + " "
+	}
+	return p
 }
 
 // trimErr recorta stderr para mensajes de error legibles (máx. 200 chars).

@@ -83,8 +83,24 @@ func New(h *hub.Hub) *Manager { return &Manager{h: h} }
 // Start lanza el proceso (con la política sudo de executil) y devuelve la op
 // registrada. El proceso vive con contexto propio: sobrevive a la request.
 func (m *Manager) Start(typ, target, name string, args ...string) (*Op, error) {
+	return m.start(true, typ, target, name, args)
+}
+
+// StartDirect lanza el proceso SIN anteponer sudo. Es lo que corresponde a un
+// intérprete de shell que orquesta un pipeline: `sudo bash -c …` es root sin
+// restricción posible, así que el shell va sin privilegio y cada comando de
+// dentro lleva executil.ShellPrefix.
+func (m *Manager) StartDirect(typ, target, name string, args ...string) (*Op, error) {
+	return m.start(false, typ, target, name, args)
+}
+
+func (m *Manager) start(elevate bool, typ, target, name string, args []string) (*Op, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := executil.NewCommand(ctx, name, args...)
+	newCmd := executil.NewCommand
+	if !elevate {
+		newCmd = executil.NewCommandDirect
+	}
+	cmd := newCmd(ctx, name, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()

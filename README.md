@@ -243,12 +243,20 @@ runs unprivileged and can only elevate those binaries. This is the bundled
 `deploy/easyzfs.sudoers`:
 
 ```
-easyzfs ALL=(root) NOPASSWD: /usr/sbin/zpool, /usr/sbin/zfs, /usr/sbin/smartctl, /usr/bin/lsblk, /usr/bin/crontab -l, /usr/sbin/hdparm -y /dev/*, /usr/bin/udisksctl power-off -b /dev/*, /usr/local/libexec/easyzfs-sysd
+easyzfs ALL=(root) NOPASSWD: /usr/sbin/zpool, /usr/sbin/zfs, /usr/sbin/smartctl, /usr/bin/lsblk, /usr/bin/crontab -l, /usr/sbin/hdparm -y /dev/*, /usr/bin/udisksctl power-off -b /dev/*, /usr/bin/dd if=/dev/* of=/dev/null bs=1M count=2048, /usr/local/libexec/easyzfs-sysd, /usr/local/libexec/easyzfs-hostns
 ```
 
-`crontab`, `hdparm` and `udisksctl` are pinned to the exact arguments the
-code uses (read-only crontab listing; disk standby/power-off), so they
-cannot be abused as a root code-execution path.
+`crontab`, `hdparm`, `udisksctl` and `dd` are pinned to the exact arguments
+the code uses (read-only crontab listing; disk standby/power-off; a bounded
+read of a device to blink its activity LED), so they cannot be abused as a
+root code-execution path.
+
+Note what is **not** on the list: no shell interpreter and no `ssh`.
+Authorising either would be equivalent to `NOPASSWD: ALL`, since `bash -c`
+takes arbitrary code and `ssh -o ProxyCommand=...` runs an arbitrary local
+command. The replication pipeline therefore runs its shell unprivileged and
+elevates the `zfs` commands inside it, and `ssh` is never elevated: its key
+lives under the service user's own data directory.
 
 **Option B: conscious root.** Change `User=easyzfs`/`Group=easyzfs` to
 `User=root` in the unit (or set `EASYZFS_SUDO=0` with another sufficiently

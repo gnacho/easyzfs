@@ -841,7 +841,7 @@ setup_user_and_sudoers() {
 # crontab de root en la vista Tareas), hdparm -y /dev/* (standby de disco),
 # udisksctl power-off -b /dev/* (apagado de disco). Valida con visudo -cf.
 write_sudoers() {
-  local zpool_path zfs_path smartctl_path lsblk_path crontab_path udisksctl_path hdparm_path content
+  local zpool_path zfs_path smartctl_path lsblk_path crontab_path udisksctl_path hdparm_path dd_path defaults content
   zpool_path="$(command -v zpool 2>/dev/null || echo /usr/sbin/zpool)"
   zfs_path="$(command -v zfs 2>/dev/null || echo /usr/sbin/zfs)"
   smartctl_path="$(command -v smartctl 2>/dev/null || echo /usr/sbin/smartctl)"
@@ -849,15 +849,19 @@ write_sudoers() {
   crontab_path="$(command -v crontab 2>/dev/null || echo /usr/bin/crontab)"
   udisksctl_path="$(command -v udisksctl 2>/dev/null || echo /usr/bin/udisksctl)"
   hdparm_path="$(command -v hdparm 2>/dev/null || echo /usr/sbin/hdparm)"
-  content="${SVC_USER} ALL=(root) NOPASSWD: ${zpool_path}, ${zfs_path}, ${smartctl_path}, ${lsblk_path}, ${crontab_path} -l, ${hdparm_path} -y /dev/*, ${udisksctl_path} power-off -b /dev/*, ${SYSD_HELPER}, ${HOSTNS_HELPER}"
+  dd_path="$(command -v dd 2>/dev/null || echo /usr/bin/dd)"
+  # Los comandos automatizados del colector generan miles de entradas de sudo
+  # al dia; EasyZFS ya guarda su propia auditoria en la tabla audit.
+  defaults="Defaults:${SVC_USER} !pam_session, !log_allowed"
+  content="${SVC_USER} ALL=(root) NOPASSWD: ${zpool_path}, ${zfs_path}, ${smartctl_path}, ${lsblk_path}, ${crontab_path} -l, ${hdparm_path} -y /dev/*, ${udisksctl_path} power-off -b /dev/*, ${dd_path} if=/dev/* of=/dev/null bs=1M count=2048, ${SYSD_HELPER}, ${HOSTNS_HELPER}"
   if [ "$DRY_RUN" = "1" ]; then
     info "[DRY-RUN] escribiría ${SUDOERS_PATH} (0440) y validaría con visudo -cf:"
-    printf '    %s\n' "$content"
+    printf '    %s\n' "$defaults" "$content"
     return 0
   fi
   local tmp=""
   tmp="$(mktemp)"
-  printf '%s\n' "$content" > "$tmp"
+  printf '%s\n%s\n' "$defaults" "$content" > "$tmp"
   if command -v visudo >/dev/null 2>&1; then
     if ! visudo -cf "$tmp" >/dev/null; then
       rm -f "$tmp"
