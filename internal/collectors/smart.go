@@ -86,10 +86,11 @@ type SmartCollector struct {
 	// disk.smart solo en cambios (las pestañas abiertas se actualizan por
 	// SSE; sin esto una pestaña vieja mostraba SMART obsoleto hasta recargar).
 	prevSmart map[string]string
-	// prevCRC recuerda el UDMA CRC de la pasada anterior POR SERIAL (el
-	// sdX puede cambiar al mover bahías). El delta es lo accionable: el
-	// acumulado de por vida no se resetea y persigue al disco equivocado
-	// tras un cambio de bahías (caso real bigtank 4-Ago-2026).
+	// prevCRC recuerda el UDMA CRC de la pasada anterior, indexado por serial
+	// cuando el serial identifica a un solo disco y por nombre de dispositivo
+	// cuando no (ver applyCrcDeltas). El delta es lo accionable: el acumulado
+	// de por vida no se resetea y persigue al disco equivocado tras un cambio
+	// de bahías (caso real bigtank 4-Ago-2026).
 	prevCRC map[string]int64
 }
 
@@ -179,7 +180,7 @@ type smartJSON struct {
 	// RotationRate: 0 en SSD, rpm en HDD, ausente cuando smartctl no lo sabe.
 	// Es la fuente preferente para clasificar el disco (issue #166).
 	RotationRate *int `json:"rotation_rate"`
-	PowerOnTime struct {
+	PowerOnTime  struct {
 		Hours uint64 `json:"hours"`
 	} `json:"power_on_time"`
 	UserCapacity struct {
@@ -192,26 +193,30 @@ type smartJSON struct {
 	} `json:"nvme_smart_health_information_log"`
 	AtaAttrs *struct {
 		Table []struct {
-			Name   string `json:"name"`
-			Raw    struct {
+			Name string `json:"name"`
+			Raw  struct {
 				Value int64  `json:"value"`
 				Str   string `json:"string"`
 			} `json:"raw"`
-		ID         int      `json:"id"`
-		Value      int64    `json:"value"`
-		Worst      int64    `json:"worst"`
-		Thresh     int64    `json:"thresh"`
-		WhenFailed string   `json:"when_failed"`
-	} `json:"table"`
+			ID         int    `json:"id"`
+			Value      int64  `json:"value"`
+			Worst      int64  `json:"worst"`
+			Thresh     int64  `json:"thresh"`
+			WhenFailed string `json:"when_failed"`
+		} `json:"table"`
 	} `json:"ata_smart_attributes"`
 	// Selftest log (ATA) y error log (ATA) — U1: drill-down SMART.
 	AtaSelftestLog *struct {
 		Standard *struct {
 			Table []struct {
-				Type   struct{ String string `json:"string"` } `json:"type"`
-				Status struct{ String string `json:"string"` } `json:"status"`
+				Type struct {
+					String string `json:"string"`
+				} `json:"type"`
+				Status struct {
+					String string `json:"string"`
+				} `json:"status"`
 				LifetimeHours int64 `json:"lifetime_hours"`
-				Percent int    `json:"percent"`
+				Percent       int   `json:"percent"`
 			} `json:"table"`
 		} `json:"standard"`
 	} `json:"ata_smart_selftest_log"`
@@ -219,8 +224,12 @@ type smartJSON struct {
 		Summary *struct {
 			Count int `json:"count"`
 			Table []struct {
-				ErrorType struct{ String string `json:"string"` } `json:"error_type"`
-				Lba      struct{ Str string `json:"string"` } `json:"lba"`
+				ErrorType struct {
+					String string `json:"string"`
+				} `json:"error_type"`
+				Lba struct {
+					Str string `json:"string"`
+				} `json:"lba"`
 			} `json:"table"`
 		} `json:"summary"`
 	} `json:"ata_error_log"`
@@ -228,10 +237,14 @@ type smartJSON struct {
 	// confirmar con un smartctl -j -a real sobre NVMe; ausente → lista vacía.
 	NVMeSelfTest *struct {
 		SelfTest []struct {
-			Type   struct{ String string `json:"string"` } `json:"type"`
-			Status struct{ String string `json:"string"` } `json:"status"`
-			PowerOnHours int64 `json:"power_on_hours"`
-			CompletionPercent int `json:"completion_percent"`
+			Type struct {
+				String string `json:"string"`
+			} `json:"type"`
+			Status struct {
+				String string `json:"string"`
+			} `json:"status"`
+			PowerOnHours      int64 `json:"power_on_hours"`
+			CompletionPercent int   `json:"completion_percent"`
 		} `json:"self_test"`
 	} `json:"nvme_self_test_log_1"`
 }
@@ -249,7 +262,6 @@ func (c *SmartCollector) collectOnce(ctx context.Context) error {
 		return fmt.Errorf("lsblk JSON: %w", err)
 	}
 	disks := []model.Disk{}
-	crcSeen := map[string]bool{}
 	// Enlaces estables by-id (una pasada por colecta, no por disco).
 	byIDs := byIDMap("/dev/disk/by-id")
 	for _, bd := range inv.BlockDevices {
@@ -275,26 +287,12 @@ func (c *SmartCollector) collectOnce(ctx context.Context) error {
 		if d.Kind == "" {
 			d.Kind = kindFromRotational(bd.Name)
 		}
-		// Delta CRC por serial (sobrevive a cambios de bahía/sdX).
-		key := d.Serial
-		if key == "" {
-			key = d.Dev
-		}
-		prev, ok := c.prevCRC[key]
-		applyCrcDelta(&d, prev, ok)
-		c.prevCRC[key] = d.CrcErrors
-		crcSeen[key] = true
 		if t, ok := c.sensors.Temp(bd.Name); ok && t > 0 {
 			d.TempC = &t // sensores (30 s) tienen preferencia sobre smartctl (10 min)
 		}
 		disks = append(disks, d)
 	}
-	// Podar seriales de discos retirados.
-	for key := range c.prevCRC {
-		if !crcSeen[key] {
-			delete(c.prevCRC, key)
-		}
-	}
+	c.applyCrcDeltas(disks)
 	c.mu.Lock()
 	c.disks = disks
 	c.mu.Unlock()
@@ -512,6 +510,50 @@ const crcHistoryWarn = 100
 // perseguiría al disco equivocado tras un cambio de bahías (caso real
 // bigtank 4-Ago-2026: disco absuelto marcado "cable malo" por su histórico
 // mientras el puerto roto azotaba a otro disco).
+// applyCrcDeltas calcula el crecimiento de CRC de toda la colecta y refresca
+// prevCRC, podando lo que ya no está.
+//
+// Va DESPUÉS del inventario, no dentro, porque la clave depende de los
+// seriales de la pasada entera: un serial que comparten dos discos no
+// identifica a ninguno y los dos tienen que caer al nombre de dispositivo.
+// Decidirlo sobre la marcha le daría la clave de serial al primero y el
+// respaldo al segundo, o sea un resultado que depende del orden de
+// enumeración. Los puentes USB-SATA genéricos reparten el mismo serial entre
+// unidades (citadel-01 tiene uno, "000000002907"), y las imágenes de VM
+// clonadas, también: con la clave compartida el disco que se degradaba salía
+// "ok" y su vecino sano se quedaba en "warn" para siempre (#250).
+//
+// Las claves llevan prefijo para que un serial que se parezca a un nombre de
+// dispositivo no pueda colisionar con el respaldo. prevCRC es memoria
+// volátil, así que cambiar el formato cuesta una pasada sin delta.
+func (c *SmartCollector) applyCrcDeltas(disks []model.Disk) {
+	shared := map[string]int{}
+	for _, d := range disks {
+		if d.Serial != "" {
+			shared[d.Serial]++
+		}
+	}
+	seen := make(map[string]bool, len(disks))
+	for i := range disks {
+		// El serial sobrevive a un cambio de bahía (el sdX no), así que se
+		// prefiere mientras identifique a un solo disco.
+		key := "dev:" + disks[i].Dev
+		if s := disks[i].Serial; s != "" && shared[s] == 1 {
+			key = "serial:" + s
+		}
+		prev, ok := c.prevCRC[key]
+		applyCrcDelta(&disks[i], prev, ok)
+		c.prevCRC[key] = disks[i].CrcErrors
+		seen[key] = true
+	}
+	// Podar discos retirados.
+	for key := range c.prevCRC {
+		if !seen[key] {
+			delete(c.prevCRC, key)
+		}
+	}
+}
+
 func applyCrcDelta(d *model.Disk, prev int64, ok bool) {
 	d.CrcRecent = 0
 	if ok && d.CrcErrors > prev {
