@@ -50,6 +50,7 @@ const hostnsHelper = "/usr/local/libexec/easyzfs-hostns"
 // hostns decide si zfs/zpool pasan por el helper de namespace:
 //   - EASYZFS_HOSTNS=1/true/yes → siempre; =0/false/no → nunca.
 //   - Sin override: si el helper está instalado.
+//
 // No se compara /proc/self/ns/mnt con /proc/1/ns/mnt: dentro del sandbox el
 // usuario del servicio no puede leer el namespace de PID 1, así que esa
 // comparación daba falso siempre. El helper solo lo instala el instalador en
@@ -88,47 +89,95 @@ func command(name string, args []string) (string, []string) {
 	return name, args
 }
 
+// waitDelay acota cuánto espera Wait a que se cierren los descriptores de
+// stdout/stderr DESPUÉS de haber matado el grupo. Sin esta cota, un nieto que
+// ignore el SIGKILL (zombi de un driver trabado) dejaría a Output() esperando
+// un EOF que no llega nunca.
+const waitDelay = 2 * time.Second
+
+// timedCmd construye el comando de una llamada Run* con timeout.
+//
+// La parte importante es la cancelación. `exec.CommandContext` por defecto
+// mata SOLO al proceso líder, y `cmd.Output()` no espera a que el proceso
+// muera: espera a que la tubería de stdout llegue a EOF. En la instalación por
+// defecto el líder es `sudo`, que NO hace exec sino fork+wait, así que el
+// comando de verdad (zfs, zpool, smartctl…) es un NIETO que hereda esa tubería
+// y la mantiene abierta. Resultado: el timeout caducaba, el error decía
+// "timeout tras 5s" y la llamada seguía bloqueada el tiempo que durase el
+// comando. Por eso el comando lidera su propio grupo y la cancelación va al
+// grupo entero.
+func timedCmd(cctx context.Context, name string, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(cctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		// Negativo = el grupo entero, igual que longops.Cancel.
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				return os.ErrProcessDone // ya había muerto
+			}
+			return err
+		}
+		return nil
+	}
+	cmd.WaitDelay = waitDelay
+	return cmd
+}
+
+// runOpts — las tres cosas en las que se diferencian las variantes de Run.
+type runOpts struct {
+	elevate  bool   // anteponer sudo/hostns según la política de command()
+	tolerant bool   // devolver stdout aunque el exit code sea != 0
+	stdin    []byte // alimentar stdin (passphrases: nunca por argv)
+}
+
+// runWith es el cuerpo ÚNICO de RunDirect/Run/RunTolerant/RunStdin. Antes
+// había cuatro copias del mismo bloque, y el fallo de #242 (el timeout no
+// alcanzaba al nieto) estaba en las cuatro a la vez. Con un solo cuerpo,
+// arreglarlo es arreglarlo una vez, y el próximo RunLoQueSea lo hereda.
+func runWith(ctx context.Context, timeout time.Duration, o runOpts, name string, args []string) ([]byte, error) {
+	orig := name // para mensajes de error legibles
+	if o.elevate {
+		name, args = command(name, args)
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := timedCmd(cctx, name, args)
+	if o.stdin != nil {
+		cmd.Stdin = bytes.NewReader(o.stdin)
+	}
+	out, err := cmd.Output()
+	if cctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("%s: %w tras %s", orig, ErrTimeout, timeout)
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if o.tolerant {
+			return out, err // stdout válido pese al exit != 0
+		}
+		if len(ee.Stderr) > 0 {
+			return nil, fmt.Errorf("%s: %s", orig, trimErr(ee.Stderr))
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", orig, err)
+	}
+	return out, nil
+}
+
 // RunDirect ejecuta name sin anteponer sudo NUNCA (para comandos que no
 // necesitan root aunque el proceso corra sin privilegios, p. ej.
 // `systemctl list-timers` o `crontab -l` del propio usuario).
 func RunDirect(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, name, args...)
-	out, err := cmd.Output()
-	if cctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("%s: %w tras %s", name, ErrTimeout, timeout)
-	}
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return nil, fmt.Errorf("%s: %s", name, trimErr(ee.Stderr))
-		}
-		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	return out, nil
+	return runWith(ctx, timeout, runOpts{}, name, args)
 }
 
 // Run ejecuta name con args y devuelve stdout. Nunca interpolar en shell.
 // Si el proceso no es root (o EASYZFS_SUDO=1), antepone `sudo -n`.
 func Run(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
-	orig := name // para mensajes de error legibles
-	name, args = command(name, args)
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, name, args...)
-	out, err := cmd.Output()
-	if cctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("%s: %w tras %s", orig, ErrTimeout, timeout)
-	}
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return nil, fmt.Errorf("%s: %s", orig, trimErr(ee.Stderr))
-		}
-		return nil, fmt.Errorf("%s: %w", orig, err)
-	}
-	return out, nil
+	return runWith(ctx, timeout, runOpts{elevate: true}, name, args)
 }
 
 // RunTolerant ejecuta como Run pero, si el comando sale con código != 0,
@@ -138,23 +187,7 @@ func Run(ctx context.Context, timeout time.Duration, name string, args ...string
 // descartar la salida convertiría un disco ENFERMO en "sin datos", que es
 // exactamente lo contrario de lo que debe hacer un monitor.
 func RunTolerant(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
-	orig := name
-	name, args = command(name, args)
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, name, args...)
-	out, err := cmd.Output()
-	if cctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("%s: %w tras %s", orig, ErrTimeout, timeout)
-	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return out, err // stdout válido pese al exit != 0
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", orig, err)
-	}
-	return out, nil
+	return runWith(ctx, timeout, runOpts{elevate: true, tolerant: true}, name, args)
 }
 
 // RunStdin ejecuta name con args pasando stdin al proceso (p. ej. la
@@ -163,24 +196,10 @@ func RunTolerant(ctx context.Context, timeout time.Duration, name string, args .
 // llamador debe limpiarlo tras la llamada (Zero). Misma política sudo/timeout
 // que Run.
 func RunStdin(ctx context.Context, timeout time.Duration, stdin []byte, name string, args ...string) ([]byte, error) {
-	orig := name
-	name, args = command(name, args)
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(cctx, name, args...)
-	cmd.Stdin = bytes.NewReader(stdin)
-	out, err := cmd.Output()
-	if cctx.Err() == context.DeadlineExceeded {
-		return nil, fmt.Errorf("%s: %w tras %s", orig, ErrTimeout, timeout)
+	if stdin == nil {
+		stdin = []byte{} // no-nil: runWith distingue "sin stdin" de "stdin vacío"
 	}
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return nil, fmt.Errorf("%s: %s", orig, trimErr(ee.Stderr))
-		}
-		return nil, fmt.Errorf("%s: %w", orig, err)
-	}
-	return out, nil
+	return runWith(ctx, timeout, runOpts{elevate: true, stdin: stdin}, name, args)
 }
 
 // Zero sobrescribe un buffer sensible (passphrase) antes de soltarlo.
