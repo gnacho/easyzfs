@@ -98,6 +98,10 @@ export interface UpdateStatus {
   releaseNotes?: string; // notas del release (changelog) truncadas
   releaseUrl?: string;   // enlace a la release en GitHub
   devBuild?: boolean;    // binario que no es una release (#155): no decir "al día"
+  // Versión a la que volvería /api/update/rollback. Ausente = no hay copia del
+  // binario anterior y NO se debe ofrecer el rollback: la copia la guarda la
+  // unit al aplicar una actualización, así que hasta la primera no existe (#229).
+  rollbackVersion?: string;
 }
 
 // Capacidades derivadas de la versión de OpenZFS (feature-gating, lote A).

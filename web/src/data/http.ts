@@ -77,6 +77,7 @@ export class HttpProvider implements DataProvider {
   checkUpdate = () => post<UpdateStatus>('/update/check');
   getUpdatePlan = () => get<{canApply: boolean; checks: {id:string;status:string;title:string;summary:string}[]}>('/update/plan');
   applyUpdate = async () => { await post<UpdateStatus>('/update/apply'); };
+  rollbackUpdate = async () => { await post<UpdateStatus>('/update/rollback'); };
   getSettings = () => get<Settings>('/settings');
   putSettings = (s: Settings) => put<void>('/settings', s);
   getAlerts = () => get<Alert[]>('/alerts');

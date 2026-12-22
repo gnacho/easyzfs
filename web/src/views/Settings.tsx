@@ -116,17 +116,52 @@ function ReleaseIcon({ version }: { version: string | undefined }) {
 // si hay versión nueva, botón "Actualizar" que aplica (el servidor descarga+
 // valida y easyzfs-update.path reinicia con el binario nuevo). Muestra el
 // resultado inline: al día, nueva versión, aplicando o error.
-function UpdateCheckRow({ version }: { version: string | undefined }) {
+// rollback: esta fila se monta DOS veces en la página (zona de administración y
+// "Acerca de"), cada una con su propio estado. Duplicar el "volver a la versión
+// anterior" dejaría una copia ofreciéndose en un sitio mientras se consume en el
+// otro, así que solo la ofrece la de administración, junto al resto de acciones
+// de admin.
+function UpdateCheckRow({ version, rollback: showRollback = false }: { version: string | undefined; rollback?: boolean }) {
   const { t } = useApp();
   const { openModal } = useModal();
   const [state, setState] = useState<'idle' | 'checking' | 'uptodate' | 'available' | 'devbuild' | 'error'>('idle');
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [plan, setPlan] = useState<{ canApply: boolean; checks: { id: string; status: string; title: string; summary: string }[] } | null>(null);
+  const [rb, setRb] = useState<'idle' | 'confirm' | 'working' | 'done' | 'error'>('idle');
+  // El rollback no debe esconderse detrás de un "Comprobar actualizaciones":
+  // /update/status es local y cacheado (no sale a la red), así que se consulta
+  // al montar solo para saber si hay copia a la que volver.
+  const [rbVersion, setRbVersion] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!showRollback) return;
+    void (async () => {
+      try {
+        setRbVersion((await getProvider().getUpdateStatus()).rollbackVersion);
+      } catch { /* sin updater (sin DATA_DIR) o sin permiso: nada que ofrecer */ }
+    })();
+  }, [showRollback]);
+  const rbv = showRollback ? (status?.rollbackVersion ?? rbVersion) : undefined;
+  // La unit guarda la copia aunque el binario al que sustituye no sepa decir su
+  // versión (es anterior a la opción -version). En ese caso el servidor manda
+  // 'unknown' y los textos no pueden llevar número: "Volver a vunknown" no es
+  // una frase.
+  const rbUnk = rbv === 'unknown';
+
+  const rollback = async () => {
+    setRb('working');
+    try {
+      await getProvider().rollbackUpdate();
+      setRb('done');
+    } catch {
+      setRb('error');
+    }
+  };
 
   const check = async () => {
     setState('checking');
     setStatus(null);
     setPlan(null);
+    setRb('idle');
     try {
       const [st, plan] = await Promise.all([getProvider().checkUpdate(), getProvider().getUpdatePlan()]);
       setStatus(st);
@@ -176,6 +211,35 @@ function UpdateCheckRow({ version }: { version: string | undefined }) {
         <div className="form-err" role="alert" style={{ marginTop: 8, fontSize: 12.5 }}>
           <b>{t('ab_upd_norestart')}</b><br />
           {t('ab_upd_norestart_d')}
+        </div>
+      )}
+      {/* Volver a la versión anterior. Solo cuando el servidor dice que hay una
+          copia utilizable (rollbackVersion): ofrecerlo sin copia sería repetir
+          el error de #229, un botón que solo sabe devolver un error. */}
+      {rbv && rb !== 'done' && (
+        <div className="upd-line" style={{ marginTop: 8, fontSize: 12.5 }}>
+          <span className="upd-status">
+            {rb === 'confirm' ? (rbUnk ? t('ab_rb_confirm_unk') : t('ab_rb_confirm', { v: rbv }))
+              : rb === 'error' ? t('ab_rb_err')
+              : rbUnk ? t('ab_rb_avail_unk') : t('ab_rb_avail', { v: rbv })}
+          </span>
+          <span className="upd-actions">
+            {rb === 'confirm' ? (
+              <>
+                <button className="btn sm danger" onClick={() => { void rollback(); }}>{t('ab_rb_confirm_btn')}</button>
+                <button className="btn sm" onClick={() => { setRb('idle'); }}>{t('ab_rb_cancel')}</button>
+              </>
+            ) : (
+              <button className="btn sm" disabled={rb === 'working'} onClick={() => { setRb('confirm'); }}>
+                {rbUnk ? t('ab_rb_btn_unk') : t('ab_rb_btn', { v: rbv })}
+              </button>
+            )}
+          </span>
+        </div>
+      )}
+      {rb === 'done' && (
+        <div className="upd-line" style={{ marginTop: 8, fontSize: 12.5 }}>
+          <span className="upd-status">{rbUnk ? t('ab_rb_done_unk') : t('ab_rb_done', { v: rbv ?? '' })}</span>
         </div>
       )}
     </div>
@@ -1239,7 +1303,7 @@ export default function Settings() {
             <span className="ab-sep" />
 
             {/* 1. Comprobar actualizaciones (widget inline) */}
-            <UpdateCheckRow version={version?.version} />
+            <UpdateCheckRow version={version?.version} rollback />
 
             {/* 2. Respaldos (desplegable) */}
             <button type="button" aria-expanded={adminPanel === 'backup'}

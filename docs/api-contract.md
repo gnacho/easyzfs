@@ -31,6 +31,19 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
   - `target` — destino navegable en la UI según la fuente de la alerta: `"pools:<pool>"` (capacidad, DEGRADED/FAULTED, scrub con errores), `"disks:<dev>"` (temperatura, SMART), `"tasks"`, `"settings"`; `""` = sin destino.
 - `POST /api/alerts/{id}/ack` → 204.
 
+## Actualizaciones (solo admin; `internal/updater`)
+- `GET /api/update/status` → `{current, latest, available, inProgress?, progress?, releaseNotes?, releaseUrl?, restartConfigured, devBuild?, rollbackVersion?}`
+  - Local y cacheado (el sondeo a GitHub lo hace `Check()` una vez al día): se puede consultar al montar la vista sin salir a la red.
+  - `devBuild` — el binario en ejecución no es una release (prerelease semver o versión no semver): la UI dice "build de desarrollo" en vez de "estás al día" (#155).
+  - `rollbackVersion` — versión a la que volvería `POST /api/update/rollback`; **ausente mientras no haya copia del binario anterior**, que es el estado normal hasta que la unit aplica su primera actualización, y también en hosts cuyas units son anteriores a la copia (hay que reinstalar). La UI no debe ofrecer el rollback sin este campo (#229). Vale `"unknown"` si la copia existe pero el binario al que sustituyó no sabía decir su versión (anterior a la opción `-version`): el rollback es válido, pero los textos no pueden llevar número.
+- `POST /api/update/check` → mismo objeto, forzando el sondeo a GitHub.
+- `GET /api/update/plan` → `{canApply, checks:[{id, status:"pass"|"fail", title, summary}]}`
+  - `id` ∈ `disk_space`, `write_perms`, `no_concurrent`, `restart_ready`.
+- `POST /api/update/apply` → 202. Descarga y valida por checksum el binario en `$DATA_DIR/update/easyzfs.new` y toca `.restart-me`; `easyzfs-update.path` lanza `deploy/easyzfs-apply.sh`, que guarda el binario en marcha como `easyzfs.prev` (+`.version`), comprueba que el nuevo ejecuta `-version` e instala y reinicia. 409 `update_*` si no procede.
+- `POST /api/update/rollback` (admin) → 202 `{ok:true, restarting:true}`. Valida la copia (existe, no vacía, ejecutable, `-version` responde) y toca `.rollback-me`; la misma unit instala `easyzfs.prev` y la **consume**, así que después ya no hay rollback disponible. 409 `update_rollback_failed` sin copia utilizable o sin las units de reinicio, 503 `update_unavailable` sin `DATA_DIR`.
+- `GET /api/update/stream` → SSE con el progreso del apply.
+- `GET /api/updates/history` → historial de actualizaciones aplicadas.
+
 ## Tareas del sistema (cron + systemd timers, solo lectura)
 - `GET /api/system-timers` → `{timers:[{source:"systemd"|"cron", name, schedule, next_run, last_run, command, origin}], systemd_available:bool}`
   - Lo que YA existe en el sistema (colector `schedsys`, refresco 5 min; sin systemd/cron devuelve `[]`, nunca error). `systemd_available` = systemctl en PATH + `/run/systemd/system` (la UI oculta el cambio cron→systemd si es false; `POST /api/system-timers/migrate` responde 400 `systemd_unavailable`).

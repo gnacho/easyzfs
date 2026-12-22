@@ -259,10 +259,13 @@ export class MockProvider implements DataProvider {
 
   // ---- Sistema ----
   getVersion = async () => { await delay(); return { ...this.version }; };
-  getUpdateStatus = async () => { await delay(); return { current: this.version.version, latest: this.version.version, available: false, restartConfigured: true }; };
+  // rollbackVersion: la demo enseña la fila "volver a la versión anterior"
+  // igual que enseña el resto de acciones, con la llamada como no-op.
+  getUpdateStatus = async () => { await delay(); return { current: this.version.version, latest: this.version.version, available: false, restartConfigured: true, rollbackVersion: '2.9.36' }; };
   checkUpdate = async () => { await delay(); return { current: this.version.version, latest: this.version.version, available: false, restartConfigured: true }; };
   getUpdatePlan = async () => { await delay(); return { canApply: true, checks: [{id:'disk_space',status:'pass',title:'Disk space',summary:'Enough space available.'}] }; };
   applyUpdate = async () => { await delay(); }; // demo: no-op
+  rollbackUpdate = async () => { await delay(); }; // demo: no-op
   getSettings = async () => { await delay(); return { ...this.settings }; };
   putSettings = async (s: Settings) => { await delay(); this.settings = { ...s }; };
   getActivity = async (limit?: number) => {

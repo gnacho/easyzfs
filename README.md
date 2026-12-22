@@ -640,7 +640,7 @@ Thanks to @MacRimi, who found all of this while preparing EasyZFS as the first P
 
 ### v2.9.0
 
-- **Updater: readiness checks, update history and rollback**: the update pipeline validates readiness before applying, keeps an update history, and can roll back to the previous binary on failure.
+- **Updater: readiness checks, update history and rollback**: the update pipeline validates readiness before applying, keeps an update history, and refuses to install a binary that does not run. Applying an update keeps a copy of the binary it replaces, so you can go back to the previous version from Settings; the copy is used up when you use it.
 
 ### v2.8.7
 

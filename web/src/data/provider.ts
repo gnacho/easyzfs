@@ -23,6 +23,7 @@ export interface DataProvider {
   checkUpdate(): Promise<UpdateStatus>;
   getUpdatePlan(): Promise<{canApply: boolean; checks: {id:string;status:string;title:string;summary:string}[]}>;
   applyUpdate(): Promise<void>;
+  rollbackUpdate(): Promise<void>;
 
   // Copia de seguridad de la BD
   getBackupStatus(): Promise<BackupStatus>;

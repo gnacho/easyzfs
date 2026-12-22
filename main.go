@@ -59,7 +59,16 @@ func main() {
 	// -generate-vapid: imprime un par de claves VAPID para /etc/easyzfs/env
 	// (lo usa deploy/install.sh) y sale 0. No toca BD ni configuración.
 	genVapid := flag.Bool("generate-vapid", false, "genera un par de claves VAPID (Web Push) y sale")
+	// -version: lo usa deploy/easyzfs-apply.sh como prueba de vida del binario
+	// ANTES de instalarlo sobre el que está en marcha. Que termine con 0 prueba
+	// de una vez que el fichero no está vacío ni truncado y que la arquitectura
+	// es la correcta, cosa que ni el tamaño ni los permisos dicen.
+	showVersion := flag.Bool("version", false, "imprime la versión y sale")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	if *genVapid {
 		priv, pub, err := webpush.GenerateVAPIDKeys()
 		if err != nil {
