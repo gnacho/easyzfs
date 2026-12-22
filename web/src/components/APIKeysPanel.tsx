@@ -74,8 +74,10 @@ export function APIKeysPanel() {
           <div className="grow">
             <div className="t1" style={{ fontSize: 14 }}>{k.name}</div>
             <div className="t2">
-              {t('s_apikey_created')}: {k.created_at ? new Date(k.created_at + 'Z').toLocaleString() : '—'}
-              {k.last_used ? ` · ${t('s_apikey_last')}: ${new Date(k.last_used + 'Z').toLocaleString()}` : ''}
+              {/* Sin añadir 'Z': la API ya devuelve RFC 3339 en UTC, y una
+                  segunda Z daba 'Invalid Date' en las dos fechas (#255). */}
+              {t('s_apikey_created')}: {k.created_at ? new Date(k.created_at).toLocaleString() : '—'}
+              {k.last_used ? ` · ${t('s_apikey_last')}: ${new Date(k.last_used).toLocaleString()}` : ''}
             </div>
           </div>
           <button className="btn sm danger" disabled={busy} onClick={() => void remove(k.id)}

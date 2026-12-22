@@ -106,9 +106,14 @@ func (s *Store) Validate(ctx context.Context, key string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	// UTC, igual que el datetime('now') con el que SQLite rellena created_at
+	// y que el List de más arriba, que lee ambas columnas sin zona y por
+	// tanto las interpreta como UTC. Sin esto se guardaba la hora de pared
+	// local y la clave parecía usada con el desplazamiento del host de
+	// adelanto, o antes de haber sido creada en zonas negativas (#255).
 	_, _ = s.db.ExecContext(ctx,
 		"UPDATE api_keys SET last_used=? WHERE key_hash=?",
-		time.Now().Format("2006-01-02 15:04:05"), hashOf(key))
+		time.Now().UTC().Format("2006-01-02 15:04:05"), hashOf(key))
 	return name, true
 }
 
