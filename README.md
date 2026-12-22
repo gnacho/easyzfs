@@ -107,8 +107,9 @@ tool in its category.
 ## Features
 
 - Pools, datasets, snapshots, disks (SMART), temperatures, live over SSE
-- Scheduled jobs: snapshots, scrubs, SMART tests (`easyzfs-auto-*` with
-  per-job retention)
+- Scheduled jobs: snapshots, scrubs, SMART tests (`easyzfs-auto-YYYYMMDD-HHMM`
+  with per-job retention; pruning only ever deletes snapshots it created
+  itself, so a hand-made name is safe even if it starts with the prefix)
 - System tasks view: systemd timers + cron (read-only)
 - Physical-disk inventory filter: zvols, loop, eMMC boot partitions and
   other pseudo-devices are hidden; eMMC/USB without SAT report SMART as

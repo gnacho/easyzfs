@@ -1315,8 +1315,10 @@ func (c *ZpoolCollector) listSnapshots(ctx context.Context) ([]model.Snapshot, e
 			continue
 		}
 		_, snapName, _ := strings.Cut(f[0], "@")
+		// El mismo predicado que usa la poda: si la UI marcase como "auto" un
+		// snapshot que el pruner no toca, la etiqueta mentiría.
 		kind := "manual"
-		if strings.HasPrefix(snapName, model.AutoSnapPrefix) {
+		if model.IsAutoSnapName(snapName) {
 			kind = "auto"
 		}
 		snaps = append(snaps, model.Snapshot{
