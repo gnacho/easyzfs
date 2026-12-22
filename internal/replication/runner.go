@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +23,32 @@ import (
 // SnapPrefix — prefijo de los snapshots creados por la replicación.
 const SnapPrefix = "ezrepl-"
 
-// BookmarkName — bookmark que marca la base del próximo incremental.
+// BookmarkName — nombre heredado del bookmark, de cuando era uno solo por
+// dataset de origen. Ya no se crea con este nombre (ver bookmarkFor), pero se
+// sigue ACEPTANDO como base del incremental: los jobs creados antes de #227
+// tienen su bookmark con este nombre y, sin el puente, la primera ejecución
+// tras actualizar no encontraría base, fallaría el incremental y en un job con
+// force_full eso destruye el destino como parte de la actualización.
 const BookmarkName = "ezrepl-last"
+
+// bookmarkFor — bookmark de ESTE job. El nombre lleva el id porque dos jobs
+// pueden replicar el mismo origen a destinos distintos (el 3-2-1 de toda la
+// vida) y un nombre compartido hace que cada uno repunte la base del
+// incremental del otro: el delta sale del snapshot del job ajeno y el destino
+// propio lo rechaza, porque zfs-receive(8) exige que el snapshot más reciente
+// del destino coincida con el origen del stream incremental (#227).
+func bookmarkFor(id int64) string {
+	return BookmarkName + "-j" + strconv.FormatInt(id, 10)
+}
+
+// snapNameFor — snapshot de ESTE job. El timestamp va DELANTE y con ancho
+// fijo para que el orden lexicográfico siga siendo el cronológico (prune
+// ordena por nombre); el id va detrás para que dos jobs del mismo origen
+// vencidos en el mismo tick no pidan el mismo nombre y uno de los dos muera
+// con "cannot create snapshot: dataset already exists" (#227).
+func snapNameFor(id int64, t time.Time) string {
+	return SnapPrefix + t.Format("20060102-150405") + "-j" + strconv.FormatInt(id, 10)
+}
 
 // Historial de jobs (scheduler.Store). Interfaz para no acoplar al tipo.
 type HistoryRecorder interface {
@@ -222,8 +247,18 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	if r.mock {
 		return r.mockRun(ctx, j)
 	}
-	snap := SnapPrefix + time.Now().Format("20060102-150405")
+	snap := snapNameFor(j.ID, time.Now())
 	fullSnap := j.Source + "@" + snap
+	// La base del incremental se resuelve ANTES de crear el snapshot: si 'zfs
+	// list' falla no se deja basura ni se arranca un envío con base dudosa.
+	base := ""
+	if j.LastBookmark != "" {
+		b, err := r.incrementalBase(ctx, j)
+		if err != nil {
+			return err
+		}
+		base = b
+	}
 	if _, err := executil.Run(ctx, 60*time.Second, "zfs", "snapshot", fullSnap); err != nil {
 		return fmt.Errorf("snapshot %s: %w", fullSnap, err)
 	}
@@ -240,8 +275,8 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 			log.Printf("replication: job %d: limpieza de %s tras fallo: %v", j.ID, fullSnap, err)
 		}
 	}()
-	incremental := j.LastBookmark != ""
-	op, err := r.ops.Start("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, incremental))
+	incremental := base != ""
+	op, err := r.ops.Start("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, base))
 	if err != nil {
 		return fmt.Errorf("lanzar replicación: %w", err)
 	}
@@ -271,7 +306,7 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	if err := r.destroyDest(ctx, j); err != nil {
 		return fmt.Errorf("force_full: no se pudo destruir el destino: %w", err)
 	}
-	op2, err := r.ops.Start("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, false))
+	op2, err := r.ops.Start("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, ""))
 	if err != nil {
 		return fmt.Errorf("force_full: lanzar envío completo: %w", err)
 	}
@@ -290,9 +325,11 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 // snapshot nuevo y podar snapshots ezrepl-* viejos (conservar los 2 últimos).
 func (r *Runner) postSuccess(ctx context.Context, j *Job, snap string) error {
 	fullSnap := j.Source + "@" + snap
-	bm := j.Source + "#" + BookmarkName
-	// El bookmark anterior apunta a un snapshot distinto: se borra primero
-	// (zfs bookmark no sobrescribe). Error ignorado: puede no existir aún.
+	bm := j.Source + "#" + bookmarkFor(j.ID)
+	// El bookmark anterior DE ESTE JOB apunta a un snapshot distinto: se borra
+	// primero (zfs bookmark no sobrescribe). Error ignorado: puede no existir
+	// aún. El heredado 'ezrepl-last' no se toca: puede seguir siendo la base
+	// de otro job del mismo origen que aún no haya corrido tras actualizar.
 	_, _ = executil.Run(ctx, 30*time.Second, "zfs", "destroy", bm)
 	if _, err := executil.Run(ctx, 30*time.Second, "zfs", "bookmark", fullSnap, bm); err != nil {
 		return fmt.Errorf("bookmark %s: %w", bm, err)
@@ -337,15 +374,61 @@ func (r *Runner) destroyDest(ctx context.Context, j *Job) error {
 	return err
 }
 
+// sourceBookmarks — bookmarks existentes del dataset de origen.
+// Se piden junto al propio dataset ('-t filesystem,volume,bookmark') porque
+// 'bookmark' vale como filtro -t pero NO como operando de 'zfs list': así la
+// línea del propio dataset garantiza salida y se puede distinguir "este origen
+// no tiene bookmarks" (exit 0, solo su línea) de "zfs ha fallado" (error),
+// que es justo lo que no se puede confundir antes de un envío incremental.
+func (r *Runner) sourceBookmarks(ctx context.Context, src string) (map[string]bool, error) {
+	out, err := executil.Run(ctx, 30*time.Second, "zfs", "list", "-H", "-o", "name",
+		"-t", "filesystem,volume,bookmark", src)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, l := range strings.Split(string(out), "\n") {
+		if _, name, ok := strings.Cut(strings.TrimSpace(l), "#"); ok {
+			names[name] = true
+		}
+	}
+	return names, nil
+}
+
+// incrementalBase — nombre del bookmark que sirve de base al incremental: el
+// del job y, mientras no exista, el heredado de antes de #227.
+// Si no hay ninguno de los dos se devuelve el del job y se deja fallar al
+// envío: ese es el camino normal de divergencia, el que force_full recupera.
+// Un error de 'zfs list' NO se interpreta como ausencia: se propaga y el job
+// falla sin tocar nada, porque confundirlos acaba en 'zfs destroy -r' del
+// destino en los jobs con force_full.
+func (r *Runner) incrementalBase(ctx context.Context, j *Job) (string, error) {
+	own := bookmarkFor(j.ID)
+	names, err := r.sourceBookmarks(ctx, j.Source)
+	if err != nil {
+		return "", fmt.Errorf("listar bookmarks de %s: %w", j.Source, err)
+	}
+	if names[own] {
+		return own, nil
+	}
+	if names[BookmarkName] {
+		log.Printf("replication: job %d: base incremental en el bookmark heredado %s#%s; tras esta ejecución pasa a %s",
+			j.ID, j.Source, BookmarkName, own)
+		return BookmarkName, nil
+	}
+	return own, nil
+}
+
 // pipeline — 'set -o pipefail; zfs send -v … | [ssh …] zfs recv -s <dest>'.
-// Todos los interpolados pasaron por las whitelists de Validate().
-func (r *Runner) pipeline(j *Job, fullSnap string, incremental bool) string {
+// base vacío = envío completo. Todos los interpolados pasaron por las
+// whitelists de Validate(), y el nombre del bookmark lo genera el programa.
+func (r *Runner) pipeline(j *Job, fullSnap, base string) string {
 	send := "zfs send -v"
 	if j.Raw {
 		send += " -w"
 	}
-	if incremental {
-		send += " -i " + j.Source + "#" + BookmarkName
+	if base != "" {
+		send += " -i " + j.Source + "#" + base
 	}
 	send += " " + fullSnap
 	recv := "zfs recv -s " + j.DestDataset
@@ -386,7 +469,7 @@ func opError(op longops.Op) string {
 // mockRun — MOCK=1: sin zfs/ssh reales. Local: progreso y éxito; SSH: fallo
 // de autenticación legible (permite capturas y smoke del camino de error).
 func (r *Runner) mockRun(ctx context.Context, j *Job) error {
-	snap := SnapPrefix + time.Now().Format("20060102-150405")
+	snap := snapNameFor(j.ID, time.Now())
 	var script string
 	fail := false
 	if j.DestType == "ssh" {
