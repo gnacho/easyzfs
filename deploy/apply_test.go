@@ -266,3 +266,18 @@ func TestRollbackToBinaryWithoutVersionFlag(t *testing.T) {
 		t.Error("la copia debería consumirse al usarla")
 	}
 }
+
+// El script lo invoca la unit directamente (ExecStart=/opt/easyzfs/easyzfs-apply.sh),
+// así que el bit de ejecución tiene que venir del repo. Sin este test el fallo
+// aparece como un "permission denied" repartido por los demás, que no dice qué
+// hacer.
+func TestApplyScriptIsExecutable(t *testing.T) {
+	st, err := os.Stat("easyzfs-apply.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode()&0o111 == 0 {
+		t.Fatalf("deploy/easyzfs-apply.sh no es ejecutable (%v). Arréglalo con:\n"+
+			"  git update-index --chmod=+x deploy/easyzfs-apply.sh", st.Mode())
+	}
+}
