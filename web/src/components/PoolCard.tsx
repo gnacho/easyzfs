@@ -4,7 +4,7 @@ import type { Disk, Pool, PoolTopo } from '../data/types';
 import { errorMessage, useApp } from '../ui/store';
 import { t } from '../ui/i18n';
 import { fmtBytes, fmtBytesPair, fmtPct, fmtRatio, timeAgo } from '../ui/format';
-import { statusLabel } from '../ui/labels';
+import { statusLabel, vdevHealthy } from '../ui/labels';
 import { Badge, InfoBubble, Switch } from './ui';
 import { IconCheck, IconError, IconWarn } from './icons';
 import { UsageChart } from './UsageChart';
@@ -119,7 +119,7 @@ export function PoolCard({ pool, onChanged }: { pool: Pool; onChanged: () => voi
     } catch (e) { setTrimOverride(null); const m = errorMessage(e, t); setErr(m); notify(m, 'err'); }
   };
 
-  const faulted = pool.vdevs.find((v) => v.status !== 'ONLINE' && !v.replacing);
+  const faulted = pool.vdevs.find((v) => !vdevHealthy(v.status) && !v.replacing);
   const free = disks.filter((d) => (d.pool === '—' || d.pool === '') && !d.in_use);
   const isMirror = pool.topo.startsWith('mirror');
   // RAID-Z expansion: solo con capability, vdev raidz detectado y discos libres.
@@ -221,7 +221,7 @@ export function PoolCard({ pool, onChanged }: { pool: Pool; onChanged: () => voi
           .map((v) => {
           // Hijo saliente de un replacing-N: no es un error, es el disco viejo
           // que desaparece solo al terminar la reconstrucción.
-          if (v.replacing && v.status !== 'ONLINE') {
+          if (v.replacing && !vdevHealthy(v.status)) {
             return (
               <div className="vdev out" key={v.dev}>
                 <span className="led o" />
@@ -232,11 +232,11 @@ export function PoolCard({ pool, onChanged }: { pool: Pool; onChanged: () => voi
             );
           }
           return (
-          <div className={`vdev${v.status !== 'ONLINE' ? ' faulted' : ''}`} key={v.dev} style={v.replacing ? { flexWrap: 'wrap' } : undefined}>
-            <span className={`led ${v.status === 'ONLINE' ? 'g' : v.status === 'OFFLINE' ? 'o' : 'r'}`}
+          <div className={`vdev${!vdevHealthy(v.status) ? ' faulted' : ''}`} key={v.dev} style={v.replacing ? { flexWrap: 'wrap' } : undefined}>
+            <span className={`led ${vdevHealthy(v.status) ? 'g' : v.status === 'OFFLINE' ? 'o' : 'r'}`}
               title={statusLabel(v.status, t)} aria-label={statusLabel(v.status, t)} role="img" />
-            <span className={`badge vstate ${v.status === 'ONLINE' ? 'ok' : 'err'}`} style={{ padding: '2px 7px' }} aria-hidden="true">
-              <span style={{ display: 'inline-flex' }}>{v.status === 'ONLINE' ? <IconCheck size={11} /> : <IconError size={11} />}</span>
+            <span className={`badge vstate ${vdevHealthy(v.status) ? 'ok' : 'err'}`} style={{ padding: '2px 7px' }} aria-hidden="true">
+              <span style={{ display: 'inline-flex' }}>{vdevHealthy(v.status) ? <IconCheck size={11} /> : <IconError size={11} />}</span>
               {statusLabel(v.status, t)}
             </span>
             <span className="dname" title={v.dev}>{shortDev(v)}</span>

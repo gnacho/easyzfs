@@ -656,7 +656,18 @@ type zpoolStatusJSON struct {
 	Pools map[string]struct {
 		Name      string              `json:"name"`
 		State     string              `json:"state"`
+		// Vdevs — SOLO el árbol de datos. 'zpool status -j' excluye de aquí
+		// los hijos con sesgo de asignación o marcados como log, y los
+		// repuestos y el L2ARC ni siquiera cuelgan de la raíz: el escritor
+		// los engancha al pool como objetos HERMANOS de 'vdevs'
+		// (zpool_main.c, vdev_stats_nvlist y el ensamblado del final).
+		// Sin leer esos hermanos, un SLOG o un repuesto no existe para la app.
 		Vdevs     map[string]jsonVdev `json:"vdevs"`
+		Logs      map[string]jsonVdev `json:"logs"`
+		Special   map[string]jsonVdev `json:"special"`
+		Dedup     map[string]jsonVdev `json:"dedup"`
+		L2Cache   map[string]jsonVdev `json:"l2cache"`
+		Spares    map[string]jsonVdev `json:"spares"`
 		ScanStats *struct {
 			Function      string  `json:"function"` // "SCRUB" | "RESILVER"
 			State         string  `json:"state"`
@@ -747,6 +758,30 @@ func (c *ZpoolCollector) parseStatusJSON(out []byte, p *model.Pool) bool {
 	for _, root := range pj.Vdevs {
 		c.walkVdev(root, "stripe", p, roles, false, false)
 	}
+	// Grupos auxiliares, hermanos de 'vdevs': se listan con su rol y quedan
+	// fuera de 'roles', que es lo que decide la topología de datos. Van
+	// después del árbol a propósito: el deduplicado de abajo se apoya en eso.
+	dataVdevs := len(p.Vdevs)
+	for _, g := range []struct {
+		role string
+		set  map[string]jsonVdev
+	}{
+		{"log", pj.Logs},
+		{"special", pj.Special},
+		{"dedup", pj.Dedup},
+		{"cache", pj.L2Cache},
+		{"spare", pj.Spares},
+	} {
+		for _, n := range sortedKeys(g.set) {
+			c.walkVdev(g.set[n], g.role, p, roles, false, true)
+		}
+	}
+	// Un repuesto que ya está sustituyendo a un disco aparece DOS veces: en
+	// el árbol de datos, dentro de su contenedor 'spare-N', y otra vez en el
+	// objeto 'spares' con estado INUSE. Se descarta la segunda. Un repuesto
+	// compartido que trabaja para OTRO pool no está en este árbol, así que
+	// conserva su única entrada y sigue viéndose.
+	dedupeAuxVdevs(p, dataVdevs)
 	p.Topo = topoFromRoles(roles)
 	p.Checkpoint = pj.CheckpointStats != nil && pj.CheckpointStats.State == "EXISTS"
 	if ss := pj.ScanStats; ss != nil {
@@ -843,7 +878,11 @@ func (c *ZpoolCollector) walkVdev(v jsonVdev, role string, p *model.Pool, roles 
 		aux = true
 		role = ar
 	}
-	if t := vdevRole(v.Name, v.VdevType); t != "" && !aux {
+	if t := vdevRole(v.Name, v.VdevType); t != "" && !aux && t != "spare" {
+		// t == "spare" aquí es un contenedor 'spare-N' del árbol de datos
+		// (el objeto 'spares' del pool llega con aux=true): agrupa el disco
+		// que falla y el repuesto que lo cubre, y ninguno de los dos deja de
+		// pertenecer al vdev de datos que los contiene.
 		role = t
 		roles[t] = true
 		// Contenedor raidz ('raidz2-0'): objetivo de RAID-Z expansion.
@@ -971,6 +1010,61 @@ func roleFromContainerName(name string) string {
 // auxRole — rol de un vdev auxiliar según su 'class'. Un vdev auxiliar NO
 // forma parte de la topología de datos: un SLOG en espejo no da ninguna
 // redundancia a los datos del pool.
+// sortedKeys — orden estable para la UI, igual que en walkVdev.
+func sortedKeys(m map[string]jsonVdev) []string {
+	out := make([]string, 0, len(m))
+	for n := range m {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dedupeAuxVdevs descarta los dispositivos añadidos a partir de 'from' que ya
+// estaban en la lista. Solo ocurre con un repuesto en uso en ESTE pool, que
+// zpool reporta en el árbol y otra vez en la sección de repuestos.
+func dedupeAuxVdevs(p *model.Pool, from int) {
+	if from >= len(p.Vdevs) {
+		return
+	}
+	seen := make(map[string]bool, from)
+	for _, v := range p.Vdevs[:from] {
+		seen[v.Dev] = true
+	}
+	out := p.Vdevs[:from]
+	for _, v := range p.Vdevs[from:] {
+		if seen[v.Dev] {
+			continue
+		}
+		seen[v.Dev] = true
+		out = append(out, v)
+	}
+	p.Vdevs = out
+}
+
+// textSectionRole — cabecera de sección de 'zpool status' en texto. El
+// formato es "\t%s\t\n" para las clases de asignación y "\tcache"/"\tspares"
+// para L2ARC y repuestos (zpool_main.c: print_class_vdevs, print_l2cache,
+// print_spares). Ninguna lleva columna de estado, así que no casan con
+// vdevLineRe: sin reconocerlas, el parser no se entera de que ha salido del
+// árbol de datos y sigue atribuyendo el rol (y la redundancia) del último
+// contenedor que vio.
+func textSectionRole(line string) string {
+	switch strings.TrimSpace(line) {
+	case "logs":
+		return "log"
+	case "cache":
+		return "cache"
+	case "spares":
+		return "spare"
+	case "special":
+		return "special"
+	case "dedup":
+		return "dedup"
+	}
+	return ""
+}
+
 func auxRole(class string) string {
 	switch class {
 	case "log":
@@ -1075,6 +1169,7 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 	roles := map[string]bool{}
 	curRole := "stripe"
 	inConfig := false
+	inAux := false   // ya se ha visto una cabecera de sección (logs, cache…)
 	replIndent := -1 // indentación del contenedor 'replacing-N' activo (-1 = no)
 	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "config:") {
@@ -1082,6 +1177,12 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 			continue
 		}
 		if inConfig {
+			if r := textSectionRole(line); r != "" {
+				curRole = r
+				inAux = true
+				replIndent = -1
+				continue
+			}
 			m := vdevLineRe.FindStringSubmatch(line)
 			if m != nil {
 				indent, name, state := len(m[1]), m[2], m[3]
@@ -1094,6 +1195,20 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 					replIndent = -1
 				}
 				if r := vdevRole(name, ""); r != "" {
+					// Dentro de una sección auxiliar el contenedor se salta
+					// sin tocar ni el rol ni la topología: un SLOG en espejo
+					// no da redundancia a los datos.
+					if inAux {
+						continue
+					}
+					// 'spare-N' dentro del árbol de datos es transparente:
+					// agrupa el disco que falla y el repuesto que lo cubre,
+					// y los dos siguen siendo miembros del vdev de datos que
+					// los contiene. Sin esto el rol 'spare' se quedaba
+					// pegado también a los discos listados DESPUÉS.
+					if r == "spare" {
+						continue
+					}
 					curRole = r
 					roles[r] = true
 					if strings.HasPrefix(r, "raidz") && reRaidzName.MatchString(name) {

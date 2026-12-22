@@ -14,7 +14,18 @@ const STATUS_KEY: Record<string, I18nKey> = {
   // igual que los demás; faltaban aquí y salían en crudo.
   SUSPENDED: 'st_suspended',
   SPLIT: 'st_split',
+  // Estados exclusivos de los repuestos: zpool sustituye el estado real por
+  // estos dos (zpool_main.c, rama isspare). Son SANOS, no un fallo.
+  AVAIL: 'st_avail',
+  INUSE: 'st_inuse',
 };
+
+// vdevHealthy — un dispositivo sin problema. 'AVAIL' (repuesto en espera) e
+// 'INUSE' (repuesto ya cubriendo un hueco) cuentan como sanos: no son estados
+// de avería, son los dos estados normales de un repuesto.
+export function vdevHealthy(s: string): boolean {
+  return s === 'ONLINE' || s === 'AVAIL' || s === 'INUSE';
+}
 
 // statusLabel — 'DEGRADED' → 'Degradado' (según idioma); desconocidos pasan tal cual.
 export function statusLabel(s: string, t: TFunc): string {

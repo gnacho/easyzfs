@@ -11,12 +11,27 @@ import (
 // colgando del vdev raíz.
 func buildPoolJSON(t *testing.T, children map[string]any) []byte {
 	t.Helper()
+	return buildPoolJSONWithAux(t, children, nil)
+}
+
+// buildPoolJSONWithAux añade grupos auxiliares con la forma REAL: objetos
+// hermanos de 'vdevs' dentro del pool ("logs", "special", "dedup", "l2cache",
+// "spares"), no hijos del árbol de datos. zpool excluye de ese árbol a los
+// hijos con sesgo de asignación y a los marcados como log, y los repuestos y
+// el L2ARC nunca han colgado de él (zpool_main.c, vdev_stats_nvlist y el
+// ensamblado del objeto del pool).
+func buildPoolJSONWithAux(t *testing.T, children map[string]any, groups map[string]map[string]any) []byte {
+	t.Helper()
 	root := map[string]any{
 		"name": "tank", "vdev_type": "root", "state": "ONLINE", "vdevs": children,
 	}
-	js, err := json.Marshal(map[string]any{"pools": map[string]any{"tank": map[string]any{
+	pool := map[string]any{
 		"name": "tank", "state": "ONLINE", "vdevs": map[string]any{"tank": root},
-	}}})
+	}
+	for k, v := range groups {
+		pool[k] = v
+	}
+	js, err := json.Marshal(map[string]any{"pools": map[string]any{"tank": pool}})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -54,22 +69,22 @@ func rolesOf(p *model.Pool) map[string]string {
 // reportaba como 'mirror', con lo que recs dejaba de retener el consejo de
 // sustituir disco en un pool donde perderlo lo pierde todo.
 func TestAuxMirrorDoesNotGrantRedundancy(t *testing.T) {
-	for _, class := range []string{"log", "special", "dedup"} {
-		aux := map[string]any{
-			"name": "mirror-2", "vdev_type": "mirror", "state": "ONLINE", "class": class,
-			"vdevs": map[string]any{"a": leaf("nvme0n1", class), "b": leaf("nvme1n1", class)},
-		}
-		p := parsePool(t, buildPoolJSON(t, map[string]any{
-			"d1": leaf("sda", ""), "d2": leaf("sdb", ""), "mirror-2": aux,
-		}))
+	for group, role := range map[string]string{"logs": "log", "special": "special", "dedup": "dedup"} {
+		aux := map[string]any{"mirror-2": map[string]any{
+			"name": "mirror-2", "vdev_type": "mirror", "state": "ONLINE",
+			"vdevs": map[string]any{"a": leaf("nvme0n1", ""), "b": leaf("nvme1n1", "")},
+		}}
+		p := parsePool(t, buildPoolJSONWithAux(t,
+			map[string]any{"d1": leaf("sda", ""), "d2": leaf("sdb", "")},
+			map[string]map[string]any{group: aux}))
 		if p.Topo != "stripe" {
-			t.Errorf("class=%s: datos sin redundancia reportados como topo=%q", class, p.Topo)
+			t.Errorf("%s: datos sin redundancia reportados como topo=%q", group, p.Topo)
 		}
-		if got := rolesOf(p)["nvme0n1"]; got != class {
-			t.Errorf("class=%s: rol del disco auxiliar = %q, se esperaba %q", class, got, class)
+		if got := rolesOf(p)["nvme0n1"]; got != role {
+			t.Errorf("%s: rol del disco auxiliar = %q, se esperaba %q", group, got, role)
 		}
 		if len(p.Vdevs) != 4 {
-			t.Errorf("class=%s: %d discos listados, se esperaban 4", class, len(p.Vdevs))
+			t.Errorf("%s: %d discos listados, se esperaban 4", group, len(p.Vdevs))
 		}
 	}
 }
@@ -175,19 +190,21 @@ func TestCanonicalVdevTypes(t *testing.T) {
 	}
 }
 
-// Los dispositivos auxiliares se identifican por 'class', no por su nombre:
-// un SLOG real se llama 'nvme-Samsung_980_1TB-part1', sin la palabra 'log'.
-func TestAuxDevicesClassifiedByClass(t *testing.T) {
+// Los dispositivos auxiliares se identifican por el GRUPO en el que zpool los
+// publica, nunca por su nombre: un SLOG real se llama
+// 'nvme-Samsung_980_1TB-part1', sin la palabra 'log' por ninguna parte.
+func TestAuxDevicesClassifiedByGroup(t *testing.T) {
 	children := map[string]any{
 		"raidz1-0": map[string]any{
 			"name": "raidz1-0", "vdev_type": "raidz", "state": "ONLINE",
 			"vdevs": map[string]any{"a": leaf("sda", ""), "b": leaf("sdb", ""), "c": leaf("sdc", "")},
 		},
-		"slog":  leaf("nvme-Samsung_980_1TB-part1", "log"),
-		"l2arc": leaf("nvme-Samsung_980_1TB-part2", "l2cache"),
-		"hot":   leaf("ata-WDC_WD40EFRX_0009", "spare"),
 	}
-	p := parsePool(t, buildPoolJSON(t, children))
+	p := parsePool(t, buildPoolJSONWithAux(t, children, map[string]map[string]any{
+		"logs":    {"slog": leaf("nvme-Samsung_980_1TB-part1", "")},
+		"l2cache": {"l2arc": leaf("nvme-Samsung_980_1TB-part2", "")},
+		"spares":  {"hot": leaf("ata-WDC_WD40EFRX_0009", "")},
+	}))
 	if p.Topo != "raidz1" {
 		t.Fatalf("topo=%q, se esperaba raidz1", p.Topo)
 	}
