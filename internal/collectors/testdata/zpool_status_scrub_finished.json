@@ -1,0 +1,37 @@
+{
+ "output_version": {
+  "command": "zpool status",
+  "vers_major": 0,
+  "vers_minor": 1
+ },
+ "pools": {
+  "rpool": {
+   "name": "rpool",
+   "state": "ONLINE",
+   "scan_stats": {
+    "function": "SCRUB",
+    "state": "FINISHED",
+    "start_time": "Sun Dec 13 12:24:03 AM CET 2026",
+    "end_time": "Sun Dec 13 12:24:34 AM CET 2026",
+    "to_examine": "44.7G",
+    "examined": "44.7G",
+    "skipped": "3.13M",
+    "processed": "0B",
+    "errors": "0",
+    "bytes_per_scan": "0B",
+    "scrub_pause": "-",
+    "scrub_spent_paused": "0",
+    "issued_bytes_per_scan": "44.7G",
+    "issued": "44.7G"
+   },
+   "vdevs": {
+    "rpool": {
+     "name": "rpool",
+     "vdev_type": "root",
+     "state": "ONLINE",
+     "vdevs": {}
+    }
+   }
+  }
+ }
+}

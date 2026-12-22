@@ -23,15 +23,15 @@ import (
 )
 
 const (
-	zpoolIntervalDef  = 10 * time.Second  // full collect con la UI abierta (#126)
-	zpoolAlertDef     = 60 * time.Second  // heartbeat de salud con la UI cerrada
-	zpoolIdleDef      = 5 * time.Minute   // full collect con la UI cerrada
-	zpoolMaxBackoff   = 5 * time.Minute
-	seriesInterval    = 10 * time.Minute // persistir series con esta cadencia minima
-	historyTTL        = 10 * time.Minute // re-leer 'zpool history' como maximo con esta cadencia
-	historyTimeout    = 90 * time.Second // historiales grandes (bigtank: ~20 s / 275 MB)
-	propTTL           = 5 * time.Minute  // propiedades estables: autotrim, checkpoint, compressratio
-	trimTTL           = 2 * time.Minute  // estado TRIM no cambia tan rapido; reduce llamadas -t
+	zpoolIntervalDef = 10 * time.Second // full collect con la UI abierta (#126)
+	zpoolAlertDef    = 60 * time.Second // heartbeat de salud con la UI cerrada
+	zpoolIdleDef     = 5 * time.Minute  // full collect con la UI cerrada
+	zpoolMaxBackoff  = 5 * time.Minute
+	seriesInterval   = 10 * time.Minute // persistir series con esta cadencia minima
+	historyTTL       = 10 * time.Minute // re-leer 'zpool history' como maximo con esta cadencia
+	historyTimeout   = 90 * time.Second // historiales grandes (bigtank: ~20 s / 275 MB)
+	propTTL          = 5 * time.Minute  // propiedades estables: autotrim, checkpoint, compressratio
+	trimTTL          = 2 * time.Minute  // estado TRIM no cambia tan rapido; reduce llamadas -t
 )
 
 // ZpoolCollector — caché de pools, datasets y snapshots.
@@ -983,12 +983,39 @@ func topoFromRoles(roles map[string]bool) string {
 	return "stripe"
 }
 
-// parseZfsTime — formato de fechas de zpool status ('Thu Jun  6 05:12:33 2024').
+// zfsTimeLayouts — los formatos de fecha que emite zpool status, por orden de
+// probabilidad.
+//
+// La salida de TEXTO usa ctime y no depende del idioma ('Sun Dec 13 17:56:43
+// 2026'). La de JSON (-j) pasa por %c, que sí depende: con LC_ALL=C sale en 24
+// horas y CON zona, y con en_US.UTF-8 en 12 horas con AM/PM. Como el daemon
+// hereda el locale del sistema, durante un tiempo solo se parseó la primera y
+// las fechas del JSON se daban por perdidas (#252). executil ya fuerza LC_ALL=C,
+// así que la tercera no debería aparecer; se acepta igual porque cuesta una
+// línea y cubre a quien lance el binario a mano.
+var zfsTimeLayouts = []string{
+	"Mon Jan _2 15:04:05 2006",        // texto (ctime)
+	time.UnixDate,                     // JSON con LC_ALL=C: ... 17:56:43 CET 2026
+	"Mon Jan _2 03:04:05 PM MST 2006", // JSON con locale de 12 horas
+}
+
+// parseZfsTime devuelve la fecha de zpool status, o el valor cero si no se
+// reconoce el formato.
+//
+// Antes devolvía time.Now() al fallar, que convertía "no sé leer esta fecha" en
+// "el scrub terminó hace un instante": una respuesta verosímil, y por eso
+// invisible durante versiones. El cero es honesto y la UI ya lo pinta como
+// desconocido.
 func parseZfsTime(s string) time.Time {
-	if t, err := time.Parse("Mon Jan _2 15:04:05 2006", s); err == nil {
-		return t.UTC()
+	for _, l := range zfsTimeLayouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return t.UTC()
+		}
 	}
-	return time.Now().UTC()
+	if s != "" {
+		log.Printf("zpool status: fecha en formato no reconocido: %q", s)
+	}
+	return time.Time{}
 }
 
 // --- Fallback texto (OpenZFS <2.2, sin --json). Mejor esfuerzo documentado. ---
@@ -1139,7 +1166,8 @@ func (c *ZpoolCollector) parseTrimStatus(out string, p *model.Pool) {
 				if p.Scrub.State == "running" {
 					continue
 				}
-				st := model.ScrubInfo{State: "done", Kind: "trim", Pct: 100, Ts: time.Now().UTC()}
+				// Sin Ts: si el regex no trae fecha, es desconocida, no "ahora".
+				st := model.ScrubInfo{State: "done", Kind: "trim", Pct: 100}
 				if m := trimDoneRe.FindStringSubmatch(line); m != nil {
 					st.Errors, _ = strconv.ParseInt(m[1], 10, 64)
 					st.Ts = parseZfsTime(m[2])
@@ -1185,7 +1213,8 @@ func (c *ZpoolCollector) parseScanLine(line string, p *model.Pool) {
 			p.Scrub.EtaSec = int64(h*3600 + mi*60 + se)
 		}
 	case strings.Contains(line, "expansion completed") || strings.Contains(line, "expanded "):
-		p.Scrub = model.ScrubInfo{State: "done", Kind: "expand", Pct: 100, Ts: time.Now().UTC()}
+		// "expansion completed" no trae fecha en la línea: queda desconocida.
+		p.Scrub = model.ScrubInfo{State: "done", Kind: "expand", Pct: 100}
 	case strings.Contains(line, "scrub in progress") || strings.Contains(line, "resilver in progress"):
 		kind := "scrub"
 		if strings.Contains(line, "resilver") {
@@ -1206,7 +1235,8 @@ func (c *ZpoolCollector) parseScanLine(line string, p *model.Pool) {
 		if strings.Contains(line, "resilver") {
 			kind = "resilver"
 		}
-		st := model.ScrubInfo{State: "done", Kind: kind, Pct: 100, Ts: time.Now().UTC()}
+		// Sin Ts: igual que en trim, la fecha sale del regex o no se sabe.
+		st := model.ScrubInfo{State: "done", Kind: kind, Pct: 100}
 		if m := scrubDoneRe.FindStringSubmatch(line); m != nil {
 			st.Errors, _ = strconv.ParseInt(m[1], 10, 64)
 			st.Ts = parseZfsTime(m[2])

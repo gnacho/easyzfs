@@ -53,12 +53,21 @@ export function fmtRatio(r: number): string {
   return `${nf(2).format(r)}x`;
 }
 
+// Una fecha que el backend no conoce llega como el valor cero de Go
+// ("0001-01-01T00:00:00Z"), que JS parsea tan ricamente. Cualquier cosa
+// anterior a ZFS no es una fecha, es un "no se sabe".
+function parseTs(ts: string): Date | null {
+  const d = new Date(ts);
+  if (isNaN(d.getTime()) || d.getFullYear() < 2000) return null;
+  return d;
+}
+
 // Tiempo relativo según idioma: "hace 6 días"/"6 days ago", "hoy 06:00", "mañana 06:00".
 // Las plantillas (ago_tpl/in_tpl) llevan el orden de palabras de cada idioma.
 export function timeAgo(ts: string, t?: TFunc): string {
   const tt: TFunc = t ?? translate;
-  const d = new Date(ts);
-  if (isNaN(d.getTime())) return '—';
+  const d = parseTs(ts);
+  if (!d) return '—';
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   const sameDay = (a: Date, b: Date) =>
@@ -79,8 +88,8 @@ export function timeAgo(ts: string, t?: TFunc): string {
 
 // Fecha corta: "1 ago 06:00" / "Aug 1 06:00" (según idioma)
 export function fmtDateTime(ts: string): string {
-  const d = new Date(ts);
-  if (isNaN(d.getTime())) return '—';
+  const d = parseTs(ts);
+  if (!d) return '—';
   const date = d.toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   return `${date} ${hm}`;
