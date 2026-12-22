@@ -193,17 +193,34 @@ completan con progreso simulado y los SSH fallan con error de autenticación
 legible.
 
 ## Alertas en tiempo real (eventos ZFS; lote B)
-Colector `events`: proceso persistente `zpool events -f` (sin timeout;
-reconexión con backoff 5 s→2 min; si no está disponible —permisos, zfs
-ausente— se desactiva solo tras log y el polling queda como red de seguridad).
+Colector `events`: proceso persistente `zpool events -v -f` (sin timeout;
+reconexión con backoff 5 s→2 min; si no está disponible por permisos o porque
+no hay zfs, se desactiva solo tras log y el polling queda como red de
+seguridad). El `-v` no es opcional: sin él `zpool events` imprime una línea por
+evento, sin pares clave=valor y sin la línea en blanco que separa los bloques.
+
+Del bloque se descarta el nvlist `detector`, que repite `pool` y `vdev` como
+GUID numérico; el dispositivo se lee de `vdev_path` y el estado de
+`vdev_state`, que llega como `"FAULTED" (0x7)`.
+
+Al arrancar, `zpool events -f` reproduce el búfer de eventos del kernel entero
+antes de ponerse a seguir, así que se descarta todo lo anterior al arranque del
+colector (campo `time`) y, tras una reconexión, lo que ya se procesó (`eid`,
+monótono). La frontera se fija una vez: lo ocurrido mientras el proceso estaba
+caído sí avisa.
+
 Mapea bloques a alertas con `source = "zed.<class>"` (distinto del polling,
 para que el dedupe source+message no colisione):
 
 - `ereport.fs.zfs.io|checksum|data` → **crit**, target `disks:<dev>` (o `pools:<pool>`)
 - `ereport.fs.zfs.deadman|delay` → **warn**
 - `sysevent.fs.zfs.resilver_start|resilver_finish` → **info**
-- `sysevent.fs.zfs.scrub_finish` con errores > 0 → **warn**
-- `sysevent.fs.zfs.vdev_statechange` a FAULTED/DEGRADED → **crit**
+- `sysevent.fs.zfs.scrub_finish` → **info** (el evento no trae recuento de
+  errores: lo emite con el nvlist auxiliar a NULL. De los errores tras un
+  scrub avisa el polling, que los lee de `zpool status`)
+- `sysevent.fs.zfs.vdev_statechange` → nivel según `model.StatusLevel`:
+  **crit** en DEGRADED/FAULTED/UNAVAIL/SUSPENDED/REMOVED, **warn** en
+  OFFLINE/SPLIT, sin alerta en ONLINE
 - `config_sync`, `trim_start/finish`, `scrub_start` → sin alerta (solo log debug)
 
 Kinds nuevos en el catálogo push (ES/EN): `zfs_io_error`, `zfs_checksum_error`,

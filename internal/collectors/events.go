@@ -33,13 +33,55 @@ const (
 )
 
 // kvRe — líneas 'clave = "valor"' o 'clave = 0x…' de los bloques de eventos.
-var kvRe = regexp.MustCompile(`^\s*([a-zA-Z0-9_.]+)\s*=\s*(?:"([^"]*)"|(\S+))\s*$`)
+// El valor sin comillas admite varios tokens porque los arrays nvlist se
+// imprimen así: 'time = 0x6b2ae8ce 0xbb9f9fa' (segundos y nanosegundos).
+// Con un solo \S+ esa línea no casaba y 'time' no llegaba al mapa, que es
+// justo el campo que distingue un evento nuevo de la reproducción del búfer.
+// El sufijo '(0x…)' tras un valor entrecomillado es el formato con el que
+// 'zpool events' traduce vdev_state y vdev_laststate: 'vdev_state =
+// "FAULTED" (0x7)'. Sin admitirlo, la línea no casaba y el estado del vdev
+// nunca llegaba al mapa.
+var kvRe = regexp.MustCompile(`^\s*([a-zA-Z0-9_.]+)\s*=\s*(?:"([^"]*)"(?:\s+\(0x[0-9a-fA-F]+\))?|(\S.*?))\s*$`)
+
+// nvOpenRe / nvCloseRe — delimitadores de un nvlist embebido tal y como los
+// imprime zpool_do_events_nvprint: 'clave = (embedded nvlist)' o
+// 'clave = (N embedded nvlists)' para un array, y '(end clave)' al cerrar.
+// El cierre de un elemento de array sale como '(end clave[0]', sin paréntesis
+// final, así que no se exige.
+var (
+	nvOpenRe  = regexp.MustCompile(`=\s*\((?:\d+ )?embedded nvlists?\)\s*$`)
+	nvCloseRe = regexp.MustCompile(`^\s*\(end\s`)
+)
+
+// evTimeRe — primer token de 'time', los segundos epoch (UTC) del evento.
+var evTimeRe = regexp.MustCompile(`^0x([0-9a-fA-F]+)`)
+
+// eventsMaxBlock — techo del bloque que scanEvents acumula antes de
+// entregarlo. Un flujo sin líneas en blanco (p. ej. 'zpool events' sin -v)
+// no haría flush nunca y el búfer retendría toda la salida del proceso, que
+// con -f no termina: medido, 29 MiB a 500.000 eventos y subiendo.
+const eventsMaxBlock = 256 << 10
 
 // parseEventBlock extrae los pares clave=valor de un bloque de evento
 // (tolerante: primera aparición de cada clave; cabeceras TIME/fecha no casan).
+// Los nvlist embebidos se SALTAN enteros: el 'detector' que abre todo ereport
+// repite las claves 'pool' y 'vdev' con el GUID numérico
+// (include/sys/fm/protocol.h), y como se imprime antes del payload, su valor
+// ganaba y el pool quedaba identificado como '0x91a2b3c4d5e6f708'.
 func parseEventBlock(block string) map[string]string {
 	out := map[string]string{}
+	depth := 0
 	for _, line := range strings.Split(block, "\n") {
+		if nvOpenRe.MatchString(line) {
+			depth++
+			continue
+		}
+		if depth > 0 {
+			if nvCloseRe.MatchString(line) {
+				depth--
+			}
+			continue
+		}
 		m := kvRe.FindStringSubmatch(line)
 		if m == nil {
 			continue
@@ -98,11 +140,44 @@ func allDigitsStr(s string) bool {
 // EventsCollector — sigue 'zpool events -f' y convierte eventos en alertas.
 type EventsCollector struct {
 	al *alerts.Alerter
+	// since — frontera del histórico: 'zpool events -f' reproduce TODO el
+	// búfer de eventos del kernel antes de ponerse a seguir, así que sin
+	// esto cada arranque del servicio levantaría una alerta por cada error
+	// de E/S y cada cambio de estado que siga en el anillo. Se fija una vez
+	// al crear el colector, no en cada reconexión: si 'zpool events' muere y
+	// vuelve, lo ocurrido durante la caída sí debe avisarse.
+	since int64
+	// lastEID — mayor eid visto. El eid es monótono, así que tras una
+	// reconexión descarta el tramo del búfer ya procesado sin depender del
+	// reloj.
+	lastEID uint64
 }
 
 // NewEventsCollector crea el colector de eventos ZFS.
 func NewEventsCollector(al *alerts.Alerter) *EventsCollector {
-	return &EventsCollector{al: al}
+	return &EventsCollector{al: al, since: time.Now().Unix()}
+}
+
+// fresh decide si un evento merece procesarse: ni parte del histórico previo
+// al arranque ni un tramo repetido tras una reconexión. Sin 'time' ni 'eid'
+// se procesa (fail-open): perder un aviso real es peor que repetir uno, y el
+// deduplicado del Alerter cubre la repetición.
+func (c *EventsCollector) fresh(ev map[string]string) bool {
+	if eid, err := strconv.ParseUint(strings.TrimPrefix(ev["eid"], "0x"), 16, 64); err == nil && eid > 0 {
+		if eid <= c.lastEID {
+			return false
+		}
+		defer func() { c.lastEID = eid }()
+	}
+	m := evTimeRe.FindStringSubmatch(ev["time"])
+	if m == nil {
+		return true
+	}
+	sec, err := strconv.ParseInt(m[1], 16, 64)
+	if err != nil {
+		return true
+	}
+	return sec >= c.since
 }
 
 // Name implementa Collector.
@@ -139,10 +214,33 @@ func (c *EventsCollector) Run(ctx context.Context) {
 	}
 }
 
-// follow lanza 'zpool events -f' y consume bloques hasta que muera el proceso
-// o se cancele el contexto.
+// eventsArgs — invocación del seguidor de eventos. Va aparte para poder
+// fijarla en un test: perder el -v es silencioso, el colector arranca igual y
+// no vuelve a avisar de nada.
+//
+// -v es obligatorio: sin él 'zpool events' imprime una sola línea por evento,
+// sin los pares clave=valor y sin la línea en blanco que los separa
+// (zpool_main.c, zpool_do_events_next: nvprint y el "\n" final están dentro de
+// 'if (opts->verbose)'). Sin esos dos, el parser no recibía nada: ni un solo
+// evento llegaba con class, pool ni vdev.
+func eventsArgs() []string { return []string{"events", "-v", "-f"} }
+
+// onBlock — tubería completa de un bloque: parsear, descartar lo que ya es
+// pasado y despachar. Es un método propio para que un test pueda recorrerla
+// entera; el colector llevaba meses sin alertar precisamente porque cada
+// pieza se probaba por separado y nunca el conjunto.
+func (c *EventsCollector) onBlock(ctx context.Context, block string) {
+	ev := parseEventBlock(block)
+	if !c.fresh(ev) {
+		return
+	}
+	c.dispatch(ctx, ev)
+}
+
+// follow lanza 'zpool events -v -f' y consume bloques hasta que muera el
+// proceso o se cancele el contexto.
 func (c *EventsCollector) follow(ctx context.Context) error {
-	cmd := executil.NewCommand(ctx, "zpool", "events", "-f")
+	cmd := executil.NewCommand(ctx, "zpool", eventsArgs()...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -152,9 +250,7 @@ func (c *EventsCollector) follow(ctx context.Context) error {
 	}
 	done := make(chan error, 1)
 	go func() {
-		scanEvents(stdout, func(block string) {
-			c.dispatch(ctx, parseEventBlock(block))
-		})
+		scanEvents(stdout, func(block string) { c.onBlock(ctx, block) })
 		done <- cmd.Wait()
 	}()
 	select {
@@ -186,8 +282,30 @@ func scanEvents(r io.Reader, fn func(string)) {
 		}
 		b.WriteString(line)
 		b.WriteByte('\n')
+		// Un flujo que no separa los eventos con líneas en blanco acumularía
+		// aquí toda la salida del proceso sin entregar nunca nada. Se corta
+		// por tamaño: así el bloque se entrega (aunque venga mal formado) y
+		// el búfer vuelve a cero en lugar de crecer durante meses.
+		if b.Len() >= eventsMaxBlock {
+			flush()
+		}
 	}
 	flush()
+}
+
+// eventVdev — dispositivo al que se refiere el evento. La clave del payload
+// es 'vdev_path' (include/sys/fm/fs/zfs.h). La clave 'vdev' que se leía antes
+// solo existe dentro del nvlist 'detector', y allí es el GUID numérico, así
+// que el destino de la alerta caía siempre al pool y ninguna alerta llegaba a
+// nombrar el disco. 'vdev_physpath' queda como último recurso: lo añade
+// zfs_post_state_change cuando el vdev no tiene ruta en /dev.
+func eventVdev(ev map[string]string) string {
+	for _, k := range []string{"vdev_path", "vdev_physpath"} {
+		if v := ev[k]; v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // dispatch mapea un evento ZFS a alerta (o lo ignora: config_sync, trim_*,
@@ -200,7 +318,7 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		return
 	}
 	pool := ev["pool"]
-	vdev := ev["vdev"]
+	vdev := eventVdev(ev)
 	poolTarget := ""
 	if pool != "" {
 		poolTarget = "pools:" + pool
@@ -210,8 +328,10 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 	if vdev != "" {
 		target = "disks:" + devShort(vdev)
 	}
-	// Para los textos push: si no hay vdev, muestra el pool como "dispositivo".
-	devLabel := vdev
+	// Para los textos: nombre corto del disco, el mismo que muestra la UI y
+	// que se usa en el target ('/dev/sdc1' → 'sdc'). Si no hay vdev, el pool
+	// hace de "dispositivo".
+	devLabel := devShort(vdev)
 	if devLabel == "" {
 		devLabel = pool
 	}
@@ -230,10 +350,7 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		} else if class == "ereport.fs.zfs.data" {
 			what = "datos"
 		}
-		where := vdev
-		if where == "" {
-			where = pool
-		}
+		where := devLabel
 		c.al.RaiseKind(ctx, "crit", "zed."+class, target,
 			"Errores de "+what+" en "+where+" (evento ZFS, pool "+pool+")",
 			kind, params)
@@ -244,10 +361,7 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 			kind = "zfs_deadman"
 			what = "E/S colgada (deadman)"
 		}
-		where := vdev
-		if where == "" {
-			where = pool
-		}
+		where := devLabel
 		c.al.RaiseKind(ctx, "warn", "zed."+class, target,
 			what+" en "+where+" (evento ZFS, pool "+pool+")",
 			kind, params)
@@ -260,11 +374,15 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 			"Resilver del pool "+pool+" terminado",
 			"resilver_finish", params)
 	case "sysevent.fs.zfs.scrub_finish":
-		if n, _ := strconv.ParseInt(ev["errors"], 10, 64); n > 0 {
-			c.al.RaiseKind(ctx, "warn", "zed."+class, poolTarget,
-				"Scrub de "+pool+" terminó con "+strconv.FormatInt(n, 10)+" errores (evento ZFS)",
-				"scrub_errors", map[string]any{"pool": pool, "errors": n})
-		}
+		// El evento no trae recuento de errores: dsl_scan.c lo emite con un
+		// nvlist auxiliar nulo ('spa_event_notify(spa, NULL, NULL,
+		// ESC_ZFS_SCRUB_FINISH)'), así que la clave 'errors' que se leía
+		// aquí no existe y la alerta de "scrub con errores" nunca podía
+		// dispararse. Quien sí lo sabe es 'zpool status', y de eso se ocupa
+		// el polling. Aquí queda el aviso de fin, como en resilver_finish.
+		c.al.RaiseKind(ctx, "info", "zed."+class, poolTarget,
+			"Scrub del pool "+pool+" terminado",
+			"scrub_finish", params)
 	case "sysevent.fs.zfs.vdev_statechange":
 		state := ev["vdev_state"]
 		if state == "" {
@@ -273,13 +391,10 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		// Antes solo FAULTED y DEGRADED: un disco arrancado en caliente pasa
 		// a REMOVED o UNAVAIL y no generaba ningún aviso.
 		if lvl := model.StatusLevel(state); lvl != "" {
-			where := vdev
-			if where == "" {
-				where = pool
-			}
+			where := devLabel
 			c.al.RaiseKind(ctx, lvl, "zed."+class, target,
 				"El vdev "+where+" pasó a "+state+" (pool "+pool+")",
-				"vdev_state", map[string]any{"pool": pool, "vdev": vdev, "state": state})
+				"vdev_state", map[string]any{"pool": pool, "vdev": devLabel, "state": state})
 		}
 	default:
 		// config_sync, trim_start/finish, scrub_start, desconocidos: ruido.

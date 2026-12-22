@@ -12,34 +12,48 @@ import (
 	"easyzfs/internal/settings"
 )
 
-// Bloques representativos reales (formato 'zpool events' de OpenZFS 2.2/2.3).
+// Bloques con la estructura REAL de 'zpool events -v', copiada de un host con
+// zfs-2.4.4 y completada con el formato del propio zpool: el 'detector' es un
+// nvlist embebido que abre todo ereport y repite 'pool' y 'vdev' como GUID
+// numérico (include/sys/fm/protocol.h), 'vdev_state' sale como
+// '"FAULTED" (0x7)' porque zpool_do_events_nvprint traduce ese campo, el
+// dispositivo viaja en 'vdev_path', y cada evento cierra con 'time' y 'eid'.
 const (
 	blkIOError = `Aug 11 2025 13:27:13.442300254 ereport.fs.zfs.io
         class = "ereport.fs.zfs.io"
         ena = 0x2c1b4d2a00400001
         detector = (embedded nvlist)
-                (start "ereport.fs.zfs.io")
-                        version = 0x0
-                        class = "ereport.fs.zfs.io"
-                        pool = "tank"
-                        pool_guid = 0x91a2b3c4d5e6f708
-                        vdev = "sdb1"
-                        vdev_guid = 0x1a2b3c4d5e6f7089
-                        io_failure = 0x1
-                (end "ereport.fs.zfs.io")
+                version = 0x0
+                scheme = "zfs"
+                pool = 0x91a2b3c4d5e6f708
+                vdev = 0x1a2b3c4d5e6f7089
+        (end detector)
+        pool = "tank"
+        pool_guid = 0x91a2b3c4d5e6f708
+        pool_state = 0x0
+        vdev_guid = 0x1a2b3c4d5e6f7089
+        vdev_type = "disk"
+        vdev_path = "/dev/sdb1"
+        zio_err = 0x5
+        time = 0x68999e51 0x1a5ab8de
+        eid = 0x2a
 `
 	blkChecksum = `Aug 11 2025 14:02:41.112233445 ereport.fs.zfs.checksum
         class = "ereport.fs.zfs.checksum"
         detector = (embedded nvlist)
-                (start "ereport.fs.zfs.checksum")
-                        version = 0x0
-                        class = "ereport.fs.zfs.checksum"
-                        pool = "tank"
-                        vdev = "nvme0n1p2"
-                        cksum_algorithm = "fletcher4"
-                        cksum_expected = 0x1122
-                        cksum_actual = 0x3344
-                (end "ereport.fs.zfs.checksum")
+                version = 0x0
+                scheme = "zfs"
+                pool = 0x91a2b3c4d5e6f708
+                vdev = 0x2b3c4d5e6f708192
+        (end detector)
+        pool = "tank"
+        vdev_type = "disk"
+        vdev_path = "/dev/nvme0n1p2"
+        cksum_algorithm = "fletcher4"
+        cksum_expected = 0x1122
+        cksum_actual = 0x3344
+        time = 0x6899a681 0x6b0e8c5
+        eid = 0x2b
 `
 	blkResilverFinish = `Aug 11 2025 15:10:02.998877665 sysevent.fs.zfs.resilver_finish
         class = "sysevent.fs.zfs.resilver_finish"
@@ -47,22 +61,34 @@ const (
         pool_guid = 0xaaaabbbbccccdddd
         pool_state = 0x0
         pool_context = 0x1
+        time = 0x6899b05a 0x3b85e61
+        eid = 0x2c
 `
+	// Sin 'errors': dsl_scan.c emite este evento con el nvlist auxiliar a NULL,
+	// así que el recuento de errores del scrub no viaja en él.
 	blkScrubFinish = `Aug 11 2025 02:00:41.556677889 sysevent.fs.zfs.scrub_finish
         class = "sysevent.fs.zfs.scrub_finish"
         pool = "tank"
         pool_guid = 0x91a2b3c4d5e6f708
-        errors = 3
+        time = 0x68990d89 0x212a6c1
+        eid = 0x2d
 `
 	blkStatechange = `Aug 11 2025 16:44:00.123456789 sysevent.fs.zfs.vdev_statechange
         class = "sysevent.fs.zfs.vdev_statechange"
         pool = "tank"
-        vdev = "/dev/sdc1"
-        vdev_state = "FAULTED"
+        pool_guid = 0x91a2b3c4d5e6f708
+        vdev_guid = 0x3c4d5e6f708192a3
+        vdev_path = "/dev/sdc1"
+        vdev_state = "FAULTED" (0x7)
+        vdev_laststate = "ONLINE" (0x7)
+        time = 0x6899c640 0x75bcd15
+        eid = 0x2e
 `
 	blkConfigSync = `Aug 11 2025 17:00:00.111111111 sysevent.fs.zfs.config_sync
         class = "sysevent.fs.zfs.config_sync"
         pool = "tank"
+        time = 0x6899ca00 0x69f6bc7
+        eid = 0x2f
 `
 )
 
@@ -71,12 +97,23 @@ func TestParseEventBlock(t *testing.T) {
 	if ev["class"] != "ereport.fs.zfs.io" {
 		t.Errorf("class=%q", ev["class"])
 	}
-	if ev["pool"] != "tank" || ev["vdev"] != "sdb1" {
-		t.Errorf("pool=%q vdev=%q", ev["pool"], ev["vdev"])
+	// 'pool' aparece dos veces en el bloque: como GUID dentro del detector y
+	// como nombre en el payload. El nvlist embebido se salta entero, así que
+	// gana el nombre.
+	if ev["pool"] != "tank" || ev["vdev_path"] != "/dev/sdb1" {
+		t.Errorf("pool=%q vdev_path=%q", ev["pool"], ev["vdev_path"])
 	}
+	if ev["vdev"] != "" || ev["scheme"] != "" {
+		t.Errorf("el detector contamina el payload: vdev=%q scheme=%q", ev["vdev"], ev["scheme"])
+	}
+	if ev["eid"] != "0x2a" || ev["time"] != "0x68999e51 0x1a5ab8de" {
+		t.Errorf("eid=%q time=%q (time es un array de dos enteros)", ev["eid"], ev["time"])
+	}
+	// vdev_state llega como '"FAULTED" (0x7)': zpool traduce el entero y deja
+	// el valor crudo detrás, entre paréntesis.
 	ev = parseEventBlock(blkStatechange)
-	if ev["vdev_state"] != "FAULTED" || ev["vdev"] != "/dev/sdc1" {
-		t.Errorf("vdev=%q state=%q", ev["vdev"], ev["vdev_state"])
+	if ev["vdev_state"] != "FAULTED" || ev["vdev_path"] != "/dev/sdc1" {
+		t.Errorf("vdev_path=%q state=%q", ev["vdev_path"], ev["vdev_state"])
 	}
 }
 
@@ -159,8 +196,8 @@ func TestDispatchAlerts(t *testing.T) {
 			}
 		case strings.Contains(a.Source, "scrub_finish"):
 			scrubAlert = a.Target
-			if a.Level != "warn" {
-				t.Errorf("scrub_finish con errores level=%s, esperaba warn", a.Level)
+			if a.Level != "info" {
+				t.Errorf("scrub_finish level=%s, esperaba info: el evento no dice cuántos errores hubo", a.Level)
 			}
 		case strings.Contains(a.Source, "vdev_statechange"):
 			stAlert = a.Target
@@ -184,30 +221,26 @@ func TestDispatchAlerts(t *testing.T) {
 	if stAlert != "disks:sdc" {
 		t.Errorf("statechange target=%q, esperaba disks:sdc", stAlert)
 	}
-	if byLevel["crit"] != 3 || byLevel["warn"] != 1 || byLevel["info"] != 1 {
-		t.Errorf("niveles=%v (esperaba crit=3 warn=1 info=1; config_sync no alerta)", byLevel)
+	if byLevel["crit"] != 3 || byLevel["warn"] != 0 || byLevel["info"] != 2 {
+		t.Errorf("niveles=%v (esperaba crit=3 info=2; config_sync no alerta)", byLevel)
 	}
 }
 
-func TestDispatchScrubFinishSinErrores(t *testing.T) {
+func TestDispatchScrubFinish(t *testing.T) {
 	c, al, ctx := setupEventsAlerter(t)
 	dispatchBlock(c, ctx, blkScrubFinish)
 	list, _ := al.List(ctx, 50)
 	if len(list) != 1 {
 		t.Fatalf("alertas=%d, esperaba 1", len(list))
 	}
+	if list[0].Level != "info" || list[0].Target != "pools:tank" {
+		t.Errorf("level=%s target=%s, esperaba info en pools:tank", list[0].Level, list[0].Target)
+	}
 	// Reenviar el mismo evento: dedupe por source+message (sin repetidos).
 	dispatchBlock(c, ctx, blkScrubFinish)
 	list, _ = al.List(ctx, 50)
 	if len(list) != 1 {
 		t.Fatalf("tras reenvío alertas=%d, esperaba 1 (dedupe)", len(list))
-	}
-	// scrub_finish con 0 errores: sin alerta (el éxito no es noticia).
-	c2, al2, ctx2 := setupEventsAlerter(t)
-	c2.dispatch(ctx2, map[string]string{"class": "sysevent.fs.zfs.scrub_finish", "pool": "tank", "errors": "0"})
-	list2, _ := al2.List(ctx2, 50)
-	if len(list2) != 0 {
-		t.Fatalf("scrub sin errores generó %d alertas, esperaba 0", len(list2))
 	}
 }
 
