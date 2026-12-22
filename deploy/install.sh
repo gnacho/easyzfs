@@ -1227,24 +1227,29 @@ EOF
   else
     "${SUDO[@]}" mkdir -p "$upd_dir"
     "${SUDO[@]}" chown "${user}:${group}" "$upd_dir"
+    "${SUDO[@]}" mkdir -p /opt/easyzfs
+    install_deploy_file easyzfs-apply.sh /opt/easyzfs/easyzfs-apply.sh 0755
     write_root_file "$upd_path" 0644 <<EOF
 [Unit]
 Description=Reinicia EasyZFS cuando el updater prepara una versión nueva
 
 [Path]
 PathChanged=${upd_dir}/.restart-me
+PathChanged=${upd_dir}/.rollback-me
 
 [Install]
 WantedBy=multi-user.target
 EOF
     write_root_file "$upd_svc" 0644 <<EOF
 [Unit]
-Description=Aplica la actualización de EasyZFS (instala el binario nuevo y reinicia)
+Description=Aplica la actualización de EasyZFS (instala el binario y reinicia)
 After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'rm -f ${upd_dir}/.restart-me; install -m 0755 ${upd_dir}/easyzfs.new ${INSTALL_BIN}; systemctl restart easyzfs.service'
+ExecStart=/opt/easyzfs/easyzfs-apply.sh ${upd_dir} ${INSTALL_BIN}
+StandardOutput=journal
+StandardError=journal
 EOF
     run "${SUDO[@]}" systemctl daemon-reload
     run "${SUDO[@]}" systemctl enable --now easyzfs-update.path

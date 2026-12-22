@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -68,6 +69,12 @@ type Status struct {
 	// release y Available queda false para siempre (#155): la UI debe decir
 	// "build de desarrollo" y señalar Latest en lugar de "estás al día".
 	DevBuild bool `json:"devBuild,omitempty"`
+	// RollbackVersion — versión a la que volvería /api/update/rollback, vacío
+	// si no hay copia del binario anterior. Vacío es el estado NORMAL hasta
+	// que la unit aplica su primera actualización, y en hosts instalados antes
+	// de que la unit guardase la copia se queda vacío hasta reinstalar: la UI
+	// no debe ofrecer un rollback que no existe (#229).
+	RollbackVersion string `json:"rollbackVersion,omitempty"`
 }
 
 // Progress — paso actual durante un apply.
@@ -227,6 +234,37 @@ func (u *Updater) ClearPendingApply() {
 // NewBinary — ruta donde el updater deja el binario nuevo descargado y validado.
 func (u *Updater) NewBinary() string { return filepath.Join(u.updateDir(), "easyzfs.new") }
 
+// PrevBinary — copia del binario que estaba instalado, que guarda
+// deploy/easyzfs-apply.sh justo antes de sobrescribirlo. Es lo ÚNICO a lo que
+// se puede volver: el proceso corre como el usuario del servicio y no puede
+// leer ni copiar INSTALL_BIN por su cuenta, así que si la unit no hizo la
+// copia, no hay rollback (#229).
+func (u *Updater) PrevBinary() string { return filepath.Join(u.updateDir(), "easyzfs.prev") }
+
+// prevVersionFile — versión que tenía esa copia, escrita por la misma unit.
+func (u *Updater) prevVersionFile() string { return u.PrevBinary() + ".version" }
+
+// RollbackFlag — bandera que easyzfs-update.path vigila para volver atrás.
+// El trabajo con privilegios (validar, instalar, reiniciar) lo hace la unit;
+// aquí solo se pide.
+func (u *Updater) RollbackFlag() string { return filepath.Join(u.updateDir(), ".rollback-me") }
+
+// rollbackTarget — versión a la que volvería el rollback, "" si no hay copia
+// utilizable. Comprobaciones baratas (existe, no vacío, con bit de ejecución):
+// que el binario arranque de verdad lo prueba Rollback() antes de pedir nada,
+// porque Status lo consulta la UI en bucle y no va a lanzar un proceso por eso.
+func (u *Updater) rollbackTarget() string {
+	st, err := os.Stat(u.PrevBinary())
+	if err != nil || st.Size() == 0 || st.Mode()&0o111 == 0 {
+		return ""
+	}
+	v, err := os.ReadFile(u.prevVersionFile())
+	if err != nil || len(strings.TrimSpace(string(v))) == 0 {
+		return "unknown"
+	}
+	return strings.TrimSpace(string(v))
+}
+
 // IsRestartConfigured indica si las units systemd que reinician el servicio
 // tras un update están instaladas. Sin ellas el updater puede descargar el
 // binario nuevo pero no aplicarlo.
@@ -251,7 +289,7 @@ func (u *Updater) Status() Status {
 
 // statusLocked construye el Status sin adquirir el mutex. Llamar con mu.
 func (u *Updater) statusLocked() Status {
-	s := Status{Current: u.current, Latest: u.currentLatest, Available: u.currentAvailable, InProgress: u.inProgress, ReleaseNotes: u.currentNotes, ReleaseURL: u.currentURL, RestartConfigured: u.isRestartConfigured(), DevBuild: u.currentDevBuild}
+	s := Status{Current: u.current, Latest: u.currentLatest, Available: u.currentAvailable, InProgress: u.inProgress, ReleaseNotes: u.currentNotes, ReleaseURL: u.currentURL, RestartConfigured: u.isRestartConfigured(), DevBuild: u.currentDevBuild, RollbackVersion: u.rollbackTarget()}
 	if u.inProgress && u.progressStep != "" {
 		s.Progress = &Progress{Step: u.progressStep, Percentage: u.progressPct}
 	}
@@ -485,7 +523,7 @@ func (u *Updater) Plan() Plan {
 	u.mu.Unlock()
 
 	checks := []Check{
-		{ID: "disk_space", Status: "pass", Title: "Disk space", Summary: "Enough space for download and backup."},
+		{ID: "disk_space", Status: "pass", Title: "Disk space", Summary: "Enough space for the download."},
 		{ID: "write_perms", Status: "pass", Title: "Write permissions", Summary: "Data directory is writable."},
 		{ID: "no_concurrent", Status: "pass", Title: "No update in progress", Summary: "No other update is running."},
 		{ID: "restart_ready", Status: "pass", Title: "Restart mechanism", Summary: "systemd path unit is installed and will apply the update."},
@@ -543,20 +581,36 @@ func (u *Updater) Rollback() error {
 		u.mu.Unlock()
 	}()
 
-	backup := u.NewBinary() + ".old"
-	if _, err := os.Stat(backup); os.IsNotExist(err) {
-		return errors.New("rollback: no backup available (.old not found)")
+	if !u.IsRestartConfigured() {
+		return errors.New("rollback: las units de reinicio no están instaladas; reinstala easyzfs-update.path/service")
 	}
-	if err := os.Rename(backup, u.NewBinary()); err != nil {
-		return fmt.Errorf("rollback: rename: %w", err)
+	target := u.rollbackTarget()
+	if target == "" {
+		return errors.New("rollback: no hay copia del binario anterior (se guarda al aplicar la siguiente actualización)")
 	}
-	if err := os.Chmod(u.NewBinary(), 0o755); err != nil {
-		return fmt.Errorf("rollback: chmod: %w", err)
+	// Prueba de vida ANTES de pedir nada: la unit volverá a comprobarlo, pero
+	// si está roto es mejor decirlo aquí, con el servicio todavía en marcha y
+	// con una interfaz desde la que leerlo, que dejar que falle una unit
+	// oneshot y que el usuario se quede mirando un reinicio que no llega.
+	//
+	// El criterio NO es "sale 0": los binarios anteriores a la opción -version
+	// salen con 2 (flag desconocido en Go) y son válidos, y son justo los que
+	// encuentra el primer rollback de un host que viene de una versión antigua.
+	// Lo que descalifica a un fichero es que no se pueda ejecutar, y eso en Go
+	// se distingue solo: un ELF roto, truncado o de otra arquitectura devuelve
+	// un error del sistema ("exec format error"), no un *exec.ExitError.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, u.PrevBinary(), "-version").CombinedOutput()
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		return fmt.Errorf("rollback: la copia %s no arranca (%v): %s",
+			u.PrevBinary(), err, strings.TrimSpace(string(out)))
 	}
-	flag := u.RestartFlag()
-	if err := os.WriteFile(flag, []byte(time.Now().Format(time.RFC3339)), 0o644); err != nil {
+	if err := os.WriteFile(u.RollbackFlag(), []byte(time.Now().Format(time.RFC3339)), 0o644); err != nil {
 		return fmt.Errorf("rollback: flag: %w", err)
 	}
-	log.Printf("[easyzfs] rollback: restored %s → pending install", backup)
+	log.Printf("[easyzfs] rollback solicitado a la versión %s (%s); easyzfs-update.path instala y reinicia",
+		target, u.PrevBinary())
 	return nil
 }

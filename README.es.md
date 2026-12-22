@@ -650,7 +650,7 @@ Gracias a @MacRimi, que encontró todo esto preparando EasyZFS como primer plugi
 
 ### v2.9.0
 
-- **Updater: comprobaciones de preparación, historial y rollback**: el pipeline de actualización valida la preparación antes de aplicar, guarda un historial de actualizaciones y puede volver al binario anterior si algo falla.
+- **Updater: comprobaciones de preparación, historial y rollback**: el pipeline de actualización valida la preparación antes de aplicar, guarda un historial de actualizaciones y se niega a instalar un binario que no arranque. Al aplicar una actualización se guarda una copia del binario al que sustituye, así que se puede volver a la versión anterior desde Ajustes; la copia se consume al usarla.
 
 ### v2.8.7
 
