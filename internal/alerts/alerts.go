@@ -480,8 +480,17 @@ func (a *Alerter) EvaluateDisks(ctx context.Context, disks []model.Disk) {
 
 // List devuelve las últimas alertas (limit), más recientes primero.
 func (a *Alerter) List(ctx context.Context, limit int) ([]model.Alert, error) {
+	// Las NO reconocidas primero, y solo después por recencia.
+	//
+	// Ordenar solo por id dejaba fuera del LIMIT a una alerta activa en cuanto
+	// hubiera suficientes posteriores, y todos los consumidores filtran por
+	// "activa" DESPUÉS del corte: el panel, la campana y el tool MCP decían a
+	// la vez que no pasaba nada con un pool DEGRADED (#246). El id no sirve de
+	// proxy de actualidad porque refrescar una alerta activa (mismo
+	// source+kind) actualiza ts pero conserva el id del día que empezó.
 	rows, err := a.db.QueryContext(ctx,
-		"SELECT id, ts, level, source, target, message, acked_at IS NOT NULL FROM alerts ORDER BY id DESC LIMIT ?",
+		"SELECT id, ts, level, source, target, message, acked_at IS NOT NULL FROM alerts "+
+			"ORDER BY (acked_at IS NULL) DESC, id DESC LIMIT ?",
 		limit)
 	if err != nil {
 		return nil, err
@@ -498,6 +507,18 @@ func (a *Alerter) List(ctx context.Context, limit int) ([]model.Alert, error) {
 		out = append(out, al)
 	}
 	return out, rows.Err()
+}
+
+// Counts devuelve cuántas alertas hay en total y cuántas sin reconocer.
+//
+// Es lo que necesita cualquier contador: derivarlo de List(limit) daba
+// "total: 100" con 121 filas en la tabla, y un recuento de no reconocidas
+// topado por el mismo límite. Una sola consulta, sin traer filas.
+func (a *Alerter) Counts(ctx context.Context) (total, unacked int, err error) {
+	err = a.db.QueryRowContext(ctx,
+		"SELECT count(*), count(*) FILTER (WHERE acked_at IS NULL) FROM alerts").
+		Scan(&total, &unacked)
+	return total, unacked, err
 }
 
 // Ack marca una alerta como reconocida.

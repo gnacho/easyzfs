@@ -295,16 +295,15 @@ func (s *Server) toolServerStatus(ctx context.Context, _ mcp.CallToolRequest) (a
 	out.Arc = perf.Arc
 	out.PoolPerformance = perf.Pools
 	if s.alerter != nil {
-		list, err := s.alerter.List(ctx, 100)
+		// Contar en la BD, no sobre una página de List: el recuento viejo
+		// decía "total: 100" con 121 filas y topaba las no leídas en el mismo
+		// límite (#246).
+		total, unacked, err := s.alerter.Counts(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("list alerts: %w", err)
+			return nil, fmt.Errorf("count alerts: %w", err)
 		}
-		out.AlertsTotal = len(list)
-		for _, a := range list {
-			if !a.Acked {
-				out.UnreadAlerts++
-			}
-		}
+		out.AlertsTotal = total
+		out.UnreadAlerts = unacked
 	}
 	return out, nil
 }
@@ -427,16 +426,17 @@ func (s *Server) toolAlerts(ctx context.Context, req mcp.CallToolRequest) (any, 
 		return nil, fmt.Errorf("list alerts: %w", err)
 	}
 	out := make([]model.Alert, 0, len(list))
-	unread := 0
 	for _, a := range list {
-		if a.Acked {
-			if activeOnly {
-				continue
-			}
-		} else {
-			unread++
+		if a.Acked && activeOnly {
+			continue
 		}
 		out = append(out, a)
+	}
+	// unread sale de la BD, no de esta página: un agente que pregunta "¿hay
+	// algo mal?" no puede recibir un recuento topado por el límite (#246).
+	_, unread, err := s.alerter.Counts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("count alerts: %w", err)
 	}
 	missing, err := s.missingPools(ctx)
 	if err != nil {
@@ -455,7 +455,6 @@ func (s *Server) toolAlerts(ctx context.Context, req mcp.CallToolRequest) (any, 
 func vdevKey(v string) string { return model.VdevKey(v) }
 
 func stripPart(dev string) string { return model.StripPart(dev) }
-
 
 // poolForDisk cruza un disco con los vdevs conocidos. Espejo del helper de
 // httpapi, necesario aqui porque list_disks no debe ejecutar lsblk ni depender
