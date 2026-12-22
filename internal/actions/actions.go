@@ -749,10 +749,19 @@ func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, cuto
 		ds, snap, ok := strings.Cut(f[0], "@")
 		// El scheduler crea con -r: podar el dataset y todo su árbol.
 		inTree := ds == dataset || strings.HasPrefix(ds, dataset+"/")
-		if !ok || !inTree || !strings.HasPrefix(snap, model.AutoSnapPrefix) {
+		if !ok || !inTree || !model.IsAutoSnapName(snap) {
 			continue
 		}
-		epoch, _ := strconv.ParseInt(f[1], 10, 64)
+		// Fail-closed: esto es la antesala de un `zfs destroy`, así que una
+		// fecha que no se puede leer NO vale como "es antiquísimo". Con el
+		// error ignorado, epoch se quedaba en 0 (1970) y el snapshot caía
+		// siempre; un epoch tan grande que desborda ParseInt (una fecha en el
+		// futuro) también se borraba.
+		epoch, perr := strconv.ParseInt(f[1], 10, 64)
+		if perr != nil {
+			log.Printf("prune %s: fecha de creación ilegible (%q), no se toca", f[0], f[1])
+			continue
+		}
 		if time.Unix(epoch, 0).After(cutoff) {
 			continue
 		}

@@ -110,8 +110,10 @@ la única herramienta de su categoría.
 ## Características
 
 - Pools, datasets, snapshots, discos (SMART), temperaturas, en vivo por SSE
-- Tareas programadas: snapshots, scrubs, tests SMART (`easyzfs-auto-*` con
-  retención por tarea)
+- Tareas programadas: snapshots, scrubs, tests SMART
+  (`easyzfs-auto-AAAAMMDD-HHMM` con retención por tarea; la poda solo borra los
+  snapshots que ha creado ella, así que un nombre puesto a mano está a salvo
+  aunque empiece por el prefijo)
 - Vista de tareas del sistema: timers de systemd + cron (solo lectura)
 - Filtro de inventario de discos físicos: zvols, loop, particiones eMMC de
   boot y otros pseudo-dispositivos quedan ocultos; eMMC/USB sin SAT

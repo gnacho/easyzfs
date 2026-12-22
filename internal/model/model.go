@@ -3,7 +3,11 @@
 // para evitar ciclos de dependencias.
 package model
 
-import "time"
+import (
+	"regexp"
+	"strings"
+	"time"
+)
 
 // ScrubInfo — estado del scan en curso/último de un pool (contrato: pools[].scrub).
 // Unifica scrub, resilver y trim (todos son "scans" con progreso en OpenZFS).
@@ -322,3 +326,24 @@ type Alert struct {
 
 // AutoSnapPrefix — prefijo de los snapshots creados por el scheduler.
 const AutoSnapPrefix = "easyzfs-auto-"
+
+// AutoSnapLayout — formato de fecha que el scheduler añade al prefijo. No ha
+// cambiado desde el primer commit, así que exigir el nombre COMPLETO no deja
+// sin podar nada de lo creado en el pasado.
+const AutoSnapLayout = "20060102-1504"
+
+var reAutoSnap = regexp.MustCompile(`^` + regexp.QuoteMeta(AutoSnapPrefix) + `[0-9]{8}-[0-9]{4}$`)
+
+// IsAutoSnapName dice si un nombre de snapshot lo creó el scheduler. Mira el
+// nombre entero, no solo el prefijo: la poda ejecuta `zfs destroy`, y con el
+// prefijo a secas un snapshot que alguien hubiera llamado
+// "easyzfs-auto-antes-de-migrar" se borraba en la siguiente pasada de
+// retención. El criterio es "lo que YO creé", no "lo que se me parece".
+func IsAutoSnapName(name string) bool {
+	if !reAutoSnap.MatchString(name) {
+		return false
+	}
+	// Y que la fecha exista de verdad (20261350-9999 encaja con el patrón).
+	_, err := time.Parse(AutoSnapLayout, strings.TrimPrefix(name, AutoSnapPrefix))
+	return err == nil
+}
