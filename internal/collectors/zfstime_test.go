@@ -1,6 +1,7 @@
 // zfstime_test.go — las fechas de zpool status se leen o se declaran
-// desconocidas, pero no se inventan (#252). Las cadenas de aquí están copiadas
-// de citadel-01 (zfs-2.4.4-pve1), no escritas a mano.
+// desconocidas, pero no se inventan, y se interpretan en la zona del host
+// (#252). Las cadenas de aquí están copiadas de citadel-01 (zfs-2.4.4-pve1),
+// no escritas a mano.
 package collectors
 
 import (
@@ -11,12 +12,30 @@ import (
 	"easyzfs/internal/model"
 )
 
+// withTZ fija la zona local del proceso durante el test. Es lo que hace falta
+// para que esto no dependa de la máquina: la primera versión pasaba en un
+// equipo en CET y fallaba en el CI, que corre en UTC.
+func withTZ(t *testing.T, name string) {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skipf("sin tzdata para %s: %v", name, err)
+	}
+	prev := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = prev })
+}
+
 func TestParseZfsTimeReadsWhatZpoolEmits(t *testing.T) {
-	// Mismo instante en los tres formatos que produce zpool 2.4.
+	withTZ(t, "Europe/Madrid")
+	// El mismo instante en los tres formatos que produce zpool 2.4, en un
+	// host en CET: las 17:56 de pared son las 16:56 UTC.
+	want := time.Date(2026, time.December, 13, 16, 56, 43, 0, time.UTC)
 	cases := map[string]string{
 		"texto (ctime, sin zona)":     "Sun Dec 13 17:56:43 2026",
 		"JSON con LC_ALL=C":           "Sun Dec 13 17:56:43 CET 2026",
 		"JSON con locale de 12 horas": "Sun Dec 13 05:56:43 PM CET 2026",
+		"zona numérica":               "Sun Dec 13 17:56:43 +0100 2026",
 	}
 	for name, in := range cases {
 		got := parseZfsTime(in)
@@ -24,26 +43,45 @@ func TestParseZfsTimeReadsWhatZpoolEmits(t *testing.T) {
 			t.Errorf("%s: no se parseó %q", name, in)
 			continue
 		}
-		if y, m, d := got.Date(); y != 2026 || m != time.December || d != 13 {
-			t.Errorf("%s: %q -> %s, esperaba el 13 de diciembre de 2026", name, in, got)
+		if !got.Equal(want) {
+			t.Errorf("%s: %q -> %s, esperaba %s", name, in, got.Format(time.RFC3339), want.Format(time.RFC3339))
 		}
-		// La hora se compara en la zona de origen: CET es +1, y el caso sin
-		// zona se interpreta como UTC, así que ambos dan 17:56 ahí.
-		if got.Hour() != 16 && got.Hour() != 17 {
-			t.Errorf("%s: %q -> hora %d, esperaba 16 (CET→UTC) o 17 (sin zona)", name, in, got.Hour())
-		}
+	}
+}
+
+// La zona del host manda, y la abreviatura de la cadena no se usa para
+// resolverla: time.Parse solo sabe hacerlo cuando coincide con la local, así
+// que un servidor en UTC leía "CET" como desplazamiento cero y se iba una hora.
+func TestParseZfsTimeUsesTheHostZone(t *testing.T) {
+	const in = "Sun Dec 13 17:56:43 CET 2026" // hora de pared del host
+	for _, tc := range []struct {
+		tz   string
+		want time.Time
+	}{
+		{"UTC", time.Date(2026, time.December, 13, 17, 56, 43, 0, time.UTC)},
+		{"Europe/Madrid", time.Date(2026, time.December, 13, 16, 56, 43, 0, time.UTC)},
+		{"America/New_York", time.Date(2026, time.December, 13, 22, 56, 43, 0, time.UTC)},
+	} {
+		t.Run(tc.tz, func(t *testing.T) {
+			withTZ(t, tc.tz)
+			if got := parseZfsTime(in); !got.Equal(tc.want) {
+				t.Errorf("con TZ=%s: %q -> %s, esperaba %s",
+					tc.tz, in, got.Format(time.RFC3339), tc.want.Format(time.RFC3339))
+			}
+		})
 	}
 }
 
 // Las 12 horas importan de verdad: a las 5 de la tarde, "05:56:43 PM" leído
 // como 24 horas daría las 5 de la MAÑANA, doce horas antes.
 func TestParseZfsTimeHandlesAfternoon(t *testing.T) {
+	withTZ(t, "Europe/Madrid")
 	got := parseZfsTime("Sun Dec 13 05:56:43 PM CET 2026")
 	if got.IsZero() {
 		t.Fatal("no se parseó la variante de 12 horas")
 	}
-	if got.UTC().Hour() != 16 {
-		t.Errorf("hora UTC = %d, esperaba 16 (17:56 CET)", got.UTC().Hour())
+	if want := time.Date(2026, time.December, 13, 16, 56, 43, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("-> %s, esperaba %s (las 17:56 CET)", got.Format(time.RFC3339), want.Format(time.RFC3339))
 	}
 }
 
@@ -72,6 +110,7 @@ func TestParseZfsTimeDoesNotInventADate(t *testing.T) {
 // (zpool status -j rpool, recortada): el scrub terminó el 13 de diciembre y
 // eso es lo que tiene que decir el contrato, no la hora de la colecta.
 func TestParseStatusJSONKeepsTheRealScrubDate(t *testing.T) {
+	withTZ(t, "Europe/Madrid") // la zona del host que generó el fichero
 	out, err := os.ReadFile("testdata/zpool_status_scrub_finished.json")
 	if err != nil {
 		t.Fatal(err)

@@ -983,21 +983,25 @@ func topoFromRoles(roles map[string]bool) string {
 	return "stripe"
 }
 
-// zfsTimeLayouts — los formatos de fecha que emite zpool status, por orden de
-// probabilidad.
+// zfsTimeLayouts — los formatos de fecha que emite zpool status, ya sin zona
+// (ver parseZfsTime, que la quita antes).
 //
 // La salida de TEXTO usa ctime y no depende del idioma ('Sun Dec 13 17:56:43
 // 2026'). La de JSON (-j) pasa por %c, que sí depende: con LC_ALL=C sale en 24
 // horas y CON zona, y con en_US.UTF-8 en 12 horas con AM/PM. Como el daemon
 // hereda el locale del sistema, durante un tiempo solo se parseó la primera y
 // las fechas del JSON se daban por perdidas (#252). executil ya fuerza LC_ALL=C,
-// así que la tercera no debería aparecer; se acepta igual porque cuesta una
+// así que la de 12 horas no debería aparecer; se acepta igual porque cuesta una
 // línea y cubre a quien lance el binario a mano.
 var zfsTimeLayouts = []string{
-	"Mon Jan _2 15:04:05 2006",        // texto (ctime)
-	time.UnixDate,                     // JSON con LC_ALL=C: ... 17:56:43 CET 2026
-	"Mon Jan _2 03:04:05 PM MST 2006", // JSON con locale de 12 horas
+	"Mon Jan _2 15:04:05 2006",    // 24 horas
+	"Mon Jan _2 03:04:05 PM 2006", // 12 horas con AM/PM
 }
+
+// zfsTimeZoneRe — la abreviatura de zona que %c intercala antes del año
+// ('... 17:56:43 CET 2026'), o un desplazamiento numérico ('... +0100 2026').
+// Exige tres letras o más para no confundirse con el AM/PM, que tiene dos.
+var zfsTimeZoneRe = regexp.MustCompile(`\s+(?:[A-Za-z]{3,5}|[+-]\d{2}:?(?:\d{2})?)\s+(\d{4})$`)
 
 // parseZfsTime devuelve la fecha de zpool status, o el valor cero si no se
 // reconoce el formato.
@@ -1006,15 +1010,27 @@ var zfsTimeLayouts = []string{
 // "el scrub terminó hace un instante": una respuesta verosímil, y por eso
 // invisible durante versiones. El cero es honesto y la UI ya lo pinta como
 // desconocido.
+//
+// La zona se descarta a propósito y la hora se interpreta como LOCAL. Son dos
+// cosas: zpool escribe hora de pared del propio host, que es el mismo donde
+// corre este proceso, así que la local es la respuesta correcta; y time.Parse
+// solo sabe resolver una abreviatura si coincide con la zona local, de modo que
+// un host en UTC leía 'CET' como una zona inventada con desplazamiento cero.
+// Medido con TZ=UTC: "Sun Dec 13 17:56:43 CET 2026" salía como las 17:56 UTC en
+// vez de las 16:56. El formato de texto, sin zona, tenía el mismo desfase desde
+// siempre, porque time.Parse asume UTC.
 func parseZfsTime(s string) time.Time {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}
+	}
+	noZone := zfsTimeZoneRe.ReplaceAllString(s, " $1")
 	for _, l := range zfsTimeLayouts {
-		if t, err := time.Parse(l, s); err == nil {
+		if t, err := time.ParseInLocation(l, noZone, time.Local); err == nil {
 			return t.UTC()
 		}
 	}
-	if s != "" {
-		log.Printf("zpool status: fecha en formato no reconocido: %q", s)
-	}
+	log.Printf("zpool status: fecha en formato no reconocido: %q", s)
 	return time.Time{}
 }
 
