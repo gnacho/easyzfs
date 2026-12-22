@@ -473,8 +473,10 @@ func mockSmartDetailATA(realloc int64) *model.DiskSmartDetail {
 			{ID: 199, Name: "UDMA_CRC_Error_Count", Value: 200, Worst: 200, Thresh: 0, Raw: "0", WhenFailed: "-"},
 		},
 		Selftests: []model.SmartSelftest{
-			{Type: "Short self-test", Status: "Completed without error", LifetimeHours: 41230, Percent: 100},
-			{Type: "Extended self-test", Status: "Completed without error", LifetimeHours: 41000, Percent: 100},
+			// Las cadenas son las que emite smartctl para ATA
+			// (ataprint.cpp: "Short offline", "Extended offline"…).
+			{Type: "Short offline", Status: "Completed without error", LifetimeHours: 41230, Percent: intptr(100)},
+			{Type: "Extended offline", Status: "Completed without error", LifetimeHours: 41000, Percent: intptr(100)},
 		},
 		ErrorLog: model.SmartErrorLog{Count: 0},
 	}
@@ -490,7 +492,8 @@ func mockSmartDetailNVMe() *model.DiskSmartDetail {
 			{ID: 3, Name: "percentage_used", Value: 12, Worst: 12, Thresh: 0, Raw: "12%", WhenFailed: "-"},
 		},
 		Selftests: []model.SmartSelftest{
-			{Type: "Short self-test", Status: "Completed without error", LifetimeHours: 9800, Percent: 100},
+			// NVMe: sin porcentaje por entrada, igual que el log real.
+			{Type: "Short", Status: "Completed without error", LifetimeHours: 9800},
 		},
 		ErrorLog: model.SmartErrorLog{Count: 0},
 	}
@@ -498,3 +501,6 @@ func mockSmartDetailNVMe() *model.DiskSmartDetail {
 
 // f64ptr — helper para literales *float64 del mock (temp_c: number|null).
 func f64ptr(v float64) *float64 { return &v }
+
+// intptr — helper para literales *int del mock (percent: number|null).
+func intptr(v int) *int { return &v }

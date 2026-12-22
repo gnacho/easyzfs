@@ -59,6 +59,29 @@ func TestParseSmartJSON_DiscoMuriendoExit192(t *testing.T) {
 	if d.Hours == 0 {
 		t.Errorf("horas de uso no parseadas")
 	}
+	// El drill-down, sobre la MISMA captura. Este fixture trae 20 entradas
+	// de self-test y 46 errores de por vida; durante meses el parser leyó
+	// las tres secciones con claves que smartctl no emite y devolvía 0/0/0,
+	// y este test pasaba porque solo miraba los contadores de arriba. La UI
+	// pintaba "Sin errores registrados" para un disco que se está muriendo.
+	if d.SmartFull == nil {
+		t.Fatal("SmartFull nil para un disco con logs")
+	}
+	if len(d.SmartFull.Selftests) != 20 {
+		t.Errorf("len(Selftests) = %d, el fixture trae 20 entradas", len(d.SmartFull.Selftests))
+	}
+	if d.SmartFull.ErrorLog.Count != 46 {
+		t.Errorf("ErrorLog.Count = %d, el fixture dice 46 errores de por vida", d.SmartFull.ErrorLog.Count)
+	}
+	if len(d.SmartFull.ErrorLog.Entries) == 0 {
+		t.Fatal("ErrorLog.Entries vacío: el fixture trae la tabla de los últimos errores")
+	}
+	if e := d.SmartFull.ErrorLog.Entries[0]; e.Number == 0 || e.LifetimeHours == 0 || e.Detail == "" {
+		t.Errorf("error[0] = %+v: falta número, horas o descripción", e)
+	}
+	if st := d.SmartFull.Selftests[0]; st.Type == "" || st.Status == "" {
+		t.Errorf("selftest[0] = %+v: falta tipo o resultado", st)
+	}
 }
 
 // Tormenta de link SATA (caso real sdc TEST0002: >1,1M UDMA CRC): el parser
@@ -180,13 +203,13 @@ func TestParseSmartDetail_ATA(t *testing.T) {
 			{"id": 5, "name": "Reallocated_Sector_Ct", "value": 100, "worst": 100, "thresh": 36, "raw": {"value": 48, "string": "48"}, "when_failed": "-"},
 			{"id": 197, "name": "Current_Pending_Sector", "value": 99, "worst": 99, "thresh": 0, "raw": {"value": 4, "string": "4"}, "when_failed": "Past"}
 		]},
-		"ata_smart_selftest_log": {"standard": {"table": [
-			{"type": {"string": "Short self-test"}, "status": {"string": "Completed without error"}, "lifetime_hours": 9519, "percent": 100},
-			{"type": {"string": "Extended self-test"}, "status": {"string": "Completed with errors"}, "lifetime_hours": 9500, "percent": 90}
+		"ata_smart_self_test_log": {"standard": {"revision": 1, "table": [
+			{"type": {"value": 1, "string": "Short offline"}, "status": {"value": 0, "string": "Completed without error", "passed": true}, "lifetime_hours": 9519},
+			{"type": {"value": 2, "string": "Extended offline"}, "status": {"value": 249, "string": "Self-test routine in progress", "remaining_percent": 90}, "lifetime_hours": 9500}
 		]}},
-		"ata_error_log": {"summary": {"count": 2, "table": [
-			{"error_type": {"string": "NCQ"}, "lba": {"string": "1048576"}},
-			{"error_type": {"string": "ABRT"}, "lba": {"string": "0"}}
+		"ata_smart_error_log": {"summary": {"revision": 1, "count": 614, "logged_count": 2, "table": [
+			{"error_number": 614, "lifetime_hours": 10643, "completion_registers": {"error": 64, "status": 83, "lba": 16777215}, "error_description": "Error: UNC at LBA = 0x0fffffff = 268435455"},
+			{"error_number": 613, "lifetime_hours": 10640, "completion_registers": {"error": 4, "status": 81, "lba": 0}, "error_description": "Error: ABRT at LBA = 0x00000000 = 0"}
 		]}}
 	}`)
 	d := model.Disk{Dev: "sde", Smart: "unknown", SmartDetail: "no disponible"}
@@ -209,11 +232,23 @@ func TestParseSmartDetail_ATA(t *testing.T) {
 	if len(d.SmartFull.Selftests) != 2 {
 		t.Fatalf("len(Selftests) = %d, esperado 2", len(d.SmartFull.Selftests))
 	}
-	if d.SmartFull.Selftests[0].Type != "Short self-test" || d.SmartFull.Selftests[0].Percent != 100 {
-		t.Errorf("selftest[0] = %+v", d.SmartFull.Selftests[0])
+	// smartctl da el porcentaje que FALTA y solo mientras el test corre; la
+	// UI muestra el hecho, así que sin campo son 100.
+	if st := d.SmartFull.Selftests[0]; st.Type != "Short offline" || st.Percent == nil || *st.Percent != 100 {
+		t.Errorf("selftest[0] = %+v (percent=%v)", st, st.Percent)
 	}
-	if d.SmartFull.ErrorLog.Count != 2 || len(d.SmartFull.ErrorLog.Entries) != 2 {
-		t.Errorf("error log = %+v", d.SmartFull.ErrorLog)
+	if st := d.SmartFull.Selftests[1]; st.Percent == nil {
+		t.Error("selftest[1]: Percent nulo, esperaba el 10% hecho (remaining_percent=90)")
+	} else if *st.Percent != 10 {
+		t.Errorf("selftest[1]: remaining_percent=90 → hecho 10%%, got %d%%", *st.Percent)
+	}
+	// Count son los errores de por vida; la tabla, los últimos 5.
+	if d.SmartFull.ErrorLog.Count != 614 || len(d.SmartFull.ErrorLog.Entries) != 2 {
+		t.Fatalf("error log = %+v", d.SmartFull.ErrorLog)
+	}
+	e := d.SmartFull.ErrorLog.Entries[0]
+	if e.Number != 614 || e.LifetimeHours != 10643 || !strings.Contains(e.Detail, "UNC at LBA") {
+		t.Errorf("error[0] = %+v", e)
 	}
 }
 
@@ -224,8 +259,8 @@ func TestParseSmartDetail_NVMe(t *testing.T) {
 		"smart_status": {"passed": true},
 		"power_on_time": {"hours": 123},
 		"nvme_smart_health_information_log": {"temperature": 42, "available_spare": 100, "critical_warning": 0},
-		"nvme_self_test_log_1": {"self_test": [
-			{"type": {"string": "Short self-test"}, "status": {"string": "Completed without error"}, "power_on_hours": 120, "completion_percent": 100}
+		"nvme_self_test_log": {"nsid": -1, "current_self_test_operation": {"value": 0, "string": "No self-test in progress"}, "table": [
+			{"self_test_code": {"value": 1, "string": "Short"}, "self_test_result": {"value": 0, "string": "Completed without error"}, "power_on_hours": 120}
 		]}
 	}`)
 	d := model.Disk{Dev: "nvme0n1", Smart: "unknown", SmartDetail: "no disponible"}
@@ -246,6 +281,15 @@ func TestParseSmartDetail_NVMe(t *testing.T) {
 	}
 	if len(d.SmartFull.Selftests) != 1 {
 		t.Fatalf("len(Selftests) = %d, esperado 1", len(d.SmartFull.Selftests))
+	}
+	st := d.SmartFull.Selftests[0]
+	if st.Type != "Short" || st.Status != "Completed without error" || st.LifetimeHours != 120 {
+		t.Errorf("selftest = %+v", st)
+	}
+	// El log NVMe no trae porcentaje por entrada: nulo, no 0 (que la UI
+	// pintaría como "no hizo nada").
+	if st.Percent != nil {
+		t.Errorf("Percent = %v, esperado nulo en NVMe", *st.Percent)
 	}
 }
 
