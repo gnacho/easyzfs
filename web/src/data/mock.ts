@@ -99,8 +99,11 @@ export class MockProvider implements DataProvider {
       scrub: { state: 'done', pct: 100, eta_sec: 0, ts: iso(daysAgo(6, 2)), errors: 0 },
       vdevs: [
         { dev: 'nvme0n1', path: '/dev/nvme0n1', role: 'raidz2', status: 'ONLINE', temp_c: 48 },
-        { dev: 'nvme1n1', path: '/dev/nvme1n1', role: 'raidz2', status: 'ONLINE', temp_c: 48 },
-        { dev: '11111111-2222-3333-4444-555555555555', role: 'raidz2', status: 'FAULTED', temp_c: 0 },
+        // ONLINE y aun así acumulando errores de checksum: ZFS no degrada un
+        // disco hasta que pasan de su umbral, así que esta banda solo se ve
+        // mirando los contadores.
+        { dev: 'nvme1n1', path: '/dev/nvme1n1', role: 'raidz2', status: 'ONLINE', temp_c: 48, cksum_errors: 1044 },
+        { dev: '11111111-2222-3333-4444-555555555555', role: 'raidz2', status: 'FAULTED', temp_c: 0, read_errors: 37, write_errors: 2, cksum_errors: 9 },
       ],
       autotrim: false, checkpoint: true,
       raidz_vdevs: ['raidz2-0'], // objetivo del botón Expandir (RAID-Z expansion)

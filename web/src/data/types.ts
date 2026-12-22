@@ -246,6 +246,12 @@ export interface Vdev {
   status: string;
   temp_c: number;
   replacing?: boolean; // hijo de un 'replacing-N' (sustitución en curso)
+  // Contadores de 'zpool status', acumulativos desde el último 'zpool clear'.
+  // Ausentes cuando valen cero. Un disco puede estar ONLINE con estos a más
+  // de cero: ZFS solo lo degrada al superar su umbral interno.
+  read_errors?: number;
+  write_errors?: number;
+  cksum_errors?: number;
 }
 export interface Pool {
   name: string;

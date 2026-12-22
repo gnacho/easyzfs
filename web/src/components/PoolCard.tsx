@@ -243,6 +243,11 @@ export function PoolCard({ pool, onChanged }: { pool: Pool; onChanged: () => voi
             {v.replacing && (
               <span className="badge info" style={{ padding: '1px 7px' }} title={t('vdev_new_hint')}>{t('vdev_new')}</span>
             )}
+            {((v.read_errors ?? 0) + (v.write_errors ?? 0) + (v.cksum_errors ?? 0)) > 0 && (
+              <span className="badge warn" style={{ padding: '1px 7px' }} title={t('vdev_errors_hint')}>
+                {t('vdev_errors')} {v.read_errors ?? 0}/{v.write_errors ?? 0}/{v.cksum_errors ?? 0}
+              </span>
+            )}
             <span className="drole">{v.role !== '—' ? v.role : ''}</span>
             <span className="temp" style={{ marginLeft: 'auto' }}>{v.temp_c}°C</span>
             {v.replacing ? (

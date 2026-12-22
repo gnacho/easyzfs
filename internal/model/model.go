@@ -32,6 +32,12 @@ type Vdev struct {
 	Status    string  `json:"status"`
 	TempC     float64 `json:"temp_c"`
 	Replacing bool    `json:"replacing,omitempty"` // hijo de un vdev 'replacing-N' (sustitución en curso)
+	// Contadores de error de 'zpool status', acumulativos desde el último
+	// 'zpool clear'. Un disco puede seguir ONLINE con estos a más de cero:
+	// ZFS solo lo degrada cuando superan su umbral interno.
+	ReadErrors  uint64 `json:"read_errors,omitempty"`
+	WriteErrors uint64 `json:"write_errors,omitempty"`
+	CksumErrors uint64 `json:"cksum_errors,omitempty"`
 }
 
 // Pool — contrato GET /api/pools.
