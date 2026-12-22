@@ -350,9 +350,7 @@ func (c *ZpoolCollector) nextInterval(active bool) time.Duration {
 func (c *ZpoolCollector) Pools() []model.Pool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	out := make([]model.Pool, len(c.pools))
-	copy(out, c.pools)
-	return out
+	return model.ClonePools(c.pools)
 }
 
 // Datasets — caché de datasets.

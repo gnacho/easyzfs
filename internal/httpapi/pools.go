@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"easyzfs/internal/model"
 )
 
 // refreshTimeout acota cuánto espera una mutación a la recolecta: pasado el
@@ -79,26 +81,7 @@ func (s *Server) forgetMissingPool(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listPools(w http.ResponseWriter, r *http.Request) {
 	pools := s.pools.Pools()
-	temps := map[string]float64{}
-	for _, d := range s.disks.Disks() {
-		if d.TempC != nil {
-			temps[d.Dev] = *d.TempC
-			if d.ByID != "" {
-				temps[d.ByID] = *d.TempC
-			}
-		}
-	}
-	for i := range pools {
-		for j := range pools[i].Vdevs {
-			key := vdevKey(pools[i].Vdevs[j].Path)
-			if key == "" {
-				key = vdevKey(pools[i].Vdevs[j].Dev)
-			}
-			if t, ok := temps[key]; ok {
-				pools[i].Vdevs[j].TempC = t
-			}
-		}
-	}
+	model.AttachVdevTemps(pools, s.disks.Disks())
 	writeJSON(w, http.StatusOK, pools)
 }
 
@@ -263,11 +246,7 @@ func (s *Server) resolveDisks(disks []string) []string {
 
 // vdevKey reduce el nombre o ruta de un vdev a la clave para cruzar con discos:
 // '/dev/disk/by-id/ata-XXX' → 'ata-XXX'; '/dev/sda1' → 'sda'; 'nvme0n1' → 'nvme0n1'.
-func vdevKey(v string) string {
-	v = strings.TrimPrefix(v, "/dev/")
-	v = strings.TrimPrefix(v, "disk/by-id/")
-	return stripPart(v)
-}
+func vdevKey(v string) string { return model.VdevKey(v) }
 
 // replaceDisk — POST /api/pools/{name}/replace {old_dev, new_dev, confirm} → 202.
 // new_dev admite nombre base, '/dev/sdX' o ruta by-id; se resuelve SIEMPRE a
@@ -559,40 +538,7 @@ func (s *Server) getPerformance(w http.ResponseWriter, r *http.Request) {
 // stripPart quita el sufijo de partición:
 // 'sdb1'→'sdb' (solo estilo sdX/vdX/hdX), 'nvme0n1p2'→'nvme0n1', 'mmcblk0p1'→'mmcblk0'.
 // OJO: 'nvme0n1' (disco entero) NO debe perder el '1' final.
-func stripPart(dev string) string {
-	// estilo <base>p<N> (nvme, mmcblk, loop…)
-	if i := strings.LastIndex(dev, "p"); i > 0 && allDigits(dev[i+1:]) && !allDigits(dev[:i]) {
-		return dev[:i]
-	}
-	// estilo sdX<N>/vdX<N>/hdX<N>: letra(s) + dígitos finales
-	for _, pre := range []string{"xvd", "sd", "vd", "hd"} {
-		if strings.HasPrefix(dev, pre) {
-			rest := dev[len(pre):]
-			j := len(rest)
-			for j > 0 && rest[j-1] >= '0' && rest[j-1] <= '9' {
-				j--
-			}
-			if j < len(rest) && j > 0 {
-				return pre + rest[:j]
-			}
-			return dev
-		}
-	}
-	return dev
-}
-
-// allDigits — true si s no está vacío y son todo dígitos.
-func allDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
+func stripPart(dev string) string { return model.StripPart(dev) }
 
 // poolForDisk — pool al que pertenece un disco (por vdevs conocidos).
 // `aliases` son nombres equivalentes del disco (p.ej. su ByID) para que un
