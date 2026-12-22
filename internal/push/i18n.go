@@ -31,6 +31,7 @@ var catalogo = map[string]map[string]textos{
 		"vdev_state":         {"Estado de vdev", "{vdev} pasó a {state} en el pool {pool}."},
 		"resilver_start":     {"Resilver iniciado", "El pool {pool} ha empezado a reconstruirse."},
 		"resilver_finish":    {"Resilver terminado", "El pool {pool} ha terminado de reconstruirse."},
+		"scrub_finish":       {"Scrub terminado", "El pool {pool} ha terminado de verificarse."},
 		"generic":            {"EasyZFS", "Tienes una alerta nueva."},
 	},
 	"en": {
@@ -49,6 +50,7 @@ var catalogo = map[string]map[string]textos{
 		"vdev_state":         {"Vdev state", "{vdev} changed to {state} on pool {pool}."},
 		"resilver_start":     {"Resilver started", "Pool {pool} has started rebuilding."},
 		"resilver_finish":    {"Resilver finished", "Pool {pool} has finished rebuilding."},
+		"scrub_finish":       {"Scrub finished", "Pool {pool} has finished scrubbing."},
 		"generic":            {"EasyZFS", "You have a new alert."},
 	},
 }
