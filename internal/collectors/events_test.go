@@ -210,3 +210,52 @@ func TestDispatchScrubFinishSinErrores(t *testing.T) {
 		t.Fatalf("scrub sin errores generó %d alertas, esperaba 0", len(list2))
 	}
 }
+
+// Un disco arrancado en caliente emite vdev_statechange con REMOVED o UNAVAIL,
+// no con FAULTED. El filtro anterior ('state == "FAULTED" || state ==
+// "DEGRADED"') los dejaba pasar sin alerta (issue #223).
+func TestDispatchVdevStateChangeNonFaulted(t *testing.T) {
+	cases := map[string]string{
+		"REMOVED": "crit", "UNAVAIL": "crit", "DEGRADED": "crit",
+		"OFFLINE": "warn", "SPLIT": "warn",
+	}
+	for state, want := range cases {
+		c, al, ctx := setupEventsAlerter(t)
+		dispatchBlock(c, ctx, `Aug 11 2025 16:44:00.123456789 sysevent.fs.zfs.vdev_statechange
+        class = "sysevent.fs.zfs.vdev_statechange"
+        pool = "tank"
+        vdev = "/dev/sdc1"
+        vdev_state = "`+state+`"
+`)
+		list, err := al.List(ctx, 10)
+		if err != nil {
+			t.Fatalf("%s: list: %v", state, err)
+		}
+		if len(list) != 1 {
+			t.Errorf("%s: %d alertas, se esperaba 1", state, len(list))
+			continue
+		}
+		if list[0].Level != want {
+			t.Errorf("%s: level=%s, se esperaba %s", state, list[0].Level, want)
+		}
+	}
+}
+
+// ONLINE también llega por vdev_statechange (al terminar un resilver, al
+// reconectar un disco) y NO debe alertar.
+func TestDispatchVdevStateChangeOnlineIsQuiet(t *testing.T) {
+	c, al, ctx := setupEventsAlerter(t)
+	dispatchBlock(c, ctx, `Aug 11 2025 16:45:00.123456789 sysevent.fs.zfs.vdev_statechange
+        class = "sysevent.fs.zfs.vdev_statechange"
+        pool = "tank"
+        vdev = "/dev/sdc1"
+        vdev_state = "ONLINE"
+`)
+	list, err := al.List(ctx, 10)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 0 {
+		t.Errorf("vdev ONLINE generó %d alertas: %+v", len(list), list)
+	}
+}

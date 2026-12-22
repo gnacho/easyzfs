@@ -293,26 +293,29 @@ func (a *Alerter) EvaluatePools(ctx context.Context, pools []model.Pool) {
 		st = settings.Defaults()
 	}
 	for _, p := range pools {
-		if p.TotalBytes == 0 {
-			continue
+		// OJO: la falta de tamaño NO puede cortar la iteración. 'zpool list'
+		// devuelve size/alloc como "-" justo cuando el pool está en
+		// POOL_STATE_UNAVAIL (libzfs_pool.c, zpool_get_prop), o sea
+		// exactamente en el caso FAULTED, que es el que más urge alertar.
+		// El cero solo impide calcular el porcentaje de capacidad.
+		if p.TotalBytes > 0 {
+			pct := int(p.UsedBytes * 100 / p.TotalBytes)
+			switch {
+			case pct >= st.CapCritPct:
+				a.RaiseKind(ctx, "crit", "pool."+p.Name, "pools:"+p.Name,
+					fmt.Sprintf("Pool %s al %d%% de capacidad (crítico ≥ %d%%)", p.Name, pct, st.CapCritPct),
+					"pool_capacity", map[string]any{"pool": p.Name, "pct": pct, "threshold": st.CapCritPct})
+			case pct >= st.CapWarnPct:
+				a.RaiseKind(ctx, "warn", "pool."+p.Name, "pools:"+p.Name,
+					fmt.Sprintf("Pool %s al %d%% de capacidad (aviso ≥ %d%%)", p.Name, pct, st.CapWarnPct),
+					"pool_capacity", map[string]any{"pool": p.Name, "pct": pct, "threshold": st.CapWarnPct})
+			}
 		}
-		pct := int(p.UsedBytes * 100 / p.TotalBytes)
-		switch {
-		case pct >= st.CapCritPct:
-			a.RaiseKind(ctx, "crit", "pool."+p.Name, "pools:"+p.Name,
-				fmt.Sprintf("Pool %s al %d%% de capacidad (crítico ≥ %d%%)", p.Name, pct, st.CapCritPct),
-				"pool_capacity", map[string]any{"pool": p.Name, "pct": pct, "threshold": st.CapCritPct})
-		case pct >= st.CapWarnPct:
-			a.RaiseKind(ctx, "warn", "pool."+p.Name, "pools:"+p.Name,
-				fmt.Sprintf("Pool %s al %d%% de capacidad (aviso ≥ %d%%)", p.Name, pct, st.CapWarnPct),
-				"pool_capacity", map[string]any{"pool": p.Name, "pct": pct, "threshold": st.CapWarnPct})
-		}
-		if p.Status == "DEGRADED" {
-			a.RaiseKind(ctx, "crit", "pool."+p.Name, "pools:"+p.Name, "Pool "+p.Name+" DEGRADED",
-				"pool_status", map[string]any{"pool": p.Name, "status": "DEGRADED"})
-		} else if p.Status == "FAULTED" {
-			a.RaiseKind(ctx, "crit", "pool."+p.Name, "pools:"+p.Name, "Pool "+p.Name+" FAULTED",
-				"pool_status", map[string]any{"pool": p.Name, "status": "FAULTED"})
+		// Cualquier estado que no sea ONLINE alerta, incluidos SUSPENDED,
+		// UNAVAIL y REMOVED, que antes no tenían rama (model.StatusLevel).
+		if lvl := model.StatusLevel(p.Status); lvl != "" {
+			a.RaiseKind(ctx, lvl, "pool."+p.Name, "pools:"+p.Name, "Pool "+p.Name+" "+p.Status,
+				"pool_status", map[string]any{"pool": p.Name, "status": p.Status})
 		}
 		// kind "trim" no aplica: sus "errores" no son errores de datos.
 		if st.NotifyScrubErrors && p.Scrub.State == "done" && p.Scrub.Errors > 0 && p.Scrub.Kind != "trim" {

@@ -273,10 +273,13 @@ func (s *Server) toolServerStatus(ctx context.Context, _ mcp.CallToolRequest) (a
 		DisksTotal:   len(disks),
 	}
 	for _, p := range pools {
-		switch p.Status {
-		case "ONLINE":
+		// Todo lo que no esté ONLINE cuenta como no sano. Con el 'switch'
+		// anterior, limitado a DEGRADED/FAULTED, un pool SUSPENDED o UNAVAIL
+		// no entraba en ninguno de los dos contadores y el resumen salía
+		// incoherente (pools_total 1, online 0, degraded 0).
+		if model.StatusLevel(p.Status) == "" {
 			out.PoolsOnline++
-		case "DEGRADED", "FAULTED":
+		} else {
 			out.PoolsDegraded++
 		}
 		out.CapUsedBytes += p.UsedBytes

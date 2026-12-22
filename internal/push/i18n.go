@@ -56,8 +56,13 @@ var catalogo = map[string]map[string]textos{
 // estadosES — estados de pool traducidos en el catálogo ES. EN los deja tal
 // cual (DEGRADED/FAULTED son los términos de zpool).
 var estadosES = map[string]string{
-	"DEGRADED": "degradado",
-	"FAULTED":  "fallado",
+	"DEGRADED":  "degradado",
+	"FAULTED":   "fallado",
+	"UNAVAIL":   "no disponible",
+	"SUSPENDED": "suspendido por fallo de E/S",
+	"REMOVED":   "retirado",
+	"OFFLINE":   "desconectado",
+	"SPLIT":     "separado",
 }
 
 // Compose devuelve título y cuerpo interpolados para (lang, kind, params),
