@@ -136,6 +136,7 @@ func main() {
 			GotifyToken:      cfg.GotifyToken,
 			TelegramBotToken: cfg.TelegramBotToken,
 			TelegramChatID:   cfg.TelegramChatID,
+			TelegramThreadID: cfg.TelegramThreadID,
 			SyslogHost:       cfg.SyslogHost,
 			SyslogPort:       cfg.SyslogPort,
 			SyslogProto:      cfg.SyslogProto,

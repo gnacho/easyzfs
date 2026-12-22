@@ -202,6 +202,10 @@ func TestPutChannelValidation(t *testing.T) {
 		{"ntfy", `{"url":"ftp://ntfy.sh/x"}`, "invalid_url"},
 		{"telegram", `{"token":"123:AAAAAAAAAA"}`, "incomplete"},
 		{"telegram", `{"token":"malo","chat_id":"1"}`, "invalid_token"},
+		// message_thread_id (#210): entero positivo y siempre con chat id.
+		{"telegram", `{"token":"123:AAAAAAAAAA","chat_id":"-100","message_thread_id":"abc"}`, "invalid_thread_id"},
+		{"telegram", `{"token":"123:AAAAAAAAAA","chat_id":"-100","message_thread_id":"0"}`, "invalid_thread_id"},
+		{"telegram", `{"message_thread_id":"5"}`, "incomplete"},
 		{"syslog", `{"host":"127.0.0.1","port":70000}`, "invalid_port"},
 		{"syslog", `{"host":"127.0.0.1","proto":"sctp"}`, "invalid_proto"},
 	}
@@ -219,6 +223,47 @@ func TestPutChannelValidation(t *testing.T) {
 	}
 	if ch.Enabled() {
 		t.Fatal("una config inválida no debe persistir")
+	}
+}
+
+// PUT telegram con message_thread_id (#210): se guarda, se expone en GET (no es
+// un secreto), se puede vaciar enviando cadena vacía y DELETE lo limpia junto
+// con el resto del canal.
+func TestPutChannelTelegramThreadID(t *testing.T) {
+	ch := channels.New(channels.Config{})
+	h, cookie := serverChannelsPrueba(t, ch)
+
+	w := doReq(t, h, cookie, "PUT", "/api/channels/telegram",
+		`{"token":"123:AAAAAAAAAA","chat_id":"-1009","message_thread_id":"7"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT telegram status %d: %s", w.Code, w.Body.String())
+	}
+	if got := ch.Config().TelegramThreadID; got != "7" {
+		t.Fatalf("thread id guardado %q, esperado 7", got)
+	}
+	gw := doReq(t, h, cookie, "GET", "/api/channels", "")
+	if !strings.Contains(gw.Body.String(), `"message_thread_id":"7"`) {
+		t.Fatalf("GET debería exponer el tema: %s", gw.Body.String())
+	}
+
+	// Cadena vacía = volver al tema General (el chat sigue configurado).
+	w = doReq(t, h, cookie, "PUT", "/api/channels/telegram", `{"message_thread_id":""}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT vaciando tema status %d: %s", w.Code, w.Body.String())
+	}
+	if ch.Config().TelegramThreadID != "" || !ch.Configured("telegram") {
+		t.Fatalf("vaciar el tema no debe desactivar el canal: %+v", ch.Config())
+	}
+
+	// Volver a ponerlo y comprobar que DELETE lo limpia.
+	if w = doReq(t, h, cookie, "PUT", "/api/channels/telegram", `{"message_thread_id":"12"}`); w.Code != http.StatusOK {
+		t.Fatalf("PUT tema status %d: %s", w.Code, w.Body.String())
+	}
+	if w = doReq(t, h, cookie, "DELETE", "/api/channels/telegram", ""); w.Code != http.StatusOK {
+		t.Fatalf("DELETE status %d: %s", w.Code, w.Body.String())
+	}
+	if cfg := ch.Config(); cfg.TelegramThreadID != "" || cfg.TelegramChatID != "" || cfg.TelegramBotToken != "" {
+		t.Fatalf("DELETE debe limpiar todo el canal: %+v", cfg)
 	}
 }
 

@@ -110,6 +110,53 @@ func TestTelegram(t *testing.T) {
 	}
 }
 
+// message_thread_id (#210): con tema configurado viaja como NÚMERO (la Bot API
+// lo declara Integer); sin tema no aparece en el payload, que queda idéntico al
+// de siempre; si el valor no es un entero positivo se omite en vez de romper el
+// envío (la validación de Ajustes ya lo rechaza al guardar).
+func TestTelegramMessageThreadID(t *testing.T) {
+	capture := func(cfg Config) map[string]any {
+		t.Helper()
+		var got map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&got)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		c := New(cfg)
+		c.telegramBase = srv.URL
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c.Send(ctx, "Pool DEGRADED", "TheZBox")
+		return got
+	}
+
+	base := Config{TelegramBotToken: "123:ABC", TelegramChatID: "-1009"}
+
+	withTopic := base
+	withTopic.TelegramThreadID = "7"
+	got := capture(withTopic)
+	// Tras json.Decode a any, los números llegan como float64.
+	if v, ok := got["message_thread_id"].(float64); !ok || v != 7 {
+		t.Fatalf("message_thread_id %#v, esperado el número 7", got["message_thread_id"])
+	}
+	if got["chat_id"] != "-1009" {
+		t.Fatalf("chat_id %v, esperado -1009", got["chat_id"])
+	}
+
+	if got := capture(base); got["message_thread_id"] != nil {
+		t.Fatalf("sin tema no debe viajar message_thread_id: %v", got)
+	}
+
+	for _, bad := range []string{"abc", "0", "-3", " "} {
+		cfg := base
+		cfg.TelegramThreadID = bad
+		if got := capture(cfg); got["message_thread_id"] != nil {
+			t.Fatalf("tema %q no numérico: no debe viajar (%v)", bad, got)
+		}
+	}
+}
+
 // telegram incompleto (solo token o solo chat) = canal desactivado.
 func TestTelegramIncomplete(t *testing.T) {
 	onlyToken := New(Config{TelegramBotToken: "123:ABC"})

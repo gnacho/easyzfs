@@ -55,6 +55,8 @@ type Config struct {
 	// Telegram (#134): Bot API sendMessage. Requiere AMBOS valores.
 	TelegramBotToken string // TELEGRAM_BOT_TOKEN (token del bot de @BotFather)
 	TelegramChatID   string // TELEGRAM_CHAT_ID (chat/group id de destino)
+	// TelegramThreadID (#210): opcional, solo para supergrupos con temas.
+	TelegramThreadID string // TELEGRAM_MESSAGE_THREAD_ID (id del tema)
 
 	// Intervalos del colector principal de ZFS (#124/#126).
 	// ZpoolInterval = ritmo con la UI abierta (full collect).
@@ -141,6 +143,7 @@ func Load() *Config {
 
 		TelegramBotToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
 		TelegramChatID:   os.Getenv("TELEGRAM_CHAT_ID"),
+		TelegramThreadID: strings.TrimSpace(os.Getenv("TELEGRAM_MESSAGE_THREAD_ID")),
 
 		ZpoolInterval:      time.Duration(envInt("EASYZFS_ZPOOL_INTERVAL", 10)) * time.Second,
 		ZpoolAlertInterval: time.Duration(envInt("EASYZFS_ZPOOL_ALERT_INTERVAL", 60)) * time.Second,
