@@ -18,6 +18,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -30,6 +31,12 @@ import (
 const (
 	queueCap   = 64
 	maxBodyCap = 64 << 10 // 64 KB de respuesta del receptor (cap de seguridad)
+	// maxBackoff — tope de la espera entre intentos. El backoff es 2^intento,
+	// así que sin tope WEBHOOK_RETRIES=20 (valor admitido) sale a 291 horas de
+	// sleeps, seis días de ellas en una sola espera, con un único worker y una
+	// cola de 64 detrás. Con tope, pedir más reintentos significa más intentos,
+	// no esperas exponencialmente más largas.
+	maxBackoff = time.Minute
 )
 
 // Config — parámetros del webhook, leídos una vez al arrancar (env como
@@ -164,23 +171,63 @@ func (n *Notifier) sendWithRetry(ev Event) {
 			return
 		}
 		lastErr = err
-		var retryable bool
-		if httpErr, ok := err.(*httpStatusError); ok {
-			// 4xx (salvo 429): error del emisor, no reintentar jamás.
-			if httpErr.status >= 400 && httpErr.status < 500 && httpErr.status != http.StatusTooManyRequests {
-				log.Printf("webhook: %d permanente en alerta %d, no se reintenta", httpErr.status, ev.ID)
-				n.saveDLQ(ev, body, lastErr.Error())
-				return
-			}
-			retryable = true
+		// Lo único definitivamente perdido es un 4xx que no sea 429: el
+		// receptor ha entendido la petición y la rechaza. Cualquier otra cosa
+		// (5xx, 429, y sobre todo los errores de transporte: conexión
+		// rechazada, DNS, timeout) significa "vuelve a intentarlo". Tratar los
+		// errores de red como NO reintentables era justamente dejar sin espera
+		// el caso más común, el receptor caído o reiniciándose.
+		var httpErr *httpStatusError
+		if errors.As(err, &httpErr) &&
+			httpErr.status >= 400 && httpErr.status < 500 && httpErr.status != http.StatusTooManyRequests {
+			log.Printf("webhook: %d permanente en alerta %d, no se reintenta", httpErr.status, ev.ID)
+			n.saveDLQ(ev, body, lastErr.Error())
+			return
 		}
-		if attempt < n.cfg.Retries && retryable {
-			jitter := time.Duration(rand.Int63n(int64(n.cfg.RetryDelay)))
-			backoff := n.cfg.RetryDelay * time.Duration(1<<attempt)
-			time.Sleep(backoff + jitter)
+		if attempt == n.cfg.Retries {
+			break
+		}
+		if !n.wait(n.backoff(attempt)) {
+			// Apagado a mitad de la secuencia: el evento se anota en la DLQ en
+			// vez de perderse en silencio, que es lo que pasaba cuando nadie
+			// podía interrumpir la espera.
+			n.saveDLQ(ev, body, "apagado durante el reintento: "+lastErr.Error())
+			return
 		}
 	}
 	n.saveDLQ(ev, body, lastErr.Error())
+}
+
+// backoff — espera antes del intento siguiente: exponencial con jitter y
+// acotada por maxBackoff. El desplazamiento se hace sobre el valor ya acotado
+// para que 1<<attempt no desborde con muchos reintentos.
+func (n *Notifier) backoff(attempt int) time.Duration {
+	d := n.cfg.RetryDelay
+	for i := 0; i < attempt && d < maxBackoff; i++ {
+		d *= 2
+	}
+	if d > maxBackoff {
+		d = maxBackoff
+	}
+	if n.cfg.RetryDelay > 0 {
+		d += time.Duration(rand.Int63n(int64(n.cfg.RetryDelay)))
+	}
+	return d
+}
+
+// wait duerme d, o devuelve false si entretanto se pide el apagado. Con
+// time.Sleep a secas, Close() no esperaba la espera en curso sino la secuencia
+// entera de reintentos: 24 s medidos con RetryDelay de 3 s, y con un
+// WEBHOOK_RETRIES alto lo suficiente para que systemd mate el proceso.
+func (n *Notifier) wait(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-n.done:
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // httpStatusError marca la respuesta HTTP para la decisión de reintento.
