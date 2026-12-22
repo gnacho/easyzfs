@@ -39,6 +39,9 @@ func TestLTTB_NoReduce(t *testing.T) {
 }
 
 // Range filtra por fuente y ventana de tiempo y aplica LTTB.
+// Las muestras se insertan en RFC3339, que es lo que escriben los colectores:
+// con datetime() el test fabricaba un formato que producción nunca genera y
+// enmascaraba el desfase de ventana de #217.
 // Las muestras usan ts RELATIVOS al presente (dentro de la retención raw),
 // porque fuera de ella Range consulta series_daily (test aparte).
 func TestRange_FiltraYDowsample(t *testing.T) {
@@ -56,13 +59,13 @@ func TestRange_FiltraYDowsample(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		ts := base.Add(time.Duration(i) * time.Minute).Unix()
 		if _, err := d.Exec(
-			"INSERT INTO series(source, ts, value) VALUES (?, datetime(?, 'unixepoch'), ?)",
+			"INSERT INTO series(source, ts, value) VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch'), ?)",
 			"pool.tank.used_pct", ts, float64(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// una muestra de otra fuente que NO debe colarse
-	d.Exec("INSERT INTO series(source, ts, value) VALUES ('disk.sda.temp', datetime(?, 'unixepoch'), 42)", base.Add(10*time.Minute).Unix())
+	d.Exec("INSERT INTO series(source, ts, value) VALUES ('disk.sda.temp', strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch'), 42)", base.Add(10*time.Minute).Unix())
 
 	from, to := base.Unix(), now.Unix()
 	got, err := Range(context.Background(), d, "pool.tank.used_pct", from, to, 50, 30)
@@ -157,7 +160,7 @@ func TestRollupYRangeDiario(t *testing.T) {
 	for i, v := range []float64{10, 20, 30, 40} {
 		ts := time.Date(old.Year(), old.Month(), old.Day(), 1+i, 0, 0, 0, time.UTC)
 		if _, err := d.Exec(
-			"INSERT INTO series(source, ts, value) VALUES (?, datetime(?, 'unixepoch'), ?)",
+			"INSERT INTO series(source, ts, value) VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch'), ?)",
 			"pool.tank.used_pct", ts.Unix(), v); err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +168,7 @@ func TestRollupYRangeDiario(t *testing.T) {
 	// 1 día atrás: cruda que NO debe agregarse (dentro de retención 30d).
 	recent := now.AddDate(0, 0, -1)
 	if _, err := d.Exec(
-		"INSERT INTO series(source, ts, value) VALUES (?, datetime(?, 'unixepoch'), 55)",
+		"INSERT INTO series(source, ts, value) VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch'), 55)",
 		"pool.tank.used_pct", recent.Unix()); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +228,7 @@ func TestRangeCortoNoUsaDaily(t *testing.T) {
 	now := time.Now().UTC()
 	// Cruda reciente.
 	if _, err := d.Exec(
-		"INSERT INTO series(source, ts, value) VALUES ('pool.tank.used_pct', datetime(?, 'unixepoch'), 42)",
+		"INSERT INTO series(source, ts, value) VALUES ('pool.tank.used_pct', strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch'), 42)",
 		now.Add(-time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}

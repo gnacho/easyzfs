@@ -60,8 +60,14 @@ func Range(ctx context.Context, db *sql.DB, source string, from, to int64, thres
 // rangeTable consulta las muestras crudas de series.
 func rangeTable(ctx context.Context, db *sql.DB, source string, from, to int64) ([]Point, error) {
 	rows, err := db.QueryContext(ctx,
+		// ts se guarda en RFC3339, así que los límites se generan en ese mismo
+		// formato: datetime() devuelve "… …" con espacio y el byte 11 ('T' frente
+		// a ' ') mandaría en toda comparación dentro del mismo día, desplazando
+		// la ventana un día entero (#217). strftime conserva idx_series_source_ts.
 		`SELECT CAST(strftime('%s', ts) AS INTEGER), value FROM series
-		 WHERE source = ? AND ts >= datetime(?, 'unixepoch') AND ts < datetime(?, 'unixepoch')
+		 WHERE source = ?
+		   AND ts >= strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch')
+		   AND ts <  strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch')
 		 ORDER BY ts`, source, from, to)
 	if err != nil {
 		return nil, err
