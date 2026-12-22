@@ -41,8 +41,9 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 - `GET /api/overview` → `{pools_total, pools_online, cap_used_bytes, cap_total_bytes, snapshots_total, jobs_active, last_scrub:{pool, ts, errors}, alerts:[…últimas 3], activity:[{ts, text, detail}…últimas 10]}`
 
 ## Pools
-- `GET /api/pools` → `[{name, status:"ONLINE"|"DEGRADED"|"FAULTED", topo, used_bytes, total_bytes, frag_pct, comp_ratio, autotrim, checkpoint, scrub:{state:"none"|"running"|"done", kind:"scrub"|"resilver"|"trim", pct, eta_sec, ts, errors, bytes_done?, bytes_total?}, vdevs:[{dev, role, status, temp_c}]}]`
+- `GET /api/pools` → `[{name, status:"ONLINE"|"DEGRADED"|"FAULTED", topo:"stripe"|"mirror"|"raidz1".."raidz3"|"draid1".."draid3", used_bytes, total_bytes, frag_pct, comp_ratio, autotrim, checkpoint, scrub:{state:"none"|"running"|"done", kind:"scrub"|"resilver"|"trim", pct, eta_sec, ts, errors, bytes_done?, bytes_total?}, vdevs:[{dev, role, status, temp_c}]}]`
   - `scrub` (lote B) unifica scrub/resilver/**trim**: el progreso de trim se obtiene con `zpool status -t` cada tick (un scrub/resilver en curso tiene prioridad en la representación unificada). `bytes_done`/`bytes_total` son mejor esfuerzo (`scan_stats.examined/to_examine` en `--json`; `scanned`/`issued`/`trimmed` en texto). Cadencia = tick del colector (~30 s): la barra de progreso de la UI salta en cada tick (aceptable, documentado).
+  - `topo` describe SOLO los vdevs de datos. Los auxiliares (`log`, `cache`, `spare`, `special`, `dedup`) aparecen en `vdevs[].role` pero no cuentan para la topología: un SLOG en espejo no da redundancia a los datos. `draid*` se reporta para pools dRAID importados; la app no sabe crearlos.
   - `autotrim` — propiedad autotrim del pool (TRIM continuo en SSD). `checkpoint` — el pool tiene un checkpoint activo.
 - `POST /api/pools` `{name, topo:"stripe"|"mirror"|"raidz1"|"raidz2"|"raidz3", disks:[…], confirm}` → 202 (job). `confirm` = nombre del pool.
 - `POST /api/pools/import` `{name?}` → lista importables si sin name; con name importa.

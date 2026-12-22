@@ -219,7 +219,11 @@ export interface Overview {
 }
 
 export type PoolStatus = 'ONLINE' | 'DEGRADED' | 'FAULTED';
+// Topo — topologías que el asistente sabe CREAR (POST /api/pools).
 export type Topo = 'stripe' | 'mirror' | 'raidz1' | 'raidz2' | 'raidz3';
+// PoolTopo — topologías que el backend puede REPORTAR en Pool.topo. dRAID se
+// puede importar y monitorizar aunque la app no sepa crearlo.
+export type PoolTopo = Topo | 'draid1' | 'draid2' | 'draid3';
 export interface ScrubInfo {
   state: 'none' | 'running' | 'done';
   kind?: 'scrub' | 'resilver' | 'trim' | 'expand' | '';

@@ -677,10 +677,14 @@ type zpoolStatusJSON struct {
 }
 
 type jsonVdev struct {
-	Name     string              `json:"name"`
-	VdevType string              `json:"vdev_type"`
-	State    string              `json:"state"`
-	Vdevs    map[string]jsonVdev `json:"vdevs"`
+	Name     string `json:"name"`
+	VdevType string `json:"vdev_type"`
+	State    string `json:"state"`
+	// Class — rol de asignación del vdev ("log" | "l2cache" | "spare" |
+	// "special" | "dedup" | "hole"). Es lo ÚNICO que identifica un SLOG o un
+	// vdev special: su vdev_type es 'disk' o 'mirror' como el de los datos.
+	Class string              `json:"class"`
+	Vdevs map[string]jsonVdev `json:"vdevs"`
 }
 
 // flexInt tolera números JSON como número o string ("0").
@@ -729,7 +733,7 @@ func (c *ZpoolCollector) parseStatusJSON(out []byte, p *model.Pool) bool {
 	roles := map[string]bool{}
 	p.RaidzVdevs = nil
 	for _, root := range pj.Vdevs {
-		c.walkVdev(root, "stripe", p, roles, false)
+		c.walkVdev(root, "stripe", p, roles, false, false)
 	}
 	p.Topo = topoFromRoles(roles)
 	p.Checkpoint = pj.CheckpointStats != nil && pj.CheckpointStats.State == "EXISTS"
@@ -815,11 +819,19 @@ func parseHumanSize(s string) (uint64, bool) {
 }
 
 // walkVdev recorre el árbol JSON de vdevs recogiendo discos hoja y roles.
+// 'aux' marca que venimos de un subárbol auxiliar (class log/l2cache/spare/
+// special/dedup): sus discos se listan, pero no cuentan para la topología.
 // Los hijos de un contenedor 'replacing-N' se marcan Replacing: son la pareja
 // viejo+nuevo de una sustitución en curso (el viejo desaparece al terminar).
-func (c *ZpoolCollector) walkVdev(v jsonVdev, role string, p *model.Pool, roles map[string]bool, replacing bool) {
-	t := vdevRole(v.Name, v.VdevType)
-	if t != "" {
+func (c *ZpoolCollector) walkVdev(v jsonVdev, role string, p *model.Pool, roles map[string]bool, replacing, aux bool) {
+	// Un vdev con 'class' es auxiliar (SLOG, L2ARC, spare, special, dedup):
+	// se lista con su rol, pero queda FUERA de la topología de datos. Sin
+	// esto un SLOG en espejo hacía que un pool stripe se reportase 'mirror'.
+	if ar := auxRole(v.Class); ar != "" {
+		aux = true
+		role = ar
+	}
+	if t := vdevRole(v.Name, v.VdevType); t != "" && !aux {
 		role = t
 		roles[t] = true
 		// Contenedor raidz ('raidz2-0'): objetivo de RAID-Z expansion.
@@ -849,35 +861,123 @@ func (c *ZpoolCollector) walkVdev(v jsonVdev, role string, p *model.Pool, roles 
 	sort.Strings(names)
 	for _, n := range names {
 		child := v.Vdevs[n]
-		c.walkVdev(child, role, p, roles, replacing)
+		c.walkVdev(child, role, p, roles, replacing, aux)
 	}
 }
 
-// vdevRole clasifica un vdev contenedor por nombre/tipo.
+// --- Clasificación de vdevs ---
+//
+// OpenZFS expone tres piezas y cada una sirve para una cosa distinta
+// (include/sys/fs/zfs.h, cmd/zpool/zpool_main.c):
+//
+//   - vdev_type: el tipo canónico (VDEV_TYPE_*): root, mirror, anymirror,
+//     raidz, draid, replacing, spare, dspare, disk, file, log, l2cache,
+//     missing, hole, indirect. El nivel de paridad NO viene aquí: un raidz2
+//     se reporta como "raidz" a secas.
+//   - class: el rol de asignación (log, l2cache, spare, special, dedup,
+//     hole). Es lo único que identifica un SLOG o un vdev special.
+//   - name: lo que imprime zpool_vdev_name() con VDEV_NAME_TYPE_ID
+//     ('mirror-0', 'raidz2-0', 'draid2:4d:6c:1s-0'); de ahí sale la paridad.
+//
+// Clasificar con strings.Contains sobre nombre+tipo (como se hacía antes)
+// mezclaba las tres cosas y era inseguro en ambos sentidos: una etiqueta de
+// partición como 'mirror-de-fotos' inyectaba redundancia inexistente, y dRAID
+// no encajaba en ninguna rama.
+
+var (
+	// reRaidzName — contenedor raidz ('raidz2-0'), objetivo de expansión.
+	reRaidzName = regexp.MustCompile(`^raidz[123]-\d+$`)
+	// reParity — nivel de paridad al principio de un nombre o tipo.
+	reParity = regexp.MustCompile(`^(raidz|draid)([123])`)
+	// reContainerName — nombre de vdev CONTENEDOR. Anclado a propósito: sin
+	// vdev_type (fallback de texto) es lo único que separa un contenedor de
+	// un disco cuya etiqueta contenga 'mirror', 'raidz' o 'spare'.
+	reContainerName = regexp.MustCompile(`^(anymirror|mirror|raidz[123]?|draid[123]?(:\d+[dcs])*|spare|replacing)(-\d+)?$`)
+)
+
+// parityLevel — nivel de paridad de un contenedor raidz/draid. OpenZFS pone
+// el tipo sin nivel ('raidz') y el nivel en el nombre ('raidz2-0'), pero se
+// acepta también el nivel en el tipo por tolerancia con otras salidas. Sin
+// nivel legible se asume 1: es la suposición conservadora y sigue siendo
+// redundancia, que es lo que importa para no dar consejos peligrosos.
+func parityLevel(kind, vtype, name string) string {
+	for _, s := range []string{vtype, name} {
+		if m := reParity.FindStringSubmatch(s); m != nil && m[1] == kind {
+			return kind + m[2]
+		}
+	}
+	return kind + "1"
+}
+
+// vdevRole clasifica un vdev CONTENEDOR por su tipo canónico. Devuelve "" para
+// las hojas (disk, file) y para los contenedores que no aportan topología
+// (root, replacing, missing, hole, indirect).
 func vdevRole(name, vtype string) string {
-	s := name + " " + vtype
-	switch {
-	case strings.Contains(s, "raidz3"):
-		return "raidz3"
-	case strings.Contains(s, "raidz2"):
-		return "raidz2"
-	case strings.Contains(s, "raidz"):
-		return "raidz1"
-	case strings.Contains(s, "mirror"):
+	switch vtype {
+	case "mirror", "anymirror":
 		return "mirror"
-	case strings.Contains(s, "spare"):
+	case "raidz", "raidz1", "raidz2", "raidz3":
+		return parityLevel("raidz", vtype, name)
+	case "draid", "draid1", "draid2", "draid3":
+		return parityLevel("draid", vtype, name)
+	case "spare", "dspare":
 		return "spare"
-	case strings.Contains(s, "log"):
+	case "log":
 		return "log"
-	case strings.Contains(s, "cache"):
+	case "l2cache":
 		return "cache"
+	case "":
+		// Fallback de texto: no hay vdev_type, solo el nombre de la columna
+		// NAME. Se exige forma de contenedor antes de clasificar.
+		if !reContainerName.MatchString(name) {
+			return ""
+		}
+		return roleFromContainerName(name)
 	}
 	return ""
 }
 
-// topoFromRoles — la topología del pool = el rol de datos "más fuerte".
+// roleFromContainerName — rol a partir de un nombre YA validado como
+// contenedor por reContainerName.
+func roleFromContainerName(name string) string {
+	switch {
+	case strings.HasPrefix(name, "raidz"):
+		return parityLevel("raidz", "", name)
+	case strings.HasPrefix(name, "draid"):
+		return parityLevel("draid", "", name)
+	case strings.HasPrefix(name, "mirror"), strings.HasPrefix(name, "anymirror"):
+		return "mirror"
+	case strings.HasPrefix(name, "spare"):
+		return "spare"
+	}
+	return ""
+}
+
+// auxRole — rol de un vdev auxiliar según su 'class'. Un vdev auxiliar NO
+// forma parte de la topología de datos: un SLOG en espejo no da ninguna
+// redundancia a los datos del pool.
+func auxRole(class string) string {
+	switch class {
+	case "log":
+		return "log"
+	case "l2cache":
+		return "cache"
+	case "spare":
+		return "spare"
+	case "special":
+		return "special"
+	case "dedup":
+		return "dedup"
+	case "hole":
+		return "hole"
+	}
+	return ""
+}
+
+// topoFromRoles — la topología del pool = el rol de DATOS "más fuerte".
+// Los roles auxiliares nunca entran en este mapa.
 func topoFromRoles(roles map[string]bool) string {
-	for _, t := range []string{"raidz3", "raidz2", "raidz1", "mirror"} {
+	for _, t := range []string{"raidz3", "draid3", "raidz2", "draid2", "raidz1", "draid1", "mirror"} {
 		if roles[t] {
 			return t
 		}
@@ -894,9 +994,6 @@ func parseZfsTime(s string) time.Time {
 }
 
 // --- Fallback texto (OpenZFS <2.2, sin --json). Mejor esfuerzo documentado. ---
-
-// reRaidzName — nombre de vdev contenedor raidz ('raidz2-0').
-var reRaidzName = regexp.MustCompile(`^raidz[123]-\d+$`)
 
 var (
 	vdevLineRe  = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+\d+`)
