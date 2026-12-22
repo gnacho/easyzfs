@@ -144,10 +144,15 @@ terminadas se conservan 1 h (TTL). Cada cambio de estado publica
 ## Replicación ZFS send/recv (lote C; `internal/replication`)
 Copia incremental de datasets, local o vía SSH. Tabla propia
 `replication_jobs` (migración v12). Modelo: cada ejecución crea un snapshot
-`ezrepl-YYYYMMDD-HHMMSS` en el origen; la primera vez envía completo y las
-siguientes `zfs send -i <origen>#ezrepl-last`; tras el éxito el bookmark
-`ezrepl-last` pasa al snapshot nuevo y se podan los snapshots `ezrepl-*`
-(se conservan los 2 últimos). Si el incremental falla (divergencia): con
+`ezrepl-YYYYMMDD-HHMMSS-j<id>` en el origen; la primera vez envía completo y
+las siguientes `zfs send -i <origen>#ezrepl-last-j<id>`; tras el éxito el
+bookmark `ezrepl-last-j<id>` pasa al snapshot nuevo y se podan los snapshots
+`ezrepl-*` (se conservan los 2 últimos). Los nombres llevan el id del job
+porque dos jobs pueden replicar el mismo origen a destinos distintos: con un
+nombre por origen cada uno repuntaba la base del incremental del otro y el
+destino lo rechazaba (#227). Los jobs anteriores a ese cambio siguen aceptando
+el bookmark heredado `ezrepl-last` como base mientras no exista el suyo.
+Si el incremental falla (divergencia): con
 `force_full` se destruye el destino y se reintenta completo UNA vez; sin él,
 `last_error` lo explica y no se toca el destino. La ejecución va por el runner
 longops (`type:"replication"`, pipeline `bash -c 'set -o pipefail; zfs send -v

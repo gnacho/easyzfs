@@ -99,31 +99,106 @@ func fakeBin(t *testing.T) (logFile, stateDir string) {
 	dir := t.TempDir()
 	stateDir = t.TempDir()
 	logFile = filepath.Join(stateDir, "calls.log")
+	// El zfs falso modela el estado que importa: un snapshot no se puede crear
+	// dos veces, un bookmark recuerda de qué snapshot salió, y el destino
+	// aplica la regla de zfs-receive(8) — "its most recent snapshot must match
+	// the incremental stream's source" —, que es la que convierte un nombre
+	// compartido entre jobs en un fallo real y no solo en un log raro (#227).
+	// $FAKE_STATE/bookmarks: '<src>#<nombre> <src>@<snapshot>'
+	// $FAKE_STATE/dest_<destino>: último snapshot recibido ahí.
 	zfs := `#!/bin/bash
 echo "zfs $*" >> "$FAKE_LOG"
 cmd="$1"; shift
+bmfile="$FAKE_STATE/bookmarks"
+deststate() { echo "$FAKE_STATE/dest_${1//\//_}"; }
 case "$cmd" in
   snapshot)
+    if grep -qx "$1" "$FAKE_STATE/snaps" 2>/dev/null; then
+      echo "cannot create snapshot '$1': dataset already exists" >&2
+      exit 1
+    fi
     echo "$1" >> "$FAKE_STATE/snaps" ;;
-  send)
-    if [[ "$*" == *" -i "* && -f "$FAKE_STATE/fail_incr" ]]; then
-      echo "cannot open 'tank/a#ezrepl-last': bookmark does not exist" >&2
-      exit 1
-    fi
-    if [[ "$*" != *" -i "* && -f "$FAKE_STATE/fail_full" ]]; then
-      echo "broken pipe" >&2
-      exit 1
-    fi
-    echo "datos-del-send" ;;
-  recv)
-    cat > /dev/null ;;
   bookmark)
-    echo "$2" >> "$FAKE_STATE/bookmarks" ;;
+    if grep -q "^$2 " "$bmfile" 2>/dev/null; then
+      echo "cannot create bookmark '$2': bookmark exists" >&2
+      exit 1
+    fi
+    echo "$2 $1" >> "$bmfile" ;;
+  send)
+    base=""; snap=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -i) base="$2"; shift 2 ;;
+        -v|-w) shift ;;
+        *) snap="$1"; shift ;;
+      esac
+    done
+    if [[ -n "$base" ]]; then
+      if [[ -f "$FAKE_STATE/fail_incr" ]]; then
+        echo "cannot open '$base': bookmark does not exist" >&2
+        exit 1
+      fi
+      from=$(grep "^$base " "$bmfile" 2>/dev/null | tail -1 | cut -d' ' -f2)
+      if [[ -z "$from" ]]; then
+        echo "cannot open '$base': bookmark does not exist" >&2
+        exit 1
+      fi
+      echo "INCR $from $snap"
+    else
+      if [[ -f "$FAKE_STATE/fail_full" ]]; then
+        echo "broken pipe" >&2
+        exit 1
+      fi
+      echo "FULL $snap"
+    fi ;;
+  recv)
+    if [[ "$1" == "-s" ]]; then shift; fi
+    dest="$1"; f=$(deststate "$dest")
+    read -r kind a b
+    cur=$(cat "$f" 2>/dev/null)
+    case "$kind" in
+      FULL)
+        if [[ -n "$cur" ]]; then
+          echo "cannot receive new filesystem stream: destination '$dest' exists" >&2
+          exit 1
+        fi
+        echo "$a" > "$f" ;;
+      INCR)
+        if [[ "$cur" != "$a" ]]; then
+          echo "cannot receive incremental stream: most recent snapshot of $dest does not match incremental source ($cur vs $a)" >&2
+          exit 1
+        fi
+        echo "$b" > "$f" ;;
+      *)
+        echo "invalid stream" >&2
+        exit 1 ;;
+    esac ;;
   destroy)
     if [[ "$1" == "-r" ]]; then shift; fi
-    sed -i "\|^$1\$|d" "$FAKE_STATE/snaps" 2>/dev/null ;;
+    sed -i "\|^$1\$|d" "$FAKE_STATE/snaps" 2>/dev/null
+    sed -i "\|^$1 |d" "$bmfile" 2>/dev/null
+    rm -f "$(deststate "$1")" ;;
   list)
-    cat "$FAKE_STATE/snaps" 2>/dev/null ;;
+    types="filesystem,volume"; name=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -t) types="$2"; shift 2 ;;
+        -o) shift 2 ;;
+        -H|-p) shift ;;
+        *) name="$1"; shift ;;
+      esac
+    done
+    if [[ -f "$FAKE_STATE/fail_list" ]]; then
+      echo "cannot open '$name': dataset does not exist" >&2
+      exit 1
+    fi
+    if [[ "$types" == *bookmark* ]]; then
+      echo "$name"
+      grep "^$name#" "$bmfile" 2>/dev/null | cut -d' ' -f1
+    fi
+    if [[ "$types" == *snapshot* ]]; then
+      cat "$FAKE_STATE/snaps" 2>/dev/null
+    fi ;;
 esac
 exit 0
 `
@@ -172,7 +247,7 @@ func readLog(t *testing.T, f string) string {
 }
 
 func localJob() *Job {
-	return &Job{Source: "tank/a", DestType: "local", DestDataset: "bak/a", Schedule: "daily@03:00"}
+	return &Job{ID: 1, Source: "tank/a", DestType: "local", DestDataset: "bak/a", Schedule: "daily@03:00"}
 }
 
 func TestRunFirstFullThenIncremental(t *testing.T) {
@@ -200,7 +275,7 @@ func TestRunFirstFullThenIncremental(t *testing.T) {
 		t.Fatalf("bookmark no registrado: %q / %q", bm, j.LastBookmark)
 	}
 
-	// 2ª y 3ª: incremental con -i <src>#ezrepl-last; prune conserva solo 2.
+	// 2ª y 3ª: incremental con -i <src>#ezrepl-last-j<id>; prune conserva 2.
 	// (los nombres de snapshot llevan timestamp al segundo: espaciar las runs)
 	time.Sleep(1100 * time.Millisecond)
 	if err := r.run(ctx, j); err != nil {
@@ -211,7 +286,7 @@ func TestRunFirstFullThenIncremental(t *testing.T) {
 		t.Fatalf("run 3: %v", err)
 	}
 	logAll := readLog(t, logFile)
-	if !strings.Contains(logAll, "send -v -i tank/a#ezrepl-last tank/a@ezrepl-") {
+	if !strings.Contains(logAll, "send -v -i tank/a#ezrepl-last-j1 tank/a@ezrepl-") {
 		t.Errorf("falta send incremental con bookmark:\n%s", logAll)
 	}
 	snaps := strings.Fields(readLog(t, filepath.Join(stateDir, "snaps")))
@@ -220,6 +295,137 @@ func TestRunFirstFullThenIncremental(t *testing.T) {
 	}
 	if !strings.Contains(logAll, "zfs destroy tank/a@ezrepl-") {
 		t.Errorf("prune no destruyó snapshots viejos:\n%s", logAll)
+	}
+}
+
+// Dos jobs del MISMO origen a destinos distintos (el 3-2-1 de toda la vida:
+// una copia en el NAS y otra fuera) no deben pisarse. Con el nombre compartido
+// 'ezrepl-last' cada job repuntaba la base del otro y el segundo incremental
+// moría en el destino, que es lo que force_full convierte en 'zfs destroy -r'.
+func TestTwoJobsSameSourceStayIndependent(t *testing.T) {
+	logFile, stateDir := fakeBin(t)
+	r := newTestRunner(t)
+	ctx := context.Background()
+	j1 := &Job{ID: 1, Source: "tank/a", DestType: "local", DestDataset: "bak/uno", Schedule: "daily@03:00"}
+	j2 := &Job{ID: 2, Source: "tank/a", DestType: "local", DestDataset: "bak/dos", Schedule: "daily@03:00"}
+
+	// Envíos completos iniciales, los dos dentro del mismo segundo a posta:
+	// el nombre del snapshot tiene que distinguirlos por sí solo.
+	if err := r.run(ctx, j1); err != nil {
+		t.Fatalf("job1 completo: %v", err)
+	}
+	if err := r.run(ctx, j2); err != nil {
+		t.Fatalf("job2 completo: %v", err)
+	}
+	time.Sleep(1100 * time.Millisecond) // el mismo job no puede repetir segundo
+	if err := r.run(ctx, j1); err != nil {
+		t.Fatalf("job1 incremental: %v", err)
+	}
+	if err := r.run(ctx, j2); err != nil {
+		t.Fatalf("job2 incremental: %v", err)
+	}
+
+	logAll := readLog(t, logFile)
+	for _, want := range []string{
+		"send -v -i tank/a#ezrepl-last-j1 ",
+		"send -v -i tank/a#ezrepl-last-j2 ",
+	} {
+		if !strings.Contains(logAll, want) {
+			t.Errorf("falta %q; cada job debe usar SU bookmark:\n%s", want, logAll)
+		}
+	}
+	// Cada destino acabó en el snapshot de su propio job.
+	uno := strings.TrimSpace(readLog(t, filepath.Join(stateDir, "dest_bak_uno")))
+	dos := strings.TrimSpace(readLog(t, filepath.Join(stateDir, "dest_bak_dos")))
+	if !strings.HasSuffix(uno, "-j1") {
+		t.Errorf("bak/uno recibió %q, debería acabar en -j1", uno)
+	}
+	if !strings.HasSuffix(dos, "-j2") {
+		t.Errorf("bak/dos recibió %q, debería acabar en -j2", dos)
+	}
+}
+
+// Dos jobs vencidos en el mismo tick piden el snapshot a la vez: con el
+// timestamp al segundo como único identificador, los dos pedían el MISMO
+// nombre y uno moría con "dataset already exists" en cada ejecución.
+func TestConcurrentJobsGetDistinctSnapshotNames(t *testing.T) {
+	logFile, _ := fakeBin(t)
+	r := newTestRunner(t)
+	j1 := &Job{ID: 1, Source: "tank/a", DestType: "local", DestDataset: "bak/uno", Schedule: "daily@03:00"}
+	j2 := &Job{ID: 2, Source: "tank/a", DestType: "local", DestDataset: "bak/dos", Schedule: "daily@03:00"}
+	errs := make(chan error, 2)
+	go func() { errs <- r.run(context.Background(), j1) }()
+	go func() { errs <- r.run(context.Background(), j2) }()
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Errorf("ejecución simultánea: %v", err)
+		}
+	}
+	var names []string
+	for _, l := range strings.Split(readLog(t, logFile), "\n") {
+		if strings.HasPrefix(l, "zfs snapshot ") {
+			names = append(names, strings.TrimPrefix(l, "zfs snapshot "))
+		}
+	}
+	if len(names) != 2 {
+		t.Fatalf("esperaba 2 snapshots, hay %v", names)
+	}
+	if names[0] == names[1] {
+		t.Errorf("los dos jobs pidieron el mismo nombre %q", names[0])
+	}
+}
+
+// Un job creado antes de los bookmarks por job tiene el suyo con el nombre
+// heredado. La primera ejecución tras actualizar debe usarlo como base: si no,
+// el incremental falla por "bookmark does not exist" y en un job con
+// force_full la actualización se lleva por delante el destino.
+func TestLegacyBookmarkBridgesFirstIncremental(t *testing.T) {
+	logFile, stateDir := fakeBin(t)
+	r := newTestRunner(t)
+	old := "tank/a@ezrepl-20261220-030001"
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(stateDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("snaps", old+"\n")
+	write("bookmarks", "tank/a#ezrepl-last "+old+"\n")
+	write("dest_bak_a", old+"\n")
+
+	j := localJob()
+	j.LastBookmark = "ezrepl-20261220-030001"
+	if err := r.run(context.Background(), j); err != nil {
+		t.Fatalf("primera ejecución tras actualizar: %v", err)
+	}
+	logAll := readLog(t, logFile)
+	if !strings.Contains(logAll, "send -v -i tank/a#ezrepl-last tank/a@ezrepl-") {
+		t.Errorf("el incremental debía partir del bookmark heredado:\n%s", logAll)
+	}
+	bms := readLog(t, filepath.Join(stateDir, "bookmarks"))
+	if !strings.Contains(bms, "tank/a#ezrepl-last-j1 ") {
+		t.Errorf("tras la ejecución debería existir el bookmark del job:\n%s", bms)
+	}
+}
+
+// Un fallo de 'zfs list' NO es "no hay bookmark": si se confunden, el job con
+// force_full se va al camino de divergencia y destruye el destino. Debe fallar
+// antes de crear nada.
+func TestIncrementalBaseListFailureAbortsBeforeSnapshot(t *testing.T) {
+	logFile, stateDir := fakeBin(t)
+	if err := os.WriteFile(filepath.Join(stateDir, "fail_list"), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestRunner(t)
+	j := localJob()
+	j.LastBookmark = "ezrepl-20261220-030001"
+	j.ForceFull = true
+	err := r.run(context.Background(), j)
+	if err == nil || !strings.Contains(err.Error(), "listar bookmarks") {
+		t.Fatalf("esperaba error de listado, da: %v", err)
+	}
+	logAll := readLog(t, logFile)
+	if strings.Contains(logAll, "zfs snapshot ") || strings.Contains(logAll, "destroy -r") {
+		t.Errorf("no debía tocar nada:\n%s", logAll)
 	}
 }
 
