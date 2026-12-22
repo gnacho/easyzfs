@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"easyzfs/internal/hub"
+	"easyzfs/internal/model"
 )
 
 const sensorsInterval = 30 * time.Second
@@ -54,16 +55,23 @@ func (c *SensorsCollector) Run(ctx context.Context) {
 	}
 }
 
-// Temp devuelve la temperatura conocida de un dev (por nombre base o parcial).
+// Temp devuelve la temperatura conocida de un dev, aceptando el nombre de una
+// partición ('sdb1') cuando el sensor es el del disco entero ('sdb').
+//
+// Antes caía a una coincidencia por PREFIJO en los dos sentidos, que pasado
+// sdz devolvía la temperatura de otro disco: HasPrefix("sdaa", "sda") es
+// cierto, así que un disco sin sensor propio heredaba el de su vecino, pisaba
+// la lectura correcta de smartctl y alimentaba la alerta disk_temp con el
+// número equivocado (#248). Un JBOD con más de 26 discos es justo el hardware
+// de esta aplicación.
 func (c *SensorsCollector) Temp(dev string) (float64, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if t, ok := c.temps[dev]; ok {
 		return t, true
 	}
-	// los vdevs pueden venir como 'sdb1' y el sensor como 'sdb'
-	for k, t := range c.temps {
-		if strings.HasPrefix(dev, k) || strings.HasPrefix(k, dev) {
+	if base := model.StripPart(dev); base != dev {
+		if t, ok := c.temps[base]; ok {
 			return t, true
 		}
 	}
