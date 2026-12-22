@@ -189,26 +189,7 @@ func (s *Server) capabilities() model.Capabilities {
 
 func (s *Server) poolsWithTemps() []model.Pool {
 	pools := s.pools.Pools()
-	temps := map[string]float64{}
-	for _, d := range s.disks.Disks() {
-		if d.TempC != nil {
-			temps[d.Dev] = *d.TempC
-			if d.ByID != "" {
-				temps[d.ByID] = *d.TempC
-			}
-		}
-	}
-	for i := range pools {
-		for j := range pools[i].Vdevs {
-			key := vdevKey(pools[i].Vdevs[j].Path)
-			if key == "" {
-				key = vdevKey(pools[i].Vdevs[j].Dev)
-			}
-			if t, ok := temps[key]; ok {
-				pools[i].Vdevs[j].TempC = t
-			}
-		}
-	}
+	model.AttachVdevTemps(pools, s.disks.Disks())
 	return pools
 }
 
@@ -471,44 +452,10 @@ func (s *Server) toolAlerts(ctx context.Context, req mcp.CallToolRequest) (any, 
 
 // vdevKey reduce un nombre o ruta de vdev a la clave para cruzar con discos.
 // Espejo de httpapi.vdevKey: el MCP no importa httpapi para no acoplar paquetes.
-func vdevKey(v string) string {
-	v = strings.TrimPrefix(v, "/dev/")
-	v = strings.TrimPrefix(v, "disk/by-id/")
-	return stripPart(v)
-}
+func vdevKey(v string) string { return model.VdevKey(v) }
 
-// stripPart quita el sufijo de particion: sdb1 -> sdb, nvme0n1p2 -> nvme0n1.
-func stripPart(dev string) string {
-	if i := strings.LastIndex(dev, "p"); i > 0 && allDigits(dev[i+1:]) && !allDigits(dev[:i]) {
-		return dev[:i]
-	}
-	for _, pre := range []string{"xvd", "sd", "vd", "hd"} {
-		if strings.HasPrefix(dev, pre) {
-			rest := dev[len(pre):]
-			j := len(rest)
-			for j > 0 && rest[j-1] >= '0' && rest[j-1] <= '9' {
-				j--
-			}
-			if j < len(rest) && j > 0 {
-				return pre + rest[:j]
-			}
-			return dev
-		}
-	}
-	return dev
-}
+func stripPart(dev string) string { return model.StripPart(dev) }
 
-func allDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
 
 // poolForDisk cruza un disco con los vdevs conocidos. Espejo del helper de
 // httpapi, necesario aqui porque list_disks no debe ejecutar lsblk ni depender

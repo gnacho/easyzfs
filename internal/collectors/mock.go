@@ -127,9 +127,7 @@ func (m *Mock) tick(now time.Time) {
 func (m *Mock) Pools() []model.Pool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]model.Pool, len(m.pools))
-	copy(out, m.pools)
-	return out
+	return model.ClonePools(m.pools)
 }
 
 // Datasets implementa PoolProvider.
