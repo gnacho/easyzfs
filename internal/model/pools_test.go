@@ -107,8 +107,13 @@ func TestVdevKey(t *testing.T) {
 		"sdb1":                      "sdb",
 		"/dev/nvme0n1p2":            "nvme0n1",
 		"/dev/disk/by-id/ata-WDC_X": "ata-WDC_X",
-		// Ojo: el sufijo -partN de los nombres by-id NO se quita. Se fija el
-		// comportamiento actual, no se afirma que sea el correcto.
+		// El sufijo -partN de un nombre by-id NO se quita, y da igual: el
+		// único productor de estas cadenas es resolveVdevPaths, que llama a
+		// resolveDevPath, que hace EvalSymlinks y devuelve el target del
+		// kernel ("/dev/sda1"), nunca el symlink by-id. Comprobado contra un
+		// pool real con vdevs mixtos: `wwn-…-part1` llega aquí como
+		// "/dev/sda1" y sí casa con el disco. El caso by-id solo se da si
+		// alguien llama a VdevKey con el Dev crudo.
 		"disk/by-id/ata-WDC_X-part1": "ata-WDC_X-part1",
 		"":                           "",
 	} {
