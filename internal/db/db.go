@@ -257,10 +257,26 @@ func SizeBytes(path string) int64 {
 	return total
 }
 
+// Las columnas de tiempo (series.ts, alerts.ts, job_history.ts,
+// sessions.expires_at…) se guardan en RFC3339 ("2006-01-02T15:04:05Z"), así que
+// los límites de las comparaciones deben generarse en ESE formato. Con
+// datetime(), que devuelve "2006-01-02 15:04:05", el byte 11 ('T' 0x54 frente a
+// ' ' 0x20) decide cualquier comparación entre dos instantes del MISMO día
+// natural, y la ventana se desplaza un día entero (#217). strftime deja el
+// índice (source, ts) utilizable, a diferencia de convertir la columna fila a
+// fila. Cuidado con el DEFAULT (datetime('now')) de series.ts: solo saldría si
+// alguien insertara sin ts, y generaría el formato equivocado; todos los
+// insertores pasan el valor explícito en RFC3339 desde el commit inicial.
+const (
+	tsFormat = "'%Y-%m-%dT%H:%M:%SZ'"
+	tsNow    = "strftime(" + tsFormat + ", 'now')"
+	tsCutoff = "strftime(" + tsFormat + ", 'now', '-' || ? || ' days')"
+)
+
 // PurgeSeries borra series más viejas que retentionDays.
 func PurgeSeries(ctx context.Context, d *sql.DB, retentionDays int) (int64, error) {
 	res, err := d.ExecContext(ctx,
-		"DELETE FROM series WHERE ts < datetime('now', '-' || ? || ' days')", retentionDays)
+		"DELETE FROM series WHERE ts < "+tsCutoff, retentionDays)
 	if err != nil {
 		return 0, err
 	}
@@ -277,7 +293,7 @@ func PurgeSeries(ctx context.Context, d *sql.DB, retentionDays int) (int64, erro
 // las crudas seguían sin borrar y la siguiente pasada las volvía a agregar
 // sobre el rollup ya hecho, duplicando count/avg/min/max para siempre.
 func RollupSeriesToDaily(ctx context.Context, d *sql.DB, retentionDays int) (int64, error) {
-	cutoff := "datetime('now', '-' || " + strconv.Itoa(retentionDays) + " || ' days')"
+	cutoff := "strftime(" + tsFormat + ", 'now', '-' || " + strconv.Itoa(retentionDays) + " || ' days')"
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -326,21 +342,21 @@ func PurgeSeriesDaily(ctx context.Context, d *sql.DB, days int) (int64, error) {
 
 // PurgeSessions borra sesiones expiradas.
 func PurgeSessions(ctx context.Context, d *sql.DB) error {
-	_, err := d.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at < datetime('now')")
+	_, err := d.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at < "+tsNow)
 	return err
 }
 
 // PurgeAlerts borra alertas reconocidas más viejas que days días.
 func PurgeAlerts(ctx context.Context, d *sql.DB, days int) error {
 	_, err := d.ExecContext(ctx,
-		"DELETE FROM alerts WHERE acked_at IS NOT NULL AND ts < datetime('now', '-' || ? || ' days')", days)
+		"DELETE FROM alerts WHERE acked_at IS NOT NULL AND ts < "+tsCutoff, days)
 	return err
 }
 
 // PurgeJobHistory borra historial de jobs más viejo que days días.
 func PurgeJobHistory(ctx context.Context, d *sql.DB, days int) error {
 	_, err := d.ExecContext(ctx,
-		"DELETE FROM job_history WHERE ts < datetime('now', '-' || ? || ' days')", days)
+		"DELETE FROM job_history WHERE ts < "+tsCutoff, days)
 	return err
 }
 

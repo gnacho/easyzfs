@@ -137,7 +137,11 @@ func (s *Store) Delete(ctx context.Context, name string) error {
 func (s *Store) List(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.user, u.role, u.language, u.display_name, u.email, u.avatar, u.last_login,
-		       (SELECT COUNT(*) FROM sessions se WHERE se.user=u.user AND se.expires_at > datetime('now'))
+		       -- expires_at es RFC3339: el límite se genera igual, porque con
+		       -- datetime() una sesión caducada hoy seguiría contando (#217).
+		       (SELECT COUNT(*) FROM sessions se
+		         WHERE se.user=u.user
+		           AND se.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 		FROM users u ORDER BY u.user`)
 	if err != nil {
 		return nil, err
