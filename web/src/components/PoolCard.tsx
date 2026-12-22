@@ -1,6 +1,6 @@
 // Tarjeta de pool compartida entre Panel y Pools (réplica del mockup)
 import { getProvider } from '../data';
-import type { Disk, Pool, Topo } from '../data/types';
+import type { Disk, Pool, PoolTopo } from '../data/types';
 import { errorMessage, useApp } from '../ui/store';
 import { t } from '../ui/i18n';
 import { fmtBytes, fmtBytesPair, fmtPct, fmtRatio, timeAgo } from '../ui/format';
@@ -12,20 +12,28 @@ import { useModal } from './Modal';
 import { useEffect, useState } from 'react';
 
 // topoTipKey — clave i18n que explica la topología (ayuda contextual U4).
-const topoTipKey = (topo: Topo) => {
+// Exhaustivo A PROPÓSITO, sin 'default': caer en topo_stripe significaba
+// decirle al usuario "sin redundancia" sobre un pool que sí la tiene. Una
+// topología nueva debe romper la compilación aquí, no mentir en la burbuja.
+const topoTipKey = (topo: PoolTopo) => {
   switch (topo) {
     case 'mirror': return 'topo_mirror';
     case 'raidz1': return 'topo_raidz1';
     case 'raidz2': return 'topo_raidz2';
-    default: return 'topo_stripe';
+    case 'raidz3': return 'topo_raidz3';
+    case 'draid1':
+    case 'draid2':
+    case 'draid3': return 'topo_draid';
+    case 'stripe': return 'topo_stripe';
   }
 };
 
 // topoBase — topología base de la cadena descriptiva de pool.topo
-// ("raidz2 (4×1,86 TB NVMe)" → "raidz2").
-const topoBase = (s: string): Topo | null => {
-  const m = s.match(/^(mirror|raidz1|raidz2|stripe)/);
-  return m ? (m[1] as Topo) : null;
+// ("raidz2 (4×1,86 TB NVMe)" → "raidz2"). Si no se reconoce devuelve null y
+// no se muestra burbuja, que es preferible a mostrar la explicación errónea.
+const topoBase = (s: string): PoolTopo | null => {
+  const m = s.match(/^(mirror|raidz[123]|draid[123]|stripe)/);
+  return m ? (m[1] as PoolTopo) : null;
 };
 
 // TopoHelp — burbuja que explica la topología del pool según la base de la

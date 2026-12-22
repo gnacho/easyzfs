@@ -34,7 +34,9 @@ type Vdev struct {
 type Pool struct {
 	Name       string    `json:"name"`
 	Status     string    `json:"status"` // "ONLINE" | "DEGRADED" | "FAULTED"
-	Topo       string    `json:"topo"`   // "stripe" | "mirror" | "raidz1" | "raidz2" | "raidz3"
+	// Topo — topología de los vdevs de DATOS; los auxiliares (log, cache,
+	// spare, special, dedup) no cuentan: un SLOG en espejo no da redundancia.
+	Topo       string    `json:"topo"`   // "stripe" | "mirror" | "raidz1".."raidz3" | "draid1".."draid3"
 	UsedBytes  uint64    `json:"used_bytes"`
 	TotalBytes uint64    `json:"total_bytes"`
 	FragPct    float64   `json:"frag_pct"`

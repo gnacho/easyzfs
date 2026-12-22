@@ -30,12 +30,16 @@ function todayStamp(): string {
 }
 
 // topoTipKey — clave i18n que explica la topología (ayuda contextual U4).
+// Exhaustivo sin 'default': si se añade una topología al asistente, el
+// compilador obliga a escribir su explicación en vez de soltar la de stripe
+// ("sin redundancia") sobre una topología redundante.
 const topoTipKey = (topo: Topo) => {
   switch (topo) {
     case 'mirror': return 'topo_mirror';
     case 'raidz1': return 'topo_raidz1';
     case 'raidz2': return 'topo_raidz2';
-    default: return 'topo_stripe';
+    case 'raidz3': return 'topo_raidz3';
+    case 'stripe': return 'topo_stripe';
   }
 };
 // topoLabel — nombre corto de la topología para el título del tooltip.
