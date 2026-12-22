@@ -5,10 +5,11 @@ const es = {
   // Navegación
   dash: 'Panel', pools: 'Pools', data: 'Datasets', snaps: 'Snapshots',
   brand_home: 'Ir al Panel', brand_sub: 'Gestión ZFS',
-  tasks: 'Tareas', disks: 'Discos', settings: 'Ajustes',
+  tasks: 'Tareas', disks: 'Discos', trends: 'Tendencias', settings: 'Ajustes',
   sub_dash: 'Resumen del sistema', sub_pools: 'Estado y topología de pools',
   sub_data: 'Datasets y volúmenes', sub_snaps: 'Instantáneas por dataset',
   sub_tasks: 'Tareas programadas', sub_disks: 'Discos y salud SMART',
+  sub_trends: 'Capacidad de pools y temperatura de discos',
   sub_settings: 'Apariencia, umbrales y notificaciones',
 
   // Demo
@@ -686,13 +687,19 @@ const es = {
 
 export type I18nKey = keyof typeof es;
 
+// Firma canónica de la función de traducción. Todo lo que reciba `t` por
+// parámetro usa este tipo: así una clave inexistente es un error de compilación
+// en lugar de acabar pintada en crudo en la interfaz (#212).
+export type TFunc = (k: I18nKey, vars?: Record<string, string | number>) => string;
+
 const en: Record<I18nKey, string> = {
   dash: 'Dashboard', pools: 'Pools', data: 'Datasets', snaps: 'Snapshots',
   brand_home: 'Go to Dashboard', brand_sub: 'ZFS management',
-  tasks: 'Tasks', disks: 'Disks', settings: 'Settings',
+  tasks: 'Tasks', disks: 'Disks', trends: 'Trends', settings: 'Settings',
   sub_dash: 'System overview', sub_pools: 'Pool status and topology',
   sub_data: 'Datasets and volumes', sub_snaps: 'Snapshots per dataset',
   sub_tasks: 'Scheduled tasks', sub_disks: 'Disks and SMART health',
+  sub_trends: 'Pool capacity and disk temperature',
   sub_settings: 'Appearance, thresholds and notifications',
 
   demobar: 'Demo mode — changes are not applied to the system',

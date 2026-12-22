@@ -10,7 +10,7 @@ import { useApp } from '../ui/store';
 import { getProvider } from '../data';
 import { basePath } from '../data/base';
 import { IconCheck, IconDownload, IconRefresh } from './icons';
-import type { UpdateStatus } from '../data/types';
+import type { UpdateStatus, UpdateStep } from '../data/types';
 
 interface PlanCheck {
   id: string;
@@ -24,7 +24,7 @@ interface UpdateWizardProps {
 }
 
 /** Pasos visibles del asistente (etapas reales que reporta el backend). */
-const STEP_ORDER = ['downloading', 'installing', 'restarting'] as const;
+const STEP_ORDER = ['downloading', 'installing', 'restarting'] as const satisfies readonly UpdateStep[];
 
 type Phase = 'confirm' | 'progress' | 'restarting' | 'error';
 
@@ -43,7 +43,7 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
   const [plan, setPlan] = useState<{ canApply: boolean; checks: PlanCheck[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [phase, setPhase] = useState<Phase>('confirm');
-  const [step, setStep] = useState<string>('downloading');
+  const [step, setStep] = useState<UpdateStep>('downloading');
   const [pct, setPct] = useState(0);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [ackDown, setAckDown] = useState(false);
@@ -211,7 +211,7 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
   }
 
   const failChecks = plan.checks.filter((c) => c.status === 'fail');
-  const activeIdx = STEP_ORDER.indexOf(step as (typeof STEP_ORDER)[number]);
+  const activeIdx = STEP_ORDER.indexOf(step);
 
   return (
     <ModalBox onClose={handleClose} label={t('uz_title')} xlarge>

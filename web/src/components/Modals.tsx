@@ -5,6 +5,7 @@ import { getProvider } from '../data';
 import { errorMessage, useApp } from '../ui/store';
 import { fmtBytes, fmtDateTime, fmtDuration, parseSize } from '../ui/format';
 import { statusLabel } from '../ui/labels';
+import type { TFunc } from '../ui/i18n';
 import { ModalBox, useModal } from './Modal';
 import { UpdateWizard } from './UpdateWizard';
 import { Badge, Seg, InfoBubble, Spinner } from './ui';
@@ -1479,7 +1480,7 @@ function SysSchedModal({ task, onClose }: { task: SystemTimer; onClose: () => vo
           ]} />
         {!advanced && (<>
           <ScheduleFields s={preset} set={setPreset} showRetention={false}
-            retention="" setRetention={() => { /* sin retención en tareas del sistema */ }} t={t as never} />
+            retention="" setRetention={() => { /* sin retención en tareas del sistema */ }} t={t} />
           <label htmlFor="ss-result">{t('ss_result')}</label>
           <input id="ss-result" readOnly value={generated} className="mono" />
         </>)}
@@ -1689,14 +1690,13 @@ export function parseSchedule(sc: string): SchedState {
 }
 
 // Describe una schedule en lenguaje natural (para la lista de tareas)
-export function describeSchedule(sc: string, t: (k: never, vars?: Record<string, string | number>) => string): string {
+export function describeSchedule(sc: string, t: TFunc): string {
   const s = parseSchedule(sc);
-  const T = t as (k: string, vars?: Record<string, string | number>) => string;
   switch (s.freq) {
-    case 'hourly': return `${T('freq_hourly')} · :${s.minute.padStart(2, '0')}`;
-    case 'daily': return `${T('freq_daily')} · ${s.time}`;
-    case 'weekly': return `${T('freq_weekly')} · ${T(`wdl_${s.weekday}`)} ${s.time}`;
-    case 'monthly': return `${T('freq_monthly')} · ${s.monthday} · ${s.time}`;
+    case 'hourly': return `${t('freq_hourly')} · :${s.minute.padStart(2, '0')}`;
+    case 'daily': return `${t('freq_daily')} · ${s.time}`;
+    case 'weekly': return `${t('freq_weekly')} · ${t(`wdl_${s.weekday}`)} ${s.time}`;
+    case 'monthly': return `${t('freq_monthly')} · ${s.monthday} · ${s.time}`;
   }
 }
 
@@ -1704,42 +1704,41 @@ export function describeSchedule(sc: string, t: (k: never, vars?: Record<string,
 function ScheduleFields({ s, set, showRetention, retention, setRetention, t }: {
   s: SchedState; set: (v: SchedState) => void;
   showRetention: boolean; retention: string; setRetention: (v: string) => void;
-  t: (k: never, vars?: Record<string, string | number>) => string;
+  t: TFunc;
 }) {
-  const T = t as (k: string) => string;
   return (<>
-    <label>{T('nt_freq')}</label>
-    <Seg<Freq> value={s.freq} onChange={(freq) => set({ ...s, freq })} ariaLabel={T('nt_freq')}
+    <label>{t('nt_freq')}</label>
+    <Seg<Freq> value={s.freq} onChange={(freq) => set({ ...s, freq })} ariaLabel={t('nt_freq')}
       options={[
-        { v: 'hourly', label: T('nt_hourly') }, { v: 'daily', label: T('nt_daily') },
-        { v: 'weekly', label: T('nt_weekly') }, { v: 'monthly', label: T('nt_monthly') },
+        { v: 'hourly', label: t('nt_hourly') }, { v: 'daily', label: t('nt_daily') },
+        { v: 'weekly', label: t('nt_weekly') }, { v: 'monthly', label: t('nt_monthly') },
       ]} />
     {s.freq === 'hourly' && (<>
-      <label htmlFor="sch-min">{T('nt_minute')}</label>
+      <label htmlFor="sch-min">{t('nt_minute')}</label>
       <input id="sch-min" type="number" min={0} max={59} value={s.minute}
         onChange={(e) => set({ ...s, minute: e.target.value })} />
     </>)}
     {s.freq === 'weekly' && (<>
-      <label>{T('nt_weekday')}</label>
-      <Seg<Wd> value={s.weekday} onChange={(weekday) => set({ ...s, weekday })} ariaLabel={T('nt_weekday')}
-        options={WD_KEYS.map((d) => ({ v: d, label: T(`wd_${d}`) }))} />
+      <label>{t('nt_weekday')}</label>
+      <Seg<Wd> value={s.weekday} onChange={(weekday) => set({ ...s, weekday })} ariaLabel={t('nt_weekday')}
+        options={WD_KEYS.map((d) => ({ v: d, label: t(`wd_${d}`) }))} />
     </>)}
     {s.freq === 'monthly' && (<>
-      <label htmlFor="sch-md">{T('nt_monthday')}</label>
+      <label htmlFor="sch-md">{t('nt_monthday')}</label>
       <input id="sch-md" type="number" min={1} max={28} value={s.monthday}
         onChange={(e) => set({ ...s, monthday: parseInt(e.target.value, 10) || 1 })} />
     </>)}
     {s.freq !== 'hourly' && (<>
-      <label htmlFor="sch-time">{T('nt_time')}</label>
+      <label htmlFor="sch-time">{t('nt_time')}</label>
       <input id="sch-time" type="time" value={s.time} onChange={(e) => set({ ...s, time: e.target.value })} />
     </>)}
     {showRetention && (<>
-      <label htmlFor="sch-ret">{T('nt_ret')}</label>
+      <label htmlFor="sch-ret">{t('nt_ret')}</label>
       <select id="sch-ret" value={retention} onChange={(e) => setRetention(e.target.value)}>
-        <option value="1w">{T('nt_ret_1w')}</option>
-        <option value="1m">{T('nt_ret_1m')}</option>
-        <option value="3m">{T('nt_ret_3m')}</option>
-        <option value="1y">{T('nt_ret_1y')}</option>
+        <option value="1w">{t('nt_ret_1w')}</option>
+        <option value="1m">{t('nt_ret_1m')}</option>
+        <option value="3m">{t('nt_ret_3m')}</option>
+        <option value="1y">{t('nt_ret_1y')}</option>
       </select>
     </>)}
   </>);
@@ -1804,7 +1803,7 @@ function NewTaskModal({ onClose }: { onClose: () => void }) {
           </>)}
         </select>
         <ScheduleFields s={sched} set={setSched} showRetention={tipo === 'snapshot'}
-          retention={retention} setRetention={setRetention} t={t as never} />
+          retention={retention} setRetention={setRetention} t={t} />
         {err && <p className="form-err" role="alert">{err}</p>}
         <div className="m-actions">
           <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
@@ -1851,7 +1850,7 @@ function EditScheduleModal({ job, onClose }: { job: Job; onClose: () => void }) 
         <h3>{t('et_title')}</h3>
         <p className="desc">{t('et_job')}: <b className="mono">{job.tipo} · {job.target}</b></p>
         <ScheduleFields s={sched} set={setSched} showRetention={job.tipo === 'snapshot'}
-          retention={retention} setRetention={setRetention} t={t as never} />
+          retention={retention} setRetention={setRetention} t={t} />
         <label className="checklabel" style={{ marginTop: 16 }}>
           <input type="checkbox" defaultChecked /> {t('et_notify')}
         </label>
@@ -1975,7 +1974,7 @@ function NewReplModal({ onClose }: { onClose: () => void }) {
         </label>
         <p className="desc" style={{ marginTop: 2, fontSize: 12 }}>{t('repl_force_hint')}</p>
         <ScheduleFields s={sched} set={setSched} showRetention={false}
-          retention="" setRetention={() => { }} t={t as never} />
+          retention="" setRetention={() => { }} t={t} />
         {err && <p className="form-err" role="alert">{err}</p>}
         <div className="m-actions">
           <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
@@ -2023,7 +2022,7 @@ function EditReplModal({ job, onClose }: { job: ReplicationJob; onClose: () => v
           {job.source} → {job.dest_type === 'ssh' ? `${job.user}@${job.host}:${job.dest_dataset}` : job.dest_dataset}
         </p>
         <ScheduleFields s={sched} set={setSched} showRetention={false}
-          retention="" setRetention={() => { }} t={t as never} />
+          retention="" setRetention={() => { }} t={t} />
         <label className="checklabel" style={{ marginTop: 12 }}>
           <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> {t('repl_raw')}
         </label>

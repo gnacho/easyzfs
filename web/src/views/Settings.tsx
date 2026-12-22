@@ -1195,7 +1195,7 @@ export default function Settings() {
             <span className="lbl">{t('s_accent')}</span>
             <div className="swatches" role="group" aria-label={t('s_accent')}>
               {FAMILY_ACCENTS[family].options.map((opt) => (
-                <button key={opt.v} type="button" title={t(opt.labelKey as I18nKey)} aria-label={t(opt.labelKey as I18nKey)}
+                <button key={opt.v} type="button" title={t(opt.labelKey)} aria-label={t(opt.labelKey)}
                   className={`swatch${accent === opt.v ? ' sel' : ''}`}
                   aria-pressed={accent === opt.v}
                   onClick={() => { setAccent(opt.v); setAccentState(opt.v); }}>

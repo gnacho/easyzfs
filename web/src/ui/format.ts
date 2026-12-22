@@ -1,6 +1,7 @@
 // Formato numérico/fechas según el idioma activo (es-ES/en-US vía getCurrentLang)
 // y unidades IEC (GiB/TiB). Los textos relativos usan el diccionario i18n.
 import { getCurrentLang, t as translate } from './i18n';
+import type { TFunc } from './i18n';
 
 // Locale Intl derivado del idioma de la UI (no hardcodeado)
 function locale(): string {
@@ -52,12 +53,10 @@ export function fmtRatio(r: number): string {
   return `${nf(2).format(r)}x`;
 }
 
-type TFunc = (k: string, vars?: Record<string, string | number>) => string;
-
 // Tiempo relativo según idioma: "hace 6 días"/"6 days ago", "hoy 06:00", "mañana 06:00".
 // Las plantillas (ago_tpl/in_tpl) llevan el orden de palabras de cada idioma.
 export function timeAgo(ts: string, t?: TFunc): string {
-  const tt: TFunc = t ?? (translate as TFunc);
+  const tt: TFunc = t ?? translate;
   const d = new Date(ts);
   if (isNaN(d.getTime())) return '—';
   const now = new Date();

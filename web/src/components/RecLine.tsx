@@ -17,14 +17,14 @@ export function RecLine({ r }: { r: Recommendation }) {
     <div className="alert">
       <div className={`ico ${tone}`}><Ico size={17} /></div>
       <div className="grow" style={{ flex: 1, minWidth: 0 }}>
-        <b>{t('rec_' + r.kind)}</b>
+        <b>{t(`rec_${r.kind}`)}</b>
         {' · '}<span className="mono" style={{ fontWeight: 650 }}>{r.dev}</span>
         {' '}<span className="muted">({r.serial})</span>
         <div className="muted" style={{ marginTop: 2 }}>
           {reasons.join(' · ')}
           {r.pool && r.pool !== '—' ? `${reasons.length ? ' · ' : ''}${r.pool}` : ''}
           {r.hold && r.hold_reason && (
-            <span style={{ color: 'var(--warn)', fontWeight: 600 }}> · {t('rec_hold_' + r.hold_reason)}</span>
+            <span style={{ color: 'var(--warn)', fontWeight: 600 }}> · {t(`rec_hold_${r.hold_reason}`)}</span>
           )}
         </div>
       </div>
