@@ -105,7 +105,12 @@ func (r *Runner) TestConnection(ctx context.Context, host, user string, port int
 	}
 	j := &Job{Host: host, User: user, Port: port}
 	args := append(r.sshArgs(j), user+"@"+host, "zfs", "version")
-	out, err := executil.Run(ctx, 20*time.Second, "ssh", args...)
+	// Sin sudo: la clave privada y el known_hosts viven en <datadir>/ssh, que
+	// pertenece al usuario del servicio, y el comando remoto corre como el
+	// usuario del destino. Elevar ssh no aportaría nada y sería un agujero:
+	// `ssh -o ProxyCommand=…` ejecuta un comando local arbitrario, así que
+	// autorizarlo en el sudoers equivale a conceder root.
+	out, err := executil.RunDirect(ctx, 20*time.Second, "ssh", args...)
 	if err != nil {
 		return "", classifySSHError(err)
 	}

@@ -79,7 +79,7 @@ func (s *Server) rewriteDataset(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if s.cfg.Mock {
 		// MOCK=1: sin zfs real; op simulada que completa a los pocos segundos.
-		op, err = s.longOps.Start("rewrite", name, "sleep", "4")
+		op, err = s.longOps.StartDirect("rewrite", name, "sleep", "4")
 	} else {
 		op, err = s.longOps.Start("rewrite", name, "zfs", "rewrite", "-r", "-x", mount)
 	}

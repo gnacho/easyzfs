@@ -117,7 +117,9 @@ func readARC(ctx context.Context) *model.ArcStats {
 	}
 	// Fallback CLI: zarcsummary (≥2.4) o arc_summary (versiones viejas).
 	for _, name := range []string{"zarcsummary", "arc_summary"} {
-		if out, err := executil.Run(ctx, 10*time.Second, name); err == nil {
+		// Sin sudo: son informes de solo lectura y ningún sudoers los
+		// autoriza, así que elevarlos solo servía para perder el respaldo.
+		if out, err := executil.RunDirect(ctx, 10*time.Second, name); err == nil {
 			if st, ok := parseArcSummary(string(out)); ok {
 				return st
 			}

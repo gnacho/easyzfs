@@ -276,7 +276,7 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 		}
 	}()
 	incremental := base != ""
-	op, err := r.ops.Start("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, base))
+	op, err := r.ops.StartDirect("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, base))
 	if err != nil {
 		return fmt.Errorf("lanzar replicación: %w", err)
 	}
@@ -306,7 +306,7 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	if err := r.destroyDest(ctx, j); err != nil {
 		return fmt.Errorf("force_full: no se pudo destruir el destino: %w", err)
 	}
-	op2, err := r.ops.Start("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, ""))
+	op2, err := r.ops.StartDirect("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, ""))
 	if err != nil {
 		return fmt.Errorf("force_full: lanzar envío completo: %w", err)
 	}
@@ -367,7 +367,7 @@ func (r *Runner) prune(ctx context.Context, j *Job) {
 func (r *Runner) destroyDest(ctx context.Context, j *Job) error {
 	if j.DestType == "ssh" {
 		args := append(r.sshArgs(j), j.User+"@"+j.Host, "zfs", "destroy", "-r", j.DestDataset)
-		_, err := executil.Run(ctx, 120*time.Second, "ssh", args...)
+		_, err := executil.RunDirect(ctx, 120*time.Second, "ssh", args...)
 		return err
 	}
 	_, err := executil.Run(ctx, 120*time.Second, "zfs", "destroy", "-r", j.DestDataset)
@@ -423,7 +423,12 @@ func (r *Runner) incrementalBase(ctx context.Context, j *Job) (string, error) {
 // base vacío = envío completo. Todos los interpolados pasaron por las
 // whitelists de Validate(), y el nombre del bookmark lo genera el programa.
 func (r *Runner) pipeline(j *Job, fullSnap, base string) string {
-	send := "zfs send -v"
+	// El privilegio va en cada comando, NO en el bash que los une: el shell se
+	// lanza con StartDirect porque `sudo bash -c …` es root sin restricción
+	// posible (y, de hecho, ningún sudoers de EasyZFS autoriza bash, así que
+	// elevarlo solo conseguía que sudo denegase la transferencia entera).
+	zfs := executil.ShellPrefix("zfs") + "zfs"
+	send := zfs + " send -v"
 	if j.Raw {
 		send += " -w"
 	}
@@ -431,8 +436,12 @@ func (r *Runner) pipeline(j *Job, fullSnap, base string) string {
 		send += " -i " + j.Source + "#" + base
 	}
 	send += " " + fullSnap
-	recv := "zfs recv -s " + j.DestDataset
+	recv := zfs + " recv -s " + j.DestDataset
 	if j.DestType == "ssh" {
+		// El 'zfs recv' remoto lo ejecuta el usuario del destino en SU host:
+		// la política de privilegios local no pinta nada ahí. Y el ssh local
+		// tampoco se eleva (la clave vive en <datadir>/ssh, del usuario del
+		// servicio).
 		recv = "ssh " + strings.Join(r.sshArgs(j), " ") + " " +
 			j.User + "@" + j.Host + " 'zfs recv -s " + j.DestDataset + "'"
 	}
@@ -478,7 +487,7 @@ func (r *Runner) mockRun(ctx context.Context, j *Job) error {
 	} else {
 		script = "echo 'send: 412 MiB / 1,2 GiB (34 %)…'; sleep 2; echo 'send: 1,2 GiB / 1,2 GiB (100 %)…'; sleep 1"
 	}
-	op, err := r.ops.Start("replication", Target(j), "bash", "-c", script)
+	op, err := r.ops.StartDirect("replication", Target(j), "bash", "-c", script)
 	if err != nil {
 		return err
 	}
