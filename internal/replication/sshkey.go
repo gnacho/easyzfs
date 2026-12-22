@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,8 +43,51 @@ func (r *Runner) sshArgs(j *Job) []string {
 	}
 }
 
+// pubLineFor — la línea authorized_keys de una clave pública ed25519.
+func pubLineFor(pub ed25519.PublicKey) (string, error) {
+	sshPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))) + " easyzfs-replication\n", nil
+}
+
+// derivePub reconstruye el .pub a partir de la privada que ya hay en disco.
+//
+// Existe porque el .pub puede faltar con la privada presente: `rename` no
+// necesita espacio libre y `WriteFile` sí, así que un datadir lleno deja
+// exactamente ese estado. Sin esto, el estado era PERMANENTE (ver #244).
+//
+// Deriva, NO regenera: en ed25519 la pública está contenida en la privada, así
+// que el .pub reconstruido es el mismo de siempre. Generar un par nuevo
+// invalidaría todos los authorized_keys ya instalados en los destinos y
+// rompería las replicaciones que ahora mismo funcionan.
+func derivePub(privPath string) (ed25519.PublicKey, error) {
+	raw, err := os.ReadFile(privPath)
+	if err != nil {
+		return nil, err
+	}
+	key, err := ssh.ParseRawPrivateKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("leer clave privada: %w", err)
+	}
+	priv, ok := key.(*ed25519.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("clave privada inesperada: %T (se esperaba ed25519)", key)
+	}
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("clave pública inesperada: %T", priv.Public())
+	}
+	return pub, nil
+}
+
 // EnsureSSHKey — genera el par ed25519 al primer uso y devuelve la clave
-// pública en formato authorized_keys. Idempotente.
+// pública en formato authorized_keys.
+//
+// Idempotente y AUTO-REPARABLE: reconstruye el .pub si falta, en vez de
+// quedarse colgado para siempre pidiendo un fichero que nadie va a volver a
+// escribir.
 func (r *Runner) EnsureSSHKey() (string, error) {
 	dir := r.sshDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -51,14 +95,17 @@ func (r *Runner) EnsureSSHKey() (string, error) {
 	}
 	privPath := r.keyPath()
 	pubPath := privPath + ".pub"
-	if _, err := os.Stat(privPath); errors.Is(err, os.ErrNotExist) {
+
+	// 1) Sin privada: par nuevo. Cualquier error de Stat que no sea
+	//    "no existe" (permisos, E/S) se devuelve en vez de tratarse como
+	//    "ya está": generar encima de una privada ilegible la dejaría huérfana.
+	_, statErr := os.Stat(privPath)
+	switch {
+	case statErr == nil: // la privada está
+	case errors.Is(statErr, os.ErrNotExist):
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return "", fmt.Errorf("generar clave ed25519: %w", err)
-		}
-		sshPub, err := ssh.NewPublicKey(pub)
-		if err != nil {
-			return "", err
 		}
 		blk, err := ssh.MarshalPrivateKey(priv, "easyzfs-replication")
 		if err != nil {
@@ -70,18 +117,45 @@ func (r *Runner) EnsureSSHKey() (string, error) {
 			return "", err
 		}
 		if err := os.Rename(tmp, privPath); err != nil {
+			os.Remove(tmp) // no dejar el temporal con material de clave dentro
 			return "", err
 		}
-		pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))) + " easyzfs-replication\n"
-		if err := os.WriteFile(pubPath, []byte(pubLine), 0o644); err != nil {
+		line, err := pubLineFor(pub)
+		if err != nil {
 			return "", err
 		}
+		if err := os.WriteFile(pubPath, []byte(line), 0o644); err != nil {
+			// La privada ya está escrita; el .pub se reconstruye en la
+			// siguiente llamada, así que esto no deja nada bloqueado.
+			return "", err
+		}
+		return strings.TrimSpace(line), nil
+	default:
+		return "", fmt.Errorf("leer clave privada: %w", statErr)
 	}
-	b, err := os.ReadFile(pubPath)
-	if err != nil {
+
+	// 2) Privada presente: el .pub normalmente también.
+	if b, err := os.ReadFile(pubPath); err == nil {
+		return strings.TrimSpace(string(b)), nil
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("leer clave pública: %w", err)
 	}
-	return strings.TrimSpace(string(b)), nil
+
+	// 3) Falta solo el .pub: reconstruirlo desde la privada.
+	pub, err := derivePub(privPath)
+	if err != nil {
+		return "", err
+	}
+	line, err := pubLineFor(pub)
+	if err != nil {
+		return "", err
+	}
+	// Si el disco sigue lleno esto falla otra vez, y da igual: la clave que
+	// devolvemos es correcta y el siguiente intento vuelve a probar.
+	if err := os.WriteFile(pubPath, []byte(line), 0o644); err != nil {
+		log.Printf("replication: no se pudo reescribir %s: %v", pubPath, err)
+	}
+	return strings.TrimSpace(line), nil
 }
 
 // TestConnection — POST /api/replication/test: 'ssh … zfs version' contra el
