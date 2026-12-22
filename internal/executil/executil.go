@@ -108,6 +108,7 @@ const waitDelay = 2 * time.Second
 // grupo entero.
 func timedCmd(cctx context.Context, name string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(cctx, name, args...)
+	cmd.Env = cLocaleEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -124,6 +125,20 @@ func timedCmd(cctx context.Context, name string, args []string) *exec.Cmd {
 	}
 	cmd.WaitDelay = waitDelay
 	return cmd
+}
+
+// cLocaleEnv devuelve el entorno del proceso con LC_ALL=C, para que la salida
+// que luego parseamos no dependa del idioma del host.
+//
+// El daemon hereda el locale del sistema (en citadel-01, LANG=en_US.UTF-8), y
+// zpool llama a setlocale, así que `zpool status -j` emitía las fechas con
+// formato de 12 horas ("Sun Dec 13 05:56:43 PM CET 2026") en vez del de 24
+// (#252). Lo mismo valdría para cualquier idioma con coma decimal, que dejaría
+// los tamaños de scan_stats sin parsear.
+//
+// LC_ALL gana a LANG y a cualquier LC_*, así que basta con añadirlo al final.
+func cLocaleEnv() []string {
+	return append(os.Environ(), "LC_ALL=C")
 }
 
 // runOpts — las tres cosas en las que se diferencian las variantes de Run.
@@ -231,6 +246,7 @@ func NewCommandDirect(ctx context.Context, name string, args ...string) *exec.Cm
 
 func newCmd(ctx context.Context, name string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = cLocaleEnv() // mismo motivo que en timedCmd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
 }
