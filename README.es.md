@@ -289,7 +289,7 @@ El servicio lee `/etc/easyzfs/env`:
 | `EASYZFS_EMBED_ORIGIN` | - | Origen (o varios, separados por espacios) al que se permite embeber la interfaz web en un iframe. Si se define, se envía `frame-ancestors` para esos orígenes y no se envía `X-Frame-Options`. Sin definir: el embebido se deniega. Ver "Embeber la interfaz web en otro panel" |
 | `EASYZFS_BASE_PATH` | - | Ruta base bajo la que se sirve la app en el modo integrado de ProxMenux (por ejemplo `/plugins/easyzfs`). Requiere `EASYZFS_PLUGIN_SECRET` |
 | `EASYZFS_PLUGIN_SECRET` | - | Clave HMAC en hexadecimal (64 caracteres) que firma las cabeceras de identidad del Monitor de ProxMenux en modo integrado |
-| `RETENTION_DAYS` | `30` | Retención de series (purga diaria 03:30) |
+| `RETENTION_DAYS` | `30` | Retención de series en días, 1-1825 (purga diaria 03:30) |
 | `EASYZFS_ZPOOL_INTERVAL` | `10` | Intervalo de recolección completa (segundos) con la web UI abierta |
 | `EASYZFS_ZPOOL_ALERT_INTERVAL` | `60` | Intervalo del heartbeat de salud/alertas (segundos) con la UI cerrada |
 | `EASYZFS_ZPOOL_IDLE_INTERVAL` | `300` | Intervalo de recolección completa (segundos) con la UI cerrada |

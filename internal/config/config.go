@@ -113,7 +113,9 @@ func Load() *Config {
 		Mock:          envBool("MOCK"),
 		AdminPassword: os.Getenv("ADMIN_PASSWORD"),
 		CookieSecure:  envBool("COOKIE_SECURE"),
-		RetentionDays: envInt("RETENTION_DAYS", 30),
+		// Tope de 5 años: coincide con la retención de series_daily y deja
+		// el cálculo de 'cutoff' lejísimos del desbordamiento de Duration.
+		RetentionDays: envIntMax("RETENTION_DAYS", 30, 1825),
 
 		VAPIDPublicKey:  os.Getenv("VAPID_PUBLIC_KEY"),
 		VAPIDPrivateKey: os.Getenv("VAPID_PRIVATE_KEY"),
@@ -121,7 +123,10 @@ func Load() *Config {
 
 		WebhookSecret:  os.Getenv("WEBHOOK_SECRET"),
 		WebhookTimeout: time.Duration(envInt("WEBHOOK_TIMEOUT", 10)) * time.Second,
-		WebhookRetries: envInt("WEBHOOK_RETRIES", 3),
+		// El backoff es RetryDelay * (1 << attempt): con 20 intentos ya son
+		// ~12 días de espera, y pasado 63 el desplazamiento desborda y el
+		// backoff se desploma a cero.
+		WebhookRetries: envIntMax("WEBHOOK_RETRIES", 3, 20),
 
 		SMTPHost:       os.Getenv("SMTP_HOST"),
 		SMTPPort:       envInt("SMTP_PORT", 587),
@@ -273,4 +278,25 @@ func envInt(key string, def int) int {
 		}
 	}
 	return def
+}
+
+// envIntMax — como envInt pero con tope. Para las variables cuyo valor acaba
+// dentro de una multiplicación de time.Duration o de un desplazamiento de
+// bits, donde un número absurdo no da un número absurdo: desborda el int64 y
+// sale uno NEGATIVO, que es mucho peor que grande. Fuera de rango se avisa y
+// se usa el valor por defecto, en vez de aceptarlo en silencio.
+func envIntMax(key string, def, max int) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return def
+	}
+	if n > max {
+		log.Printf("aviso: %s=%d fuera de rango (1-%d); se usa %d", key, n, max, def)
+		return def
+	}
+	return n
 }

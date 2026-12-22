@@ -86,6 +86,7 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 - `GET /api/jobs` → `[{id, tipo:"snapshot"|"scrub"|"trim"|"smart_short"|"smart_long", target, schedule, retention, enabled, last_run, last_result, next_run}]`
   - `schedule` formato propio: `hourly@:15`, `daily@06:00`, `weekly:sun@03:00`, `monthly:1@02:00`
 - `POST /api/jobs` `{tipo, target, schedule, retention?}` → 201
+  - `retention` (solo `snapshot`): `<n><unidad>` con unidad `d` (días), `w` (semanas), `m` (30 días) o `y` (365 días); máximo 36500 días. Fuera de rango → 400 `invalid_retention`. La poda solo borra snapshots con el prefijo `easyzfs-auto-`, en el dataset y su árbol.
 - `PATCH /api/jobs/{id}` `{enabled?, schedule?, retention?}` → 204
 - `DELETE /api/jobs/{id}` `{confirm}` → 204
 - `POST /api/jobs/{id}/run` → 202
