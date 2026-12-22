@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"easyzfs/internal/model"
+
 	"easyzfs/internal/alerts"
 	"easyzfs/internal/executil"
 )
@@ -268,12 +270,14 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		if state == "" {
 			state = ev["state"]
 		}
-		if state == "FAULTED" || state == "DEGRADED" {
+		// Antes solo FAULTED y DEGRADED: un disco arrancado en caliente pasa
+		// a REMOVED o UNAVAIL y no generaba ningún aviso.
+		if lvl := model.StatusLevel(state); lvl != "" {
 			where := vdev
 			if where == "" {
 				where = pool
 			}
-			c.al.RaiseKind(ctx, "crit", "zed."+class, target,
+			c.al.RaiseKind(ctx, lvl, "zed."+class, target,
 				"El vdev "+where+" pasó a "+state+" (pool "+pool+")",
 				"vdev_state", map[string]any{"pool": pool, "vdev": vdev, "state": state})
 		}

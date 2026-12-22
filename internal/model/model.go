@@ -33,7 +33,7 @@ type Vdev struct {
 // Pool — contrato GET /api/pools.
 type Pool struct {
 	Name       string    `json:"name"`
-	Status     string    `json:"status"` // "ONLINE" | "DEGRADED" | "FAULTED"
+	Status     string    `json:"status"` // estado crudo de zpool, ver StatusLevel
 	// Topo — topología de los vdevs de DATOS; los auxiliares (log, cache,
 	// spare, special, dedup) no cuentan: un SLOG en espejo no da redundancia.
 	Topo       string    `json:"topo"`   // "stripe" | "mirror" | "raidz1".."raidz3" | "draid1".."draid3"
@@ -224,6 +224,40 @@ type DiskSmartDetail struct {
 	Attributes []SmartAttr     `json:"attributes"`
 	Selftests  []SmartSelftest `json:"selftests"`
 	ErrorLog   SmartErrorLog   `json:"error_log"`
+}
+
+// --- Estados de ZFS ---
+//
+// El estado de un pool o de un vdev NO es un enum de dos valores. 'zpool list
+// -o health' imprime lo que devuelve zpool_get_state_str() en
+// lib/libzfs/libzfs_pool.c, y los vdevs pasan por zpool_state_to_name():
+//
+//	ONLINE  DEGRADED  FAULTED  OFFLINE  REMOVED  UNAVAIL  SPLIT  SUSPENDED
+//
+// SUSPENDED sale cuando el pool está colgado por fallo de E/S, y UNAVAIL
+// cuando el vdev raíz no se puede abrir sin que haya corrupción. Comparar
+// contra una pareja fija de estados (como se hacía) dejaba esos casos en
+// SILENCIO, que es el peor resultado posible para una app de vigilancia.
+
+// StatusLevel — gravedad de un estado de pool o vdev, para decidir si se
+// alerta y con qué nivel. Devuelve "" solo para ONLINE (y para el estado
+// vacío, que significa "todavía no leído", no "sano").
+//
+// Un estado desconocido devuelve "warn" A PROPÓSITO: si OpenZFS añade un
+// estado nuevo preferimos un aviso de más a no enterarnos de que un pool ha
+// dejado de estar sano.
+func StatusLevel(status string) string {
+	switch status {
+	case "ONLINE", "":
+		return ""
+	case "DEGRADED", "FAULTED", "UNAVAIL", "SUSPENDED", "REMOVED":
+		return "crit"
+	default:
+		// OFFLINE suele ser una acción deliberada del administrador
+		// ('zpool offline'), y SPLIT es un estado de transición: avisan,
+		// pero no despiertan a nadie de madrugada.
+		return "warn"
+	}
 }
 
 // Kinds de Recommendation (constantes para que front y tests no usen strings).

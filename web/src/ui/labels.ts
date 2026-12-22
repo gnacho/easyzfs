@@ -10,6 +10,10 @@ const STATUS_KEY: Record<string, I18nKey> = {
   UNAVAIL: 'st_unavail',
   REMOVED: 'st_removed',
   CANT_OPEN: 'st_cant_open',
+  // SUSPENDED (pool colgado por fallo de E/S) y SPLIT los imprime libzfs
+  // igual que los demás; faltaban aquí y salían en crudo.
+  SUSPENDED: 'st_suspended',
+  SPLIT: 'st_split',
 };
 
 // statusLabel — 'DEGRADED' → 'Degradado' (según idioma); desconocidos pasan tal cual.
