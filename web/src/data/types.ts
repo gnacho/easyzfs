@@ -456,11 +456,12 @@ export interface SmartSelftest {
   type: string;
   status: string;
   lifetime_hours: number;
-  percent: number;
+  // Progreso hecho. Ausente en NVMe: ese log no lo trae por entrada.
+  percent?: number;
 }
 export interface SmartErrorEntry {
+  error_number?: number;
   lifetime_hours?: number;
-  error_type?: string;
   detail?: string;
 }
 export interface SmartErrorLog {

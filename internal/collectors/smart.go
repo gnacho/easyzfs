@@ -206,6 +206,13 @@ type smartJSON struct {
 		} `json:"table"`
 	} `json:"ata_smart_attributes"`
 	// Selftest log (ATA) y error log (ATA) — U1: drill-down SMART.
+	//
+	// Los nombres de sección y de campo salen de smartmontools 7.5
+	// (ataprint.cpp / nvmeprint.cpp) y están verificados contra un
+	// 'smartctl -j -a' real de SATA y de NVMe. Ojo con los parecidos:
+	// 'ata_smart_selective_self_test_log' es OTRO log (el selectivo) y
+	// 'ata_smart_data.self_test.status' es el estado del test en curso, no
+	// el historial.
 	AtaSelftestLog *struct {
 		Standard *struct {
 			Table []struct {
@@ -214,39 +221,41 @@ type smartJSON struct {
 				} `json:"type"`
 				Status struct {
 					String string `json:"string"`
+					// Solo presente mientras el test corre, y es lo que
+					// FALTA por hacer: 40 = va por el 60%
+					// (ataprint.cpp: (test_status & 0x0f) * 10).
+					RemainingPct int `json:"remaining_percent"`
 				} `json:"status"`
 				LifetimeHours int64 `json:"lifetime_hours"`
-				Percent       int   `json:"percent"`
 			} `json:"table"`
 		} `json:"standard"`
-	} `json:"ata_smart_selftest_log"`
+	} `json:"ata_smart_self_test_log"`
 	AtaErrorLog *struct {
 		Summary *struct {
+			// Count = errores de por vida del disco; la tabla trae solo
+			// los últimos 5 (ataprint.cpp: logged_count).
 			Count int `json:"count"`
 			Table []struct {
-				ErrorType struct {
-					String string `json:"string"`
-				} `json:"error_type"`
-				Lba struct {
-					Str string `json:"string"`
-				} `json:"lba"`
+				Number        int    `json:"error_number"`
+				LifetimeHours int64  `json:"lifetime_hours"`
+				Description   string `json:"error_description"`
 			} `json:"table"`
 		} `json:"summary"`
-	} `json:"ata_error_log"`
-	// NVMe self-test (U1). Nota de incertidumbre: nombre de sección a
-	// confirmar con un smartctl -j -a real sobre NVMe; ausente → lista vacía.
+	} `json:"ata_smart_error_log"`
+	// NVMe self-test: la tabla son resultados ya terminados y NO llevan
+	// porcentaje por entrada (el del test en curso cuelga del log, no de la
+	// tabla), así que Percent se queda sin fijar y la UI pinta "—".
 	NVMeSelfTest *struct {
-		SelfTest []struct {
-			Type struct {
+		Table []struct {
+			Code struct {
 				String string `json:"string"`
-			} `json:"type"`
-			Status struct {
+			} `json:"self_test_code"`
+			Result struct {
 				String string `json:"string"`
-			} `json:"status"`
-			PowerOnHours      int64 `json:"power_on_hours"`
-			CompletionPercent int   `json:"completion_percent"`
-		} `json:"self_test"`
-	} `json:"nvme_self_test_log_1"`
+			} `json:"self_test_result"`
+			PowerOnHours int64 `json:"power_on_hours"`
+		} `json:"table"`
+	} `json:"nvme_self_test_log"`
 }
 
 // collectOnce — inventario lsblk y SMART por disco (un fallo de un disco no
@@ -463,17 +472,21 @@ func buildSmartDetail(sj smartJSON) *model.DiskSmartDetail {
 		}
 		if sj.AtaSelftestLog != nil && sj.AtaSelftestLog.Standard != nil {
 			for _, s := range sj.AtaSelftestLog.Standard.Table {
+				// smartctl da lo que QUEDA; la UI muestra lo hecho. Sin
+				// campo, el test ya terminó: 0 restante = 100 % hecho.
+				done := 100 - s.Status.RemainingPct
 				det.Selftests = append(det.Selftests, model.SmartSelftest{
 					Type: s.Type.String, Status: s.Status.String,
-					LifetimeHours: s.LifetimeHours, Percent: s.Percent,
+					LifetimeHours: s.LifetimeHours, Percent: &done,
 				})
 			}
 		}
 		if sj.AtaErrorLog != nil && sj.AtaErrorLog.Summary != nil {
 			det.ErrorLog.Count = sj.AtaErrorLog.Summary.Count
 			for _, e := range sj.AtaErrorLog.Summary.Table {
-				ent := model.SmartErrorEntry{ErrorType: e.ErrorType.String, Detail: e.Lba.Str}
-				det.ErrorLog.Entries = append(det.ErrorLog.Entries, ent)
+				det.ErrorLog.Entries = append(det.ErrorLog.Entries, model.SmartErrorEntry{
+					Number: e.Number, LifetimeHours: e.LifetimeHours, Detail: e.Description,
+				})
 			}
 		}
 	} else if sj.NVMeSmartHealthLog != nil || sj.NVMeSelfTest != nil {
@@ -486,10 +499,10 @@ func buildSmartDetail(sj smartJSON) *model.DiskSmartDetail {
 			)
 		}
 		if sj.NVMeSelfTest != nil {
-			for _, s := range sj.NVMeSelfTest.SelfTest {
+			for _, s := range sj.NVMeSelfTest.Table {
 				det.Selftests = append(det.Selftests, model.SmartSelftest{
-					Type: s.Type.String, Status: s.Status.String,
-					LifetimeHours: s.PowerOnHours, Percent: s.CompletionPercent,
+					Type: s.Code.String, Status: s.Result.String,
+					LifetimeHours: s.PowerOnHours,
 				})
 			}
 		}

@@ -114,7 +114,7 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 - `POST /api/disks/{dev}/smart-test` `{type:"short"|"long"}` → 202
 - **SMART drill-down (U1, fase P1)** — datos de la caché del colector (hasta 10 min de antigüedad; NUNCA smartctl bajo demanda).
   - `GET /api/disks/{dev}/smart` → `{dev, model, serial, smart, smart_detail, hours, attributes:[{id, name, value, worst, thresh, raw, when_failed}]}` (admin y viewer). 404 `not_found`. Discos `unknown` (sin smartctl: eMMC, USB sin SAT) → 200 con `attributes:[]`.
-  - `GET /api/disks/{dev}/smart-log` → `{dev, selftests:[{type, status, lifetime_hours, percent}], error_log:{count, entries:[{error_type, detail}]}}`. Listas vacías si el disco no expone logs.
+  - `GET /api/disks/{dev}/smart-log` → `{dev, selftests:[{type, status, lifetime_hours, percent?}], error_log:{count, entries:[{error_number, lifetime_hours, detail}]}}`. Listas vacías si el disco no expone logs. `percent` es el progreso **hecho** y falta en NVMe, cuyo log no lo trae por entrada. `error_log.count` son los errores de por vida del disco; `entries` solo los **últimos 5**, que es lo que smartctl incluye en el resumen.
   - El detalle se parsea en la pasada de 10 min del colector del mismo `smartctl -j -a`; protocolo ATA/NVMe detectado automáticamente.
 
 ## Notificaciones push (Web Push)

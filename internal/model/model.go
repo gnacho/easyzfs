@@ -42,11 +42,11 @@ type Vdev struct {
 
 // Pool — contrato GET /api/pools.
 type Pool struct {
-	Name       string    `json:"name"`
-	Status     string    `json:"status"` // estado crudo de zpool, ver StatusLevel
+	Name   string `json:"name"`
+	Status string `json:"status"` // estado crudo de zpool, ver StatusLevel
 	// Topo — topología de los vdevs de DATOS; los auxiliares (log, cache,
 	// spare, special, dedup) no cuentan: un SLOG en espejo no da redundancia.
-	Topo       string    `json:"topo"`   // "stripe" | "mirror" | "raidz1".."raidz3" | "draid1".."draid3"
+	Topo       string    `json:"topo"` // "stripe" | "mirror" | "raidz1".."raidz3" | "draid1".."draid3"
 	UsedBytes  uint64    `json:"used_bytes"`
 	TotalBytes uint64    `json:"total_bytes"`
 	FragPct    float64   `json:"frag_pct"`
@@ -176,19 +176,19 @@ type Disk struct {
 	SmartDetail string   `json:"smart_detail"`
 	// Contadores SMART estructurados (la UI los traduce a texto humano;
 	// SmartDetail queda como forma cruda de respaldo).
-	ReallocSectors int64  `json:"realloc_sectors,omitempty"`
-	PendingSectors int64  `json:"pending_sectors,omitempty"`
-	OfflineUncorr  int64  `json:"offline_uncorr,omitempty"` // attr 198: sectores incorregibles offline
-	CrcErrors      int64  `json:"crc_errors,omitempty"`     // attr 199: errores UDMA CRC (cable/puerto SATA)
+	ReallocSectors int64 `json:"realloc_sectors,omitempty"`
+	PendingSectors int64 `json:"pending_sectors,omitempty"`
+	OfflineUncorr  int64 `json:"offline_uncorr,omitempty"` // attr 198: sectores incorregibles offline
+	CrcErrors      int64 `json:"crc_errors,omitempty"`     // attr 199: errores UDMA CRC (cable/puerto SATA)
 	// CrcRecent — crecimiento de CrcErrors desde la pasada anterior del
 	// colector (mismo disco, por serial). Lo accionable es ESTE delta: el
 	// acumulado de por vida no se resetea y persigue al disco equivocado
 	// tras un cambio de bahías (caso real bigtank, 4-Ago-2026).
-	CrcRecent      int64  `json:"crc_recent,omitempty"`
-	NvmeWarn       int    `json:"nvme_warn,omitempty"`
-	Pool           string `json:"pool"`
-	InUse          bool   `json:"in_use,omitempty"` // particiones montadas o swap activo (no elegible como "libre")
-	Hours          uint64 `json:"hours"`
+	CrcRecent int64  `json:"crc_recent,omitempty"`
+	NvmeWarn  int    `json:"nvme_warn,omitempty"`
+	Pool      string `json:"pool"`
+	InUse     bool   `json:"in_use,omitempty"` // particiones montadas o swap activo (no elegible como "libre")
+	Hours     uint64 `json:"hours"`
 	// SmartFull — detalle SMART completo (U1, fase P1): tabla de atributos,
 	// selftests y error log parseados del mismo `smartctl -j -a` de la pasada
 	// de 10 min. nil si el disco no habla smartctl o aún no se ha parseado.
@@ -208,24 +208,28 @@ type SmartAttr struct {
 }
 
 // SmartSelftest — una entrada del historial de self-tests SMART.
+//
+// Percent es el progreso HECHO, y es opcional: el log de self-tests de NVMe no
+// trae porcentaje por entrada (solo el del test en curso, que cuelga del log),
+// así que ahí va nulo en vez de un 0 que se leería como "no hizo nada".
 type SmartSelftest struct {
 	Type          string `json:"type"`
 	Status        string `json:"status"`
 	LifetimeHours int64  `json:"lifetime_hours"`
-	Percent       int    `json:"percent"`
+	Percent       *int   `json:"percent,omitempty"`
 }
 
 // SmartErrorEntry — una entrada del log de errores SMART (últimas 5).
 type SmartErrorEntry struct {
+	Number        int    `json:"error_number,omitempty"`
 	LifetimeHours int64  `json:"lifetime_hours,omitempty"`
-	ErrorType     string `json:"error_type,omitempty"`
 	Detail        string `json:"detail,omitempty"`
 }
 
 // SmartErrorLog — resumen del log de errores.
 type SmartErrorLog struct {
-	Count   int                `json:"count"`
-	Entries []SmartErrorEntry  `json:"entries,omitempty"`
+	Count   int               `json:"count"`
+	Entries []SmartErrorEntry `json:"entries,omitempty"`
 }
 
 // DiskSmartDetail — detalle SMART completo de un disco (GET /smart y /smart-log).

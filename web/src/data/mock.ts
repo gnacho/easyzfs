@@ -749,14 +749,20 @@ export class MockProvider implements DataProvider {
     const d = this.disks.find((x) => x.dev === dev);
     if (!d) throw new ApiError(404, 'not_found', 'Disco no encontrado');
     if (d.smart === 'unknown') return { dev, selftests: [], error_log: { count: 0, entries: [] } };
+    // Cadenas y forma copiadas de 'smartctl -j -a' real.
     const selftests: SmartSelftest[] = [
-      { type: 'Short self-test', status: 'Completed without error', lifetime_hours: d.hours, percent: 100 },
-      { type: 'Extended self-test', status: 'Completed without error', lifetime_hours: d.hours - 24, percent: 100 },
+      { type: 'Short offline', status: 'Completed without error', lifetime_hours: d.hours, percent: 100 },
+      { type: 'Extended offline', status: 'Completed without error', lifetime_hours: d.hours - 24, percent: 100 },
     ];
-    const entries = d.realloc_sectors || d.crc_errors
-      ? [{ error_type: 'NCQ', detail: '1 sectors, LBA 0x0' }]
+    // count son los errores de por vida; la tabla, solo los últimos 5.
+    const danado = d.realloc_sectors || d.crc_errors;
+    const entries = danado
+      ? [
+          { error_number: 46, lifetime_hours: d.hours - 112, detail: 'Error: UNC at LBA = 0x0fffffff = 268435455' },
+          { error_number: 45, lifetime_hours: d.hours - 380, detail: 'Error: UNC at LBA = 0x0f3a1b00 = 255164160' },
+        ]
       : [];
-    return { dev, selftests, error_log: { count: entries.length, entries } };
+    return { dev, selftests, error_log: { count: danado ? 46 : 0, entries } };
   };
   deleteDataset = async (name: string, confirm: string, _r: boolean) => {
     await delay(300);

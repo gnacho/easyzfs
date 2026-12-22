@@ -842,7 +842,7 @@ function DiskDetailModal({ disk, onClose }: { disk: Disk; onClose: () => void })
                   <td style={{ fontWeight: 600 }}>{s.type}</td>
                   <td>{s.status}</td>
                   <td className="num hide-md">{s.lifetime_hours}</td>
-                  <td className="num">{s.percent}%</td>
+                  <td className="num">{s.percent == null ? '—' : `${s.percent}%`}</td>
                 </tr>
               ))}
               {log.selftests?.length === 0 && (
@@ -862,13 +862,13 @@ function DiskDetailModal({ disk, onClose }: { disk: Disk; onClose: () => void })
             <div className="tblwrap" style={{ maxHeight: '45vh', overflowY: 'auto' }}>
               <table className="data">
                 <thead><tr>
-                  <th className="num hide-md">{t('dsm_err_hours')}</th><th>{t('dsm_err_type')}</th><th>{t('dsm_err_detail')}</th>
+                  <th className="num hide-md">{t('dsm_err_num')}</th><th className="num">{t('dsm_err_hours')}</th><th>{t('dsm_err_detail')}</th>
                 </tr></thead>
                 <tbody>
                   {(log.error_log.entries ?? []).map((e, i) => (
                     <tr key={i}>
-                      <td className="num hide-md">{e.lifetime_hours ?? '—'}</td>
-                      <td className="mono">{e.error_type ?? '—'}</td>
+                      <td className="num hide-md">{e.error_number ? `#${e.error_number}` : '—'}</td>
+                      <td className="num">{e.lifetime_hours ?? '—'}</td>
                       <td className="mono" style={{ color: 'var(--text2)', wordBreak: 'break-all' }}>{e.detail ?? '—'}</td>
                     </tr>
                   ))}
