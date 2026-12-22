@@ -45,6 +45,9 @@ type Config struct {
 
 	TelegramBotToken string `json:"telegram_bot_token,omitempty"`
 	TelegramChatID   string `json:"telegram_chat_id,omitempty"`
+	// TelegramThreadID (#210) — tema (topic) de un supergrupo con temas. Vacío
+	// = el mensaje cae en el tema General, que es el comportamiento de siempre.
+	TelegramThreadID string `json:"telegram_message_thread_id,omitempty"`
 
 	SyslogHost     string `json:"syslog_host,omitempty"`
 	SyslogPort     int    `json:"syslog_port,omitempty"`
@@ -96,6 +99,20 @@ func (c *Client) Config() Config {
 // telegramReady — Telegram necesita token Y chat id.
 func telegramReady(cfg Config) bool {
 	return cfg.TelegramBotToken != "" && cfg.TelegramChatID != ""
+}
+
+// telegramThreadID — id del tema como entero. ok=false si está vacío o no es
+// numérico (en cuyo caso el envío va al tema General, como antes de #210).
+func telegramThreadID(cfg Config) (int64, bool) {
+	raw := strings.TrimSpace(cfg.TelegramThreadID)
+	if raw == "" {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
 }
 
 // Enabled — ¿hay al menos un canal configurado?
@@ -242,11 +259,18 @@ func (c *Client) sendTelegram(ctx context.Context, cfg Config, title, body strin
 		return nil
 	}
 	text := truncateRunes(strings.TrimSpace(title+"\n"+body), maxMessageRunes)
-	payload, err := json.Marshal(map[string]any{
+	fields := map[string]any{
 		"chat_id":                  cfg.TelegramChatID,
 		"text":                     text,
 		"disable_web_page_preview": true,
-	})
+	}
+	// message_thread_id (#210): la Bot API lo declara Integer, así que se envía
+	// como número. Si no es numérico se omite en vez de romper el envío: la
+	// validación de Ajustes ya lo rechaza al guardar.
+	if id, ok := telegramThreadID(cfg); ok {
+		fields["message_thread_id"] = id
+	}
+	payload, err := json.Marshal(fields)
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}

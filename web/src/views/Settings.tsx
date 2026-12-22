@@ -768,6 +768,7 @@ function ChannelForm({ name, info, onDone }: { name: ChannelName; info: ChannelI
   const [url, setUrl] = useState(name === 'gotify' || name === 'webhook' ? (info.url ?? '') : '');
   const [token, setToken] = useState('');
   const [chatId, setChatId] = useState(info.chat_id ?? '');
+  const [threadId, setThreadId] = useState(info.message_thread_id ?? '');
   const [host, setHost] = useState(info.host ?? '');
   const [port, setPort] = useState(String(info.port ?? (name === 'email' ? 587 : 514)));
   const [proto, setProto] = useState(info.proto ?? 'udp');
@@ -792,6 +793,7 @@ function ChannelForm({ name, info, onDone }: { name: ChannelName; info: ChannelI
       } else if (name === 'telegram') {
         if (token.trim()) patch.token = token.trim();
         patch.chat_id = chatId.trim();
+        patch.message_thread_id = threadId.trim();
       } else if (name === 'email') {
         patch.host = host.trim();
         patch.port = +port;
@@ -858,6 +860,10 @@ function ChannelForm({ name, info, onDone }: { name: ChannelName; info: ChannelI
           <label htmlFor="ch-chat">{t('s_ch_tg_chat')}</label>
           <input id="ch-chat" type="text" value={chatId} autoComplete="off"
             placeholder="-1001234567890" onChange={(e) => setChatId(e.target.value)} />
+          <label htmlFor="ch-topic">{t('s_ch_tg_topic')}</label>
+          <input id="ch-topic" type="text" inputMode="numeric" value={threadId} autoComplete="off"
+            placeholder="123" onChange={(e) => setThreadId(e.target.value)} />
+          <p className="muted" style={{ marginTop: 2 }}>{t('s_ch_tg_topic_hint')}</p>
         </>
       )}
       {name === 'syslog' && (

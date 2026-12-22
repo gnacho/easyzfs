@@ -33,6 +33,7 @@ func TestStoreRoundtrip(t *testing.T) {
 		GotifyToken:      "tok-gotify",
 		TelegramBotToken: "123:ABC",
 		TelegramChatID:   "-1009",
+		TelegramThreadID: "42",
 		SyslogHost:       "127.0.0.1",
 		SyslogPort:       514,
 		SyslogProto:      "udp",

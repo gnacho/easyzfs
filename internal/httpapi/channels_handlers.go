@@ -23,7 +23,8 @@ type channelInfo struct {
 	Configured bool   `json:"configured"`
 	Server     string `json:"server,omitempty"`  // ntfy: servidor sin topic
 	URL        string `json:"url,omitempty"`     // gotify / webhook
-	ChatID     string `json:"chat_id,omitempty"` // telegram
+	ChatID     string `json:"chat_id,omitempty"`           // telegram
+	ThreadID   string `json:"message_thread_id,omitempty"` // telegram (#210)
 	Host       string `json:"host,omitempty"`    // syslog / email
 	Port       int    `json:"port,omitempty"`
 	Proto      string `json:"proto,omitempty"`
@@ -43,6 +44,7 @@ type channelPatch struct {
 	Token      *string `json:"token"`
 	ClearToken bool    `json:"clear_token"`
 	ChatID     *string `json:"chat_id"`
+	ThreadID   *string `json:"message_thread_id"`
 	Host       *string `json:"host"`
 	Port       *int    `json:"port"`
 	Proto      *string `json:"proto"`
@@ -56,6 +58,9 @@ type channelPatch struct {
 
 // telegramTokenRe — formato del token de @BotFather: <id>:<secreto>.
 var telegramTokenRe = regexp.MustCompile(`^\d+:[A-Za-z0-9_-]{10,}$`)
+
+// telegramThreadRe — message_thread_id (#210): entero positivo, sin signo.
+var telegramThreadRe = regexp.MustCompile(`^[1-9]\d*$`)
 
 // testableChannel — canales que admiten prueba de envío. El webhook no: su
 // entrega es asíncrona (cola + DLQ) y no tiene un resultado síncrono que mostrar.
@@ -93,6 +98,7 @@ func (s *Server) getChannels(w http.ResponseWriter, r *http.Request) {
 		"telegram": {
 			Configured: cfg.TelegramBotToken != "" && cfg.TelegramChatID != "",
 			ChatID:     cfg.TelegramChatID,
+			ThreadID:   cfg.TelegramThreadID,
 			TokenSet:   cfg.TelegramBotToken != "",
 			Editable:   true,
 		},
@@ -162,6 +168,9 @@ func (s *Server) putChannel(w http.ResponseWriter, r *http.Request) {
 		applyValue(&cfg.TelegramBotToken, p.Token, p.ClearToken)
 		if p.ChatID != nil {
 			cfg.TelegramChatID = strings.TrimSpace(*p.ChatID)
+		}
+		if p.ThreadID != nil {
+			cfg.TelegramThreadID = strings.TrimSpace(*p.ThreadID)
 		}
 	case "syslog":
 		if p.Host != nil {
@@ -299,7 +308,7 @@ func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request) {
 	case "gotify":
 		cfg.GotifyURL, cfg.GotifyToken = "", ""
 	case "telegram":
-		cfg.TelegramBotToken, cfg.TelegramChatID = "", ""
+		cfg.TelegramBotToken, cfg.TelegramChatID, cfg.TelegramThreadID = "", "", ""
 	case "syslog":
 		cfg.SyslogHost, cfg.SyslogPort, cfg.SyslogProto, cfg.SyslogFacility = "", 0, "", 0
 	case "email":
@@ -357,6 +366,16 @@ func validateChannel(name string, cfg channels.Config) (string, string) {
 		}
 	case "telegram":
 		token, chat := cfg.TelegramBotToken != "", cfg.TelegramChatID != ""
+		// message_thread_id (#210): la Bot API lo declara Integer positivo y
+		// solo tiene sentido con un chat de destino.
+		if cfg.TelegramThreadID != "" {
+			if !telegramThreadRe.MatchString(cfg.TelegramThreadID) {
+				return "el id del tema debe ser un número entero positivo", "invalid_thread_id"
+			}
+			if !chat {
+				return "el id del tema requiere un chat id de destino", "incomplete"
+			}
+		}
 		if !token && !chat {
 			return "", "" // desactivado
 		}

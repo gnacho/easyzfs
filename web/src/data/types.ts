@@ -151,6 +151,7 @@ export interface ChannelInfo {
   server?: string;   // ntfy: servidor sin el topic
   url?: string;      // gotify / webhook
   chat_id?: string;  // telegram
+  message_thread_id?: string; // telegram: tema de un supergrupo con temas
   host?: string;     // syslog / email
   port?: number;
   proto?: string;
@@ -172,6 +173,7 @@ export interface ChannelPatch {
   token?: string;
   clear_token?: boolean;
   chat_id?: string;
+  message_thread_id?: string;
   host?: string;
   port?: number;
   proto?: string;

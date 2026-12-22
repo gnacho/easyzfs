@@ -310,6 +310,7 @@ export class MockProvider implements DataProvider {
     }
     if (patch.token) { c.token_set = true; c.configured = true; }
     if (patch.chat_id !== undefined) { c.chat_id = patch.chat_id; c.configured = true; }
+    if (patch.message_thread_id !== undefined) c.message_thread_id = patch.message_thread_id;
     if (patch.host !== undefined) { c.host = patch.host; c.configured = true; }
     if (patch.port !== undefined) c.port = patch.port;
     if (patch.proto !== undefined) c.proto = patch.proto;
