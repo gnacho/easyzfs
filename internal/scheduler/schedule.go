@@ -139,23 +139,46 @@ func NextRun(raw string, from time.Time) (time.Time, error) {
 	return s.Next(from), nil
 }
 
-// ParseRetention — '7d' (días), '1m' (30 días), '3m', '1y' (365 días).
+// maxRetentionDays — cota superior de la retención de snapshots, 100 años.
+//
+// No es un capricho: la retención acaba en 'time.Now().Add(-dur)' y
+// time.Duration es un int64 de NANOsegundos, así que se queda sin rango a los
+// ~292 años. Pasado ese punto la multiplicación desborda en silencio, la
+// duración sale NEGATIVA y el corte se va al FUTURO, con lo que SnapshotPrune
+// considera viejo todo lo que mira y borra hasta el último snapshot
+// automático del dataset y de su árbol. O sea: cuanta más retención pedías,
+// menos retenías. 100 años deja tres órdenes de magnitud de margen y está
+// muy por encima de cualquier uso real.
+const maxRetentionDays = 36500
+
+// retentionUnits — días por unidad. 'w' está porque el desplegable de tareas
+// ofrece '1 semana' desde siempre; sin ella, elegir esa opción devolvía 400.
+var retentionUnits = map[byte]int{
+	'd': 1,
+	'w': 7,
+	'm': 30,
+	'y': 365,
+}
+
+// ParseRetention — '7d' (días), '1w' (semanas), '1m' (30 días), '1y' (365).
+// El rango se valida en DÍAS, como entero, antes de construir la Duration:
+// así el desbordamiento no es que se compruebe, es que no puede ocurrir.
 func ParseRetention(s string) (time.Duration, error) {
 	if s == "" {
 		return 0, fmt.Errorf("retención vacía")
 	}
-	unit := s[len(s)-1]
+	mult, ok := retentionUnits[s[len(s)-1]]
+	if !ok {
+		return 0, fmt.Errorf("retención inválida %q (unidad d|w|m|y)", s)
+	}
 	n, err := strconv.Atoi(s[:len(s)-1])
 	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("retención inválida %q (ej: 7d, 1m, 3m, 1y)", s)
+		return 0, fmt.Errorf("retención inválida %q (ej: 7d, 1w, 3m, 1y)", s)
 	}
-	switch unit {
-	case 'd':
-		return time.Duration(n) * 24 * time.Hour, nil
-	case 'm':
-		return time.Duration(n) * 30 * 24 * time.Hour, nil
-	case 'y':
-		return time.Duration(n) * 365 * 24 * time.Hour, nil
+	// La comprobación va sobre el número de días, no sobre la Duration: si se
+	// hiciera después de multiplicar, ya sería tarde.
+	if n > maxRetentionDays/mult {
+		return 0, fmt.Errorf("retención %q demasiado larga (máximo %d días)", s, maxRetentionDays)
 	}
-	return 0, fmt.Errorf("retención inválida %q (unidad d|m|y)", s)
+	return time.Duration(n*mult) * 24 * time.Hour, nil
 }

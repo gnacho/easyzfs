@@ -43,6 +43,12 @@ var ValidTipos = map[string]bool{
 	"snapshot": true, "scrub": true, "trim": true, "smart_short": true, "smart_long": true,
 }
 
+// ValidRetentions — retenciones que ofrece el desplegable de tareas. Está
+// aquí para que un test pueda cruzar las dos orillas: lo que el front puede
+// mandar contra lo que ParseRetention acepta. Es justo la comprobación que
+// faltaba cuando '1w' estuvo en la UI sin estar en el parser (#225).
+var ValidRetentions = []string{"1w", "1m", "3m", "1y"}
+
 // ErrNotFound — job inexistente.
 var ErrNotFound = errors.New("job no encontrado")
 
