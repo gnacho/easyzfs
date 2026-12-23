@@ -356,7 +356,9 @@ func (s *Scheduler) runJob(ctx context.Context, j Job) {
 func (s *Scheduler) execute(ctx context.Context, j Job) error {
 	switch j.Tipo {
 	case "snapshot":
-		name := model.AutoSnapPrefix + time.Now().Format("20060102-1504")
+		// Con el id del job (#395): dos jobs en el mismo minuto ya no chocan, y
+		// cada uno poda solo lo suyo.
+		name := model.AutoSnapName(time.Now(), j.ID)
 		if err := s.actions.SnapshotCreate(ctx, "scheduler", j.Target, name, true); err != nil {
 			return err
 		}
@@ -365,7 +367,7 @@ func (s *Scheduler) execute(ctx context.Context, j Job) error {
 			if err != nil {
 				return err
 			}
-			n, err := s.actions.SnapshotPrune(ctx, "scheduler", j.Target, time.Now().Add(-dur))
+			n, err := s.actions.SnapshotPrune(ctx, "scheduler", j.Target, j.ID, time.Now().Add(-dur))
 			if err != nil {
 				return fmt.Errorf("prune: %w", err)
 			}
