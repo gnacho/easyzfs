@@ -43,7 +43,9 @@ case "$url" in
     else
       sha=$(printf '%s' "${CONTENIDO:?}" | sha256sum | cut -d' ' -f1)
     fi
-    printf '%s  easyzfs_linux_amd64\n' "$sha" > "${dest:?}"
+    # Las dos arquitecturas, como el checksums.txt real: el script elige la
+    # suya con uname -m y el release se compila también en arm64 (#504).
+    printf '%s  easyzfs_linux_amd64\n%s  easyzfs_linux_arm64\n' "$sha" "$sha" > "${dest:?}"
     ;;
   *easyzfs_linux_*)
     printf '%s' "${CONTENIDO:?}" > "${dest:?}"
