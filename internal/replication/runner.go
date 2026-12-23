@@ -387,7 +387,73 @@ func (r *Runner) postSuccess(ctx context.Context, j *Job, snap string) error {
 	}
 	j.LastBookmark = snap
 	r.prune(ctx, j)
+	r.pruneDest(ctx, j)
 	return nil
+}
+
+// pruneDest aplica la retención del job a sus snapshots ezrepl-*-j<id> en el
+// DESTINO (#474). Sin esto se acumulaban para siempre: un job horario dejaba
+// ~8.760 al año y el espacio liberado en el origen nunca se liberaba allí.
+// El más reciente se conserva siempre, sea cual sea su edad: es el que tiene
+// que coincidir con la base del próximo incremental. Solo toca los snapshots
+// con el sufijo de este job; los manuales o de otras herramientas, nunca.
+// Fallo no fatal, como prune: se registra y la próxima ejecución reintenta.
+func (r *Runner) pruneDest(ctx context.Context, j *Job) {
+	keep, err := scheduler.ParseRetention(retentionOrDefault(j.Retention))
+	if err != nil {
+		log.Printf("replication: job %d: retención %q: %v", j.ID, j.Retention, err)
+		return
+	}
+	out, err := r.destZFS(ctx, j, 60*time.Second, "list", "-H", "-t", "snapshot", "-o", "name", j.DestDataset)
+	if err != nil {
+		log.Printf("replication: job %d: prune destino list %s: %v", j.ID, j.DestDataset, err)
+		return
+	}
+	type destSnap struct {
+		name string
+		ts   time.Time
+	}
+	var snaps []destSnap
+	for _, l := range strings.Split(string(out), "\n") {
+		l = strings.TrimSpace(l)
+		if ts, ok := destSnapTime(l, j.DestDataset, j.ID); ok {
+			snaps = append(snaps, destSnap{l, ts})
+		}
+	}
+	sort.Slice(snaps, func(a, b int) bool { return snaps[a].ts.Before(snaps[b].ts) })
+	cutoff := time.Now().Add(-keep)
+	for _, s := range snaps[:max(0, len(snaps)-1)] {
+		if !s.ts.Before(cutoff) {
+			break // ordenados: el resto es más reciente
+		}
+		if _, err := r.destZFS(ctx, j, 60*time.Second, "destroy", s.name); err != nil {
+			log.Printf("replication: job %d: prune destino destroy %s: %v", j.ID, s.name, err)
+		}
+	}
+}
+
+// destSnapTime — fecha de un snapshot '<dest>@ezrepl-<AAAAMMDD-HHMMSS>-j<id>'
+// de ESTE job (la misma hora local con la que lo nombra snapNameFor).
+func destSnapTime(name, dest string, id int64) (time.Time, bool) {
+	prefix := dest + "@" + SnapPrefix
+	suffix := "-j" + strconv.FormatInt(id, 10)
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
+		return time.Time{}, false
+	}
+	ts := strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix)
+	t, err := time.ParseInLocation("20060102-150405", ts, time.Local)
+	return t, err == nil
+}
+
+// destZFS ejecuta un comando zfs en el destino: local, o vía SSH con las
+// mismas opciones que el envío. Los nombres ya pasaron ValidateDataset, así
+// que no llevan nada que la shell remota pueda interpretar.
+func (r *Runner) destZFS(ctx context.Context, j *Job, timeout time.Duration, args ...string) ([]byte, error) {
+	if j.DestType == "ssh" {
+		a := append(r.sshArgs(j), j.User+"@"+j.Host, "zfs")
+		return executil.RunDirect(ctx, timeout, "ssh", append(a, args...)...)
+	}
+	return executil.Run(ctx, timeout, "zfs", args...)
 }
 
 // prune conserva solo los 2 snapshots ezrepl-* más recientes del origen.

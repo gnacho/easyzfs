@@ -48,6 +48,7 @@ func (s *Server) createReplication(w http.ResponseWriter, r *http.Request) {
 		Raw         bool   `json:"raw"`
 		ForceFull   bool   `json:"force_full"`
 		Schedule    string `json:"schedule"`
+		Retention   string `json:"retention"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -59,6 +60,7 @@ func (s *Server) createReplication(w http.ResponseWriter, r *http.Request) {
 		Source: body.Source, DestType: body.DestType, DestDataset: body.DestDataset,
 		Host: body.Host, User: body.User, Port: body.Port,
 		Raw: body.Raw, ForceFull: body.ForceFull, Schedule: body.Schedule,
+		Retention: body.Retention,
 	}
 	if err := j.Validate(); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
@@ -90,9 +92,16 @@ func (s *Server) patchReplication(w http.ResponseWriter, r *http.Request) {
 		Schedule  *string `json:"schedule"`
 		ForceFull *bool   `json:"force_full"`
 		Raw       *bool   `json:"raw"`
+		Retention *string `json:"retention"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
+	}
+	if body.Retention != nil {
+		if _, err := scheduler.ParseRetention(*body.Retention); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
+			return
+		}
 	}
 	if body.Schedule != nil {
 		if _, err := scheduler.ParseSchedule(*body.Schedule); err != nil {
@@ -107,6 +116,12 @@ func (s *Server) patchReplication(w http.ResponseWriter, r *http.Request) {
 	if err := s.repl.Store().Update(r.Context(), id, body.Enabled, body.ForceFull, body.Raw, body.Schedule); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
+	}
+	if body.Retention != nil {
+		if err := s.repl.Store().SetRetention(r.Context(), id, *body.Retention); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
+		}
 	}
 	s.act.AuditOnly(r.Context(), actor(r), "replication.patch", r.PathValue("id"), body)
 	w.WriteHeader(http.StatusNoContent)

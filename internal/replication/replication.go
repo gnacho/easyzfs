@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+
+	"easyzfs/internal/scheduler"
 )
 
 // ErrNotFound — job de replicación inexistente.
@@ -36,6 +38,7 @@ type Job struct {
 	Raw          bool       `json:"raw"`        // zfs send -w (cifrados)
 	ForceFull    bool       `json:"force_full"` // permite destruir destino al divergir
 	Schedule     string     `json:"schedule"`
+	Retention    string     `json:"retention"` // snapshots ezrepl-* en el destino ('1m'...)
 	Enabled      bool       `json:"enabled"`
 	LastBookmark string     `json:"last_bookmark"`
 	LastRun      *time.Time `json:"last_run"`
@@ -109,6 +112,11 @@ func (j *Job) Validate() error {
 	default:
 		return fmt.Errorf("dest_type inválido %q (local|ssh)", j.DestType)
 	}
+	if j.Retention != "" {
+		if _, err := scheduler.ParseRetention(j.Retention); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -124,7 +132,7 @@ func NewStore(d *sql.DB) *Store { return &Store{db: d} }
 func (st *Store) List(ctx context.Context) ([]Job, error) {
 	rows, err := st.db.QueryContext(ctx,
 		`SELECT id, source, dest_type, dest_dataset, host, user, port, raw, force_full,
-		        schedule, enabled, last_bookmark, last_run, last_ok, last_error, created_at
+		        schedule, retention, enabled, last_bookmark, last_run, last_ok, last_error, created_at
 		 FROM replication_jobs ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -137,7 +145,7 @@ func (st *Store) List(ctx context.Context) ([]Job, error) {
 		var lastRun, lastOK sql.NullString
 		var created string
 		if err := rows.Scan(&j.ID, &j.Source, &j.DestType, &j.DestDataset, &j.Host, &j.User,
-			&j.Port, &raw, &ff, &j.Schedule, &en, &j.LastBookmark, &lastRun, &lastOK,
+			&j.Port, &raw, &ff, &j.Schedule, &j.Retention, &en, &j.LastBookmark, &lastRun, &lastOK,
 			&j.LastError, &created); err != nil {
 			return nil, err
 		}
@@ -162,7 +170,7 @@ func (st *Store) List(ctx context.Context) ([]Job, error) {
 func (st *Store) Get(ctx context.Context, id int64) (*Job, error) {
 	row := st.db.QueryRowContext(ctx,
 		`SELECT id, source, dest_type, dest_dataset, host, user, port,
-		        raw, force_full, schedule, enabled, last_bookmark, last_run, last_ok,
+		        raw, force_full, schedule, retention, enabled, last_bookmark, last_run, last_ok,
 		        last_error, created_at
 		 FROM replication_jobs WHERE id=?`, id)
 	var j Job
@@ -170,7 +178,7 @@ func (st *Store) Get(ctx context.Context, id int64) (*Job, error) {
 	var lastRun, lastOK sql.NullString
 	var created string
 	err := row.Scan(&j.ID, &j.Source, &j.DestType, &j.DestDataset, &j.Host, &j.User,
-		&j.Port, &raw, &ff, &j.Schedule, &en, &j.LastBookmark, &lastRun, &lastOK,
+		&j.Port, &raw, &ff, &j.Schedule, &j.Retention, &en, &j.LastBookmark, &lastRun, &lastOK,
 		&j.LastError, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -196,10 +204,10 @@ func (st *Store) Get(ctx context.Context, id int64) (*Job, error) {
 // Create inserta un job y devuelve su id.
 func (st *Store) Create(ctx context.Context, j *Job) (int64, error) {
 	res, err := st.db.ExecContext(ctx,
-		`INSERT INTO replication_jobs(source, dest_type, dest_dataset, host, user, port, raw, force_full, schedule, enabled)
-		 VALUES (?,?,?,?,?,?,?,?,?,1)`,
+		`INSERT INTO replication_jobs(source, dest_type, dest_dataset, host, user, port, raw, force_full, schedule, retention, enabled)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,1)`,
 		j.Source, j.DestType, j.DestDataset, j.Host, j.User, j.Port,
-		boolInt(j.Raw), boolInt(j.ForceFull), j.Schedule)
+		boolInt(j.Raw), boolInt(j.ForceFull), j.Schedule, retentionOrDefault(j.Retention))
 	if err != nil {
 		return 0, err
 	}
@@ -233,6 +241,23 @@ func (st *Store) Update(ctx context.Context, id int64, enabled, forceFull, raw *
 		}
 	}
 	return nil
+}
+
+// DefaultRetention — retención en el destino si no se indica otra (#474).
+const DefaultRetention = "1m"
+
+func retentionOrDefault(r string) string {
+	if r == "" {
+		return DefaultRetention
+	}
+	return r
+}
+
+// SetRetention cambia la retención en el destino de un job (#474).
+func (st *Store) SetRetention(ctx context.Context, id int64, retention string) error {
+	_, err := st.db.ExecContext(ctx,
+		"UPDATE replication_jobs SET retention=? WHERE id=?", retentionOrDefault(retention), id)
+	return err
 }
 
 // Delete elimina un job (solo la definición: no toca snapshots ni el destino).
