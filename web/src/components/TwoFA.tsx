@@ -8,7 +8,7 @@ import type { TwoFARecovery, TwoFASetup } from '../data/types';
 import { Badge } from './ui';
 import { IconCheck, IconRefresh, IconShield } from './icons';
 
-type Phase = 'loading' | 'off' | 'setup' | 'confirm' | 'active';
+type Phase = 'loading' | 'error' | 'off' | 'setup' | 'confirm' | 'active';
 
 export function TwoFAPanel() {
   const { t } = useApp();
@@ -35,10 +35,13 @@ export function TwoFAPanel() {
     try {
       const st = await getProvider().get2FAStatus();
       setPhase(st.enabled ? 'active' : 'off');
-    } catch {
-      setPhase('off');
+    } catch (e) {
+      // Sin respuesta no se sabe si está activo: antes se daba por
+      // desactivado y el panel lo afirmaba (#491).
+      setErr(errorMessage(e, t));
+      setPhase('error');
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => { void loadStatus(); }, [loadStatus]);
 
@@ -105,6 +108,12 @@ export function TwoFAPanel() {
       <p className="muted">{t('s_2fa_d')}</p>
 
       {phase === 'loading' && <p className="muted">{t('s_2fa_loading')}</p>}
+
+      {phase === 'error' && (
+        <button className="btn sm" style={{ marginTop: 10 }} onClick={() => { setPhase('loading'); void loadStatus(); }}>
+          <IconRefresh size={15} aria-hidden="true" /> {t('retry')}
+        </button>
+      )}
 
       {phase === 'off' && (
         <div style={{ display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
