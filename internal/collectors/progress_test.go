@@ -2,16 +2,19 @@
 package collectors
 
 import (
+	"fmt"
 	"testing"
 
 	"easyzfs/internal/model"
 )
 
-// Salida real de ejemplo: 'zpool status' con scrub al 45% (OpenZFS 2.2).
+// Salida de 'zpool status' con scrub al 45%, formato de OpenZFS 2.0/2.1:
+// "\t%s scanned at %s/s, %s issued at %s/s, %s total\n" (zpool_main.c). Las
+// tres cifras son examinado, emitido y total, en ese orden.
 const statusScrub45 = `  pool: tank
  state: ONLINE
   scan: scrub in progress since Tue Aug 12 02:00:00 2025
-	3.61T scanned at 150M/s, 8.02T issued at 200M/s, 8.02T total
+	3.61T scanned at 150M/s, 8.02T issued at 200M/s, 16.0T total
 	0B repaired, 45.01% done, 04:12:33 to go
 config:
 
@@ -25,13 +28,19 @@ config:
 errors: No known data errors
 `
 
-// Resilver al 12% (líneas separadas del 'scan:').
+// Resilver al 12%, formato de OpenZFS 2.2+:
+//
+//	"\t%s / %s scanned"  " at %s/s"  ", %s / %s issued"  " at %s/s"  "\n"
+//	"\t%s resilvered, %.2f%% done"  ", %s to go\n"
+//
+// Las dos cifras de bytes van SIEMPRE en la misma línea: el '\n' de
+// print_scan_scrub_resilver_status va detrás de 'issued'. Este fixture las
+// tenía en tres líneas sueltas, una forma que ningún zpool imprime (#276).
 const statusResilver12 = `  pool: ssd
  state: DEGRADED
   scan: resilver in progress since Tue Aug 12 10:00:00 2025
-	120G scanned at 1.2G/s
-	115G issued at 1.1G/s
-	12.30% done, 00:25:10 to go
+	120G / 1.00T scanned at 1.2G/s, 115G / 1000G issued at 1.1G/s
+	114G resilvered, 12.30% done, 00:25:10 to go
 config:
 
 	NAME          STATE     READ WRITE CKSUM
@@ -86,9 +95,18 @@ func TestParseStatusTextScrub45(t *testing.T) {
 	if s.EtaSec != 4*3600+12*60+33 {
 		t.Errorf("eta=%d, esperaba %d", s.EtaSec, 4*3600+12*60+33)
 	}
-	if s.BytesDone == 0 || s.BytesTotal == 0 {
-		t.Errorf("bytes done=%d total=%d, esperaba >0 (scanned/issued)", s.BytesDone, s.BytesTotal)
+	// Examinado y total, las mismas dos cantidades que publica la vía JSON
+	// (examined/to_examine). El 8.02T de 'issued' que va en medio es otra
+	// cosa y no puede acabar de total (#276).
+	if gb(s.BytesDone) != "3.61T" || gb(s.BytesTotal) != "16.00T" {
+		t.Errorf("bytes done=%s total=%s, esperaba 3.61T/16.00T", gb(s.BytesDone), gb(s.BytesTotal))
 	}
+}
+
+// gb — tamaño en TiB con dos decimales, para comparar sin depender del
+// formateador de la app.
+func gb(n uint64) string {
+	return fmt.Sprintf("%.2fT", float64(n)/(1<<40))
 }
 
 func TestParseStatusTextResilver12(t *testing.T) {
@@ -104,6 +122,9 @@ func TestParseStatusTextResilver12(t *testing.T) {
 	}
 	if s.EtaSec != 25*60+10 {
 		t.Errorf("eta=%d, esperaba %d", s.EtaSec, 25*60+10)
+	}
+	if gb(s.BytesDone) != "0.12T" || gb(s.BytesTotal) != "1.00T" {
+		t.Errorf("bytes done=%s total=%s, esperaba 0.12T/1.00T", gb(s.BytesDone), gb(s.BytesTotal))
 	}
 }
 
@@ -176,11 +197,13 @@ func TestParseStatusJSONScanBytes(t *testing.T) {
 }
 
 // Salida de 'zpool status' con RAID-Z expansion en curso (OpenZFS 2.3):
-// la línea 'scan:' anuncia la expansión y la siguiente trae % y ETA.
+// "\t%s / %s copied at %s/s, %.2f%% done" (print_raidz_expand_status). Antes
+// este fixture decía "2.40T copied at 180M/s", una forma que ninguna versión
+// imprime, y por eso no cazaba que el parser se quedaba con el total (#276).
 const statusExpandRunning = `  pool: tank
  state: ONLINE
   scan: raidz expansion in progress since Tue Aug 12 02:00:00 2025
-	2.40T copied at 180M/s, 45.67% done, 01:12:33 to go
+	2.40T / 5.26T copied at 180M/s, 45.67% done, 01:12:33 to go
 config:
 
 	NAME        STATE     READ WRITE CKSUM
@@ -209,8 +232,8 @@ func TestParseStatusTextExpandRunning(t *testing.T) {
 	if s.EtaSec != 3600+12*60+33 {
 		t.Errorf("eta=%d, esperaba %d", s.EtaSec, 3600+12*60+33)
 	}
-	if s.BytesDone == 0 {
-		t.Errorf("bytes_done=0, esperaba >0 (copied)")
+	if gb(s.BytesDone) != "2.40T" || gb(s.BytesTotal) != "5.26T" {
+		t.Errorf("bytes done=%s total=%s, esperaba 2.40T/5.26T", gb(s.BytesDone), gb(s.BytesTotal))
 	}
 	if len(p.RaidzVdevs) != 1 || p.RaidzVdevs[0] != "raidz2-0" {
 		t.Errorf("raidz_vdevs=%v, esperaba [raidz2-0]", p.RaidzVdevs)
