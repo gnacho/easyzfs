@@ -96,6 +96,12 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 - `POST /api/snapshots` `{dataset, name, recursive}` → 201
 - `DELETE /api/snapshots/{full}` `{confirm}` → 204 (`full` = `tank/docs@snap`, URL-encoded)
 - `POST /api/snapshots/{full}/rollback` `{confirm}` → 202
+- `POST /api/snapshots/{full}/clone` `{target, mountpoint?}` → 201
+- `GET /api/snapshots/diff?from=<full>&to=<full>` → `[{type, file_type?, path, new_path?}]`, un elemento por cambio entre los dos snapshots.
+  - `type` — `+` creado, `-` borrado, `M` modificado, `R` renombrado.
+  - `file_type` — qué era el objeto: `F` fichero, `/` directorio, `@` enlace simbólico, `|` FIFO, `=` socket, `B` bloque, `C` carácter, `>` puerta, `P` puerto, `?` desconocido.
+  - `new_path` — solo en los `R`, con la ruta nueva.
+  - Las rutas son absolutas, con el punto de montaje del dataset delante. `zfs` escapa los caracteres de control, así que una ruta nunca trae tabuladores ni saltos de línea.
 
 ## Jobs (tareas programadas)
 - `GET /api/jobs` → `[{id, tipo:"snapshot"|"scrub"|"trim"|"smart_short"|"smart_long", target, schedule, retention, enabled, last_run, last_result, next_run}]`

@@ -355,6 +355,9 @@ export interface SnapshotGroup {
 // Entrada de 'zfs diff -FHt' (GET /api/snapshots/diff?from=&to=)
 export interface DiffEntry {
   type: string;    // M, +, -, R
+  // Qué era el objeto: F fichero, / directorio, @ enlace simbólico,
+  // | FIFO, = socket, B bloque, C carácter, > puerta, P puerto, ? desconocido.
+  file_type?: string;
   path: string;
   new_path?: string;
 }

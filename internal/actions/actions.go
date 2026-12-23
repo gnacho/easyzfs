@@ -57,9 +57,13 @@ var ValidTopos = map[string]bool{
 
 // DiffEntry — entrada de 'zfs diff -FHt' (un cambio entre dos snapshots).
 type DiffEntry struct {
-	Type    string `json:"type"`     // M, +, -, R
-	Path    string `json:"path"`
-	NewPath string `json:"new_path,omitempty"`
+	Type string `json:"type"` // M, + , -, R
+	// FileType — qué era el objeto, según get_what() de libzfs_diff.c:
+	// F fichero, / directorio, @ enlace simbólico, | FIFO, = socket,
+	// B bloque, C carácter, > puerta, P puerto, ? desconocido.
+	FileType string `json:"file_type,omitempty"`
+	Path     string `json:"path"`
+	NewPath  string `json:"new_path,omitempty"`
 }
 
 // Service ejecuta operaciones contra el sistema y las audita.
@@ -799,23 +803,50 @@ func (s *Service) SnapshotDiff(ctx context.Context, older, newer string) ([]Diff
 	if err != nil {
 		return nil, fmt.Errorf("diff entre snapshots: %w", err)
 	}
+	return parseDiffLines(string(out)), nil
+}
+
+// parseDiffLines — columnas de 'zfs diff -FHt'. Separado de la ejecución para
+// poder probarlo sin un ZFS delante, que es lo que faltaba para que el error
+// de índices de #279 se viera.
+//
+// El orden lo fijan print_file() y print_rename() de lib/libzfs/libzfs_diff.c,
+// y cada opción añade su columna:
+//
+//	-t  ts        "%10lld.%09lld\t"
+//	    cambio    "%c\t"            M, +, -, R
+//	-F  tipo      "%c\t"            F, /, @, |, =, B, C, >, P, ?
+//	    ruta      print_cmn()
+//
+//	ts \t cambio \t tipo \t ruta [\t ruta_nueva]
+//
+// O sea CUATRO columnas mínimo. Leer la ruta de f[2] devuelve el carácter del
+// tipo de fichero, no una ruta, que es lo que el endpoint venía publicando.
+//
+// Dos formas más sobre la misma salida:
+//   - print_link_change() añade "\t(%+d)" detrás de la ruta cuando cambia el
+//     número de enlaces duros, así que una línea M puede traer 5 campos sin
+//     ser un rename: el tipo de cambio manda, no el número de campos.
+//   - print_rename() con -H separa las dos rutas con un tabulador pelado. Es
+//     seguro partir por tabuladores porque zfs escapa los caracteres de
+//     control de las rutas salvo con -h (no_mangle), que no se le pasa.
+func parseDiffLines(out string) []DiffEntry {
 	var entries []DiffEntry
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		if line == "" {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		// zfs diff -FHt → ts\ttype\tpath[\tnew_path]
-		if len(f) < 3 {
+		if len(f) < 4 {
 			continue
 		}
-		e := DiffEntry{Type: f[1], Path: f[2]}
-		if e.Type == "R" && len(f) > 3 {
-			e.NewPath = f[3]
+		e := DiffEntry{Type: f[1], FileType: f[2], Path: f[3]}
+		if e.Type == "R" && len(f) > 4 {
+			e.NewPath = f[4]
 		}
 		entries = append(entries, e)
 	}
-	return entries, nil
+	return entries
 }
 
 // --- SMART ---
