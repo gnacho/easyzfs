@@ -128,13 +128,24 @@ func (s *Server) backupImport(w http.ResponseWriter, r *http.Request) {
 	const maxBytes = 4 << 30 // 4 GiB
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 
+	// Una importación ya aceptada va a cerrar la BD y reiniciar el proceso:
+	// no tiene sentido recibir otra (hasta 4 GiB) para tirarla.
+	if s.importing.Load() {
+		writeErr(w, http.StatusConflict, "import_in_progress", "ya hay una importación en curso; el servicio se va a reiniciar")
+		return
+	}
+
 	dbPath := s.cfg.DBPath
-	tmpPath := dbPath + ".import"
-	out, err := os.Create(tmpPath)
+	// Temporal PROPIO de cada petición, en el directorio de la BD para que el
+	// rename del swap siga siendo atómico. Con una ruta fija, una segunda
+	// subida truncaba el fichero que la primera ya había verificado y se
+	// instalaba a medio escribir: BD malformada y reinicios en bucle (#338).
+	out, err := os.CreateTemp(filepath.Dir(dbPath), filepath.Base(dbPath)+".import-*")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "import_error", err.Error())
 		return
 	}
+	tmpPath := out.Name()
 	_, copyErr := io.Copy(out, r.Body)
 	out.Close()
 	if copyErr != nil {
@@ -154,6 +165,13 @@ func (s *Server) backupImport(w http.ResponseWriter, r *http.Request) {
 	if err := db.CheckImportable(r.Context(), tmpPath); err != nil {
 		os.Remove(tmpPath)
 		writeErr(w, http.StatusBadRequest, "invalid_backup", err.Error())
+		return
+	}
+
+	// Solo una importación verificada se queda con el swap.
+	if !s.importing.CompareAndSwap(false, true) {
+		os.Remove(tmpPath)
+		writeErr(w, http.StatusConflict, "import_in_progress", "ya hay una importación en curso; el servicio se va a reiniciar")
 		return
 	}
 
