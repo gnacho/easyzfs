@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,7 +40,11 @@ import (
 type Server struct {
 	// importing: ya hay una importación de copia aceptada y su swap está en
 	// marcha. Solo una puede ganar; el resto recibe 409 (#338).
-	importing    atomic.Bool
+	importing atomic.Bool
+	// cfgMu serializa las escrituras leer-modificar-guardar de canales y
+	// ajustes: cada una guarda el objeto ENTERO, así que dos en paralelo
+	// perdían el cambio de la otra (#361). Son raras y solo de admin.
+	cfgMu        sync.Mutex
 	cfg          *config.Config
 	db           *sql.DB
 	auth         *auth.Manager

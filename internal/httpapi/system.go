@@ -188,6 +188,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &st) {
 		return
 	}
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	cur, err := s.settings.Load(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
