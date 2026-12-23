@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,11 @@ const (
 	loginBlockAfter    = 10
 	loginWindow        = time.Minute
 	loginBlockDuration = 15 * time.Minute
+
+	// loginMaxKeys — tope duro de claves vivas. Existe porque la clave
+	// incluye el usuario y un solo cliente puede fabricar claves nuevas sin
+	// límite con solo cambiar el nombre que envía.
+	loginMaxKeys = 1024
 )
 
 // loginAttempt — estado del limiter para una clave IP+usuario.
@@ -35,6 +41,14 @@ type loginAttempt struct {
 	window    []time.Time // timestamps de intentos en la ventana deslizante
 	failures  int         // fallos consecutivos
 	blockedTo time.Time   // bloqueado hasta
+
+	// visto — último contacto con esta clave, pase lo que pase: alta, intento
+	// concedido, intento denegado, fallo o acierto. Es lo único que la higiene
+	// mira para decidir si una clave ya no hace falta. Antes se deducía de la
+	// ventana y de blockedTo, y una entrada recién creada no tiene ni lo uno
+	// ni lo otro: se la tomaba por abandonada desde hacía dos mil años y se
+	// borraba a sí misma en el acto (#339).
+	visto time.Time
 }
 
 // loginLimiter agrupa los intentos por clave "IP|usuario".
@@ -48,29 +62,33 @@ func newLoginLimiter() *loginLimiter {
 }
 
 // allow registra un intento y dice si puede proceder (y cuándo reintentar).
+//
+// El intento se anota ANTES de pasar la higiene, y la higiene nunca toca la
+// clave en curso. Al revés -que es como estaba- la entrada recién creada
+// llegaba a la purga con la ventana vacía y sin fallos, o sea indistinguible de
+// una abandonada, y se borraba a sí misma; a partir de ahí cada clave nueva era
+// un objeto huérfano fuera del mapa, allow la veía siempre limpia y failure no
+// la encontraba para anotar nada. Medido: con el mapa en su tope, 50 intentos
+// contra un usuario, 0 rechazados (#339).
 func (l *loginLimiter) allow(key string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	a, ok := l.att[key]
 	if !ok {
-		a = &loginAttempt{}
+		a = &loginAttempt{visto: now}
 		l.att[key] = a
-	}
-	// higiene best-effort: purga de claves sin actividad reciente
-	if len(l.att) > 1024 {
-		for k, v := range l.att {
-			v.mu.Lock()
-			stale := now.Sub(v.lastSeen()) > loginBlockDuration &&
-				len(v.window) == 0 && v.failures == 0
-			v.mu.Unlock()
-			if stale {
-				delete(l.att, k)
-			}
-		}
 	}
 	l.mu.Unlock()
 
+	permitido, espera := a.registra(now)
+	l.higiene(key, now)
+	return permitido, espera
+}
+
+// registra decide y anota el intento sobre la entrada de una clave.
+func (a *loginAttempt) registra(now time.Time) (bool, time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.visto = now
 	if now.Before(a.blockedTo) {
 		return false, time.Until(a.blockedTo)
 	}
@@ -90,12 +108,64 @@ func (l *loginLimiter) allow(key string, now time.Time) (bool, time.Duration) {
 	return true, 0
 }
 
-// lastSeen devuelve el último intento registrado (llamar con a.mu tomado).
-func (a *loginAttempt) lastSeen() time.Time {
-	if n := len(a.window); n > 0 {
-		return a.window[n-1]
+// higiene acota la memoria del mapa. Dos reglas y un orden:
+//
+//  1. Se van las claves sin contacto en más de lo que dura un bloqueo entero,
+//     que ya no pueden decidir nada. Ni la clave en curso ni ninguna bloqueada:
+//     las bloqueadas son justo las que hay que conservar, porque borrarlas
+//     levanta el bloqueo.
+//  2. Si aun así se pasa del tope, caen las más antiguas. Primero las no
+//     bloqueadas; solo si no queda ninguna se sacrifican bloqueos, empezando
+//     por los que antes expiran. Perder un bloqueo bajo una avalancha es malo,
+//     pero crecer sin tope con MemoryMax=256M en la unidad mata el proceso y se
+//     pierden TODOS los bloqueos, además del servicio.
+func (l *loginLimiter) higiene(actual string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.att) <= loginMaxKeys {
+		return
 	}
-	return a.blockedTo
+	type viva struct {
+		key       string
+		visto     time.Time
+		blockedTo time.Time
+	}
+	vivas := make([]viva, 0, len(l.att))
+	for k, v := range l.att {
+		if k == actual {
+			continue
+		}
+		v.mu.Lock()
+		vi, bt := v.visto, v.blockedTo
+		v.mu.Unlock()
+		bloqueada := now.Before(bt)
+		if !bloqueada && now.Sub(vi) > loginBlockDuration {
+			delete(l.att, k)
+			continue
+		}
+		vivas = append(vivas, viva{key: k, visto: vi, blockedTo: bt})
+	}
+	if len(l.att) <= loginMaxKeys {
+		return
+	}
+	// Las no bloqueadas primero, y dentro de cada grupo la más antigua antes.
+	sort.Slice(vivas, func(i, j int) bool {
+		bi := now.Before(vivas[i].blockedTo)
+		bj := now.Before(vivas[j].blockedTo)
+		if bi != bj {
+			return bj
+		}
+		if bi {
+			return vivas[i].blockedTo.Before(vivas[j].blockedTo)
+		}
+		return vivas[i].visto.Before(vivas[j].visto)
+	})
+	for _, v := range vivas {
+		if len(l.att) <= loginMaxKeys {
+			return
+		}
+		delete(l.att, v.key)
+	}
 }
 
 // success resetea los fallos consecutivos de la clave.
@@ -113,6 +183,10 @@ func (l *loginLimiter) success(key string) {
 }
 
 // failure anota un fallo; tras loginBlockAfter consecutivos, bloquea 15 min.
+//
+// No refresca 'visto': el handler siempre llama antes a allow, que ya lo ha
+// hecho, y failure ni siquiera da de alta la clave si no existe. Refrescar aquí
+// era una línea que ningún gate podía tumbar.
 func (l *loginLimiter) failure(key string, now time.Time) {
 	l.mu.Lock()
 	a, ok := l.att[key]
