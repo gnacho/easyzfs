@@ -18,6 +18,10 @@
 #     arquitectura, y el resultado es un servicio que ya no arranca y una
 #     interfaz que ya no existe para arreglarlo.
 #
+#  3. Los helpers privilegiados (easyzfs-sysd, easyzfs-hostns y este mismo
+#     script) viajan dentro del binario y se sincronizan desde aquí, que es
+#     donde hay root. Ver sync_helpers más abajo (#290).
+#
 # Uso: easyzfs-apply.sh <directorio-de-actualización> <binario-instalado>
 set -eu
 
@@ -99,6 +103,58 @@ fi
 
 install -m 0755 "$SRC" "$INSTALL_BIN"
 log "${MODE}: instalada la versión ${NEW_VER} en ${INSTALL_BIN}"
+
+# Los helpers privilegiados que acompañan a ESTA versión los lleva dentro el
+# propio binario, así que se sincronizan aquí, con el binario ya instalado y
+# antes de reiniciar. Hasta ahora no se tocaban nunca: el updater reemplazaba el
+# binario y easyzfs-sysd se quedaba como estuviera el día de la instalación,
+# con lo que cada arreglo del helper no llegaba jamás a un host en marcha
+# (#290). Vale igual para el rollback: lo que corresponde es el helper de la
+# versión que se acaba de poner.
+sync_helpers() {
+  bin="$1"
+  # Un binario anterior a esta función no conoce la opción y no hay nada que
+  # sincronizar: no es un error, es el host del que venimos.
+  if ! "$bin" -helpers >/dev/null 2>&1; then
+    log "el binario instalado no lleva helpers empotrados; no se sincroniza nada"
+    return 0
+  fi
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    log "AVISO: sin sha256sum no se pueden comparar los helpers; no se sincroniza nada"
+    return 0
+  fi
+  "$bin" -helpers | while read -r name mode path sha; do
+    [ -n "$name" ] && [ -n "$path" ] && [ -n "$sha" ] || continue
+    # Solo se actualiza lo que ya está instalado donde se espera. Si no está,
+    # este script no es quién para decidir dónde debería ir: eso es cosa de
+    # install.sh, y la interfaz avisa de lo que no cuadre.
+    if [ ! -f "$path" ]; then
+      log "helper ausente, no se instala desde aquí: ${path}"
+      continue
+    fi
+    cur="$(sha256sum "$path" | cut -d" " -f1)"
+    [ "$cur" = "$sha" ] && continue
+    tmp="$(mktemp "$(dirname "$path")/.easyzfs-helper.XXXXXX")" || continue
+    if ! "$bin" -write-helper "$name" > "$tmp"; then
+      rm -f "$tmp"
+      log "AVISO: no se pudo extraer ${name} del binario; ${path} se queda como estaba"
+      continue
+    fi
+    got="$(sha256sum < "$tmp" | cut -d" " -f1)"
+    if [ "$got" != "$sha" ]; then
+      rm -f "$tmp"
+      log "AVISO: lo extraído para ${name} no cuadra con su hash; ${path} se queda como estaba"
+      continue
+    fi
+    chmod "$mode" "$tmp"
+    # mv y no install: este script es uno de los helpers que se actualizan, y
+    # reescribir en el sitio un fichero que la shell está leyendo no lo
+    # garantiza nadie. Con mv el proceso en marcha conserva su inodo.
+    mv -f "$tmp" "$path"
+    log "helper actualizado: ${path} (${name})"
+  done
+}
+sync_helpers "$INSTALL_BIN"
 
 if [ "$MODE" = rollback ]; then
   # La copia se consume: ya está instalada, así que dejarla anunciaría un

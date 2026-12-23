@@ -765,9 +765,10 @@ install_binary() {
   ok "Binario instalado en ${INSTALL_BIN}"
 }
 
-# install_deploy_file NOMBRE DESTINO MODO — instala un fichero de deploy/:
-# el que acompaña al instalador o al binario local si existe; si no (p. ej.
-# 'curl … | bash', sin repo clonado), lo descarga del repo público.
+# install_deploy_file NOMBRE DESTINO MODO — instala un fichero de deploy/, por
+# este orden: el que acompaña al instalador o al binario local, el que lleva
+# empotrado el binario YA INSTALADO (que es el de su misma versión, #290) y,
+# como último recurso, el de la rama main del repositorio público.
 install_deploy_file() {
   local name="$1" dest="$2" mode="$3" src=""
   local script_dir; script_dir="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo .)"
@@ -779,19 +780,36 @@ install_deploy_file() {
   if [ -n "$src" ]; then
     run "${SUDO[@]}" install -m "$mode" "$src" "$dest" \
       || die "No se pudo instalar ${name} en ${dest}"
-  else
-    local url="https://raw.githubusercontent.com/gnacho/easyzfs/main/deploy/${name}"
-    info "Descargando ${name}: $url"
-    if [ "$DRY_RUN" = "1" ]; then
-      info "[DRY-RUN] curl -fsSL '${url}' → ${dest}"
+    return 0
+  fi
+  # El binario ya instalado lleva dentro los helpers de SU versión, así que es
+  # mejor fuente que la rama main: bajar de main el helper que acompaña a un
+  # binario de hace tres releases es la desincronización de #290 al revés, y
+  # pasa en toda instalación que no sea desde un clon del repositorio.
+  if [ "$DRY_RUN" != "1" ] && [ -x "$INSTALL_BIN" ] \
+     && "$INSTALL_BIN" -write-helper "$name" >/dev/null 2>&1; then
+    local emb; emb="$(mktemp)"
+    if "$INSTALL_BIN" -write-helper "$name" > "$emb" 2>/dev/null && [ -s "$emb" ]; then
+      info "Extraído ${name} del binario instalado (${INSTALL_BIN})"
+      run "${SUDO[@]}" install -m "$mode" "$emb" "$dest" \
+        || { rm -f "$emb"; die "No se pudo instalar ${name} en ${dest}"; }
+      rm -f "$emb"
       return 0
     fi
-    local tmp; tmp="$(mktemp)"
-    curl -fsSL "$url" -o "$tmp" || { rm -f "$tmp"; die "No se pudo descargar ${name}."; }
-    run "${SUDO[@]}" install -m "$mode" "$tmp" "$dest" \
-      || { rm -f "$tmp"; die "No se pudo instalar ${name} en ${dest}"; }
-    rm -f "$tmp"
+    rm -f "$emb"
+    info "AVISO: ${name} no se pudo extraer del binario; se descarga"
   fi
+  local url="https://raw.githubusercontent.com/gnacho/easyzfs/main/deploy/${name}"
+  info "Descargando ${name}: $url"
+  if [ "$DRY_RUN" = "1" ]; then
+    info "[DRY-RUN] curl -fsSL '${url}' → ${dest}"
+    return 0
+  fi
+  local tmp; tmp="$(mktemp)"
+  curl -fsSL "$url" -o "$tmp" || { rm -f "$tmp"; die "No se pudo descargar ${name}."; }
+  run "${SUDO[@]}" install -m "$mode" "$tmp" "$dest" \
+    || { rm -f "$tmp"; die "No se pudo instalar ${name} en ${dest}"; }
+  rm -f "$tmp"
 }
 
 # install_sysd_helper — helpers root confinados: easyzfs-sysd (edición y
