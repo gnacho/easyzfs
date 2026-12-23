@@ -112,14 +112,28 @@ func (s SMTP) Validate() error {
 	return nil
 }
 
-func tlsPolicy(enc string) mail.TLSPolicy {
+// tlsOptions traduce SMTP_ENCRYPTION a opciones de go-mail (#424).
+//
+//   - tls: TLS implícito (SMTPS, normalmente el 465). Antes se traducía a
+//     TLSMandatory, que en go-mail es "STARTTLS obligatorio" sobre TCP en
+//     claro: contra un 465 cliente y servidor se esperaban el uno al otro hasta
+//     el timeout (medido contra smtp.gmail.com:465). El TLS implícito solo lo
+//     activa WithSSL.
+//   - starttls: STARTTLS OBLIGATORIO. Antes era TLSOpportunistic, que seguía en
+//     claro si el servidor no lo ofrecía (o alguien en medio lo quitaba)
+//     mientras la UI decía STARTTLS. Quien quiera texto plano tiene "none".
+//   - none: sin cifrar.
+//
+// Un valor desconocido se trata como starttls: mejor fallar con un error claro
+// que mandar en claro por un typo.
+func tlsOptions(enc string) []mail.Option {
 	switch strings.ToLower(enc) {
 	case "tls":
-		return mail.TLSMandatory
+		return []mail.Option{mail.WithSSL()}
 	case "none":
-		return mail.NoTLS
+		return []mail.Option{mail.WithTLSPolicy(mail.NoTLS)}
 	default:
-		return mail.TLSOpportunistic
+		return []mail.Option{mail.WithTLSPolicy(mail.TLSMandatory)}
 	}
 }
 
@@ -130,9 +144,9 @@ func NewMailer(s SMTP) (*Mailer, error) {
 	}
 	opts := []mail.Option{
 		mail.WithPort(s.Port),
-		mail.WithTLSPolicy(tlsPolicy(s.Encryption)),
 		mail.WithTimeout(s.Timeout),
 	}
+	opts = append(opts, tlsOptions(s.Encryption)...)
 	if s.User != "" {
 		opts = append(opts,
 			mail.WithSMTPAuth(mail.SMTPAuthPlain),
