@@ -125,7 +125,7 @@ export class MockProvider implements DataProvider {
     { name: 'tank/fotos', type: 'fs', compression: 'lz4', used_bytes: Math.round(2.8 * TiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: Math.round(4 * TiB), mountpoint: '/tank/fotos', encryption: 'off', keystatus: '-' },
     { name: 'tank/backups', type: 'fs', compression: 'zstd', used_bytes: Math.round(0.9 * TiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: Math.round(1 * TiB), mountpoint: '/tank/backups', encryption: 'off', keystatus: '-' },
     // Cifrado nativo desbloqueado (clave cargada, montado)
-    { name: 'tank/secretos', type: 'fs', compression: 'zstd', used_bytes: Math.round(42 * GiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: 0, mountpoint: '/tank/secretos', encryption: 'aes-256-gcm', keystatus: 'available' },
+    { name: 'tank/secretos', type: 'fs', compression: 'zstd-3', used_bytes: Math.round(42 * GiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: 0, mountpoint: '/tank/secretos', encryption: 'aes-256-gcm', keystatus: 'available' },
     // Cifrado nativo bloqueado (sin clave: no montado; se abre con Desbloquear)
     { name: 'tank/boveda', type: 'fs', compression: 'zstd', used_bytes: Math.round(512 * GiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: 0, mountpoint: '—', encryption: 'aes-256-gcm', keystatus: 'unavailable' },
     { name: 'ssd/vm-docker', type: 'volume', compression: 'lz4', used_bytes: Math.round(180 * GiB), avail_bytes: Math.round(640 * GiB), quota_bytes: 0, mountpoint: '—', encryption: 'off', keystatus: '-' },
@@ -699,7 +699,7 @@ export class MockProvider implements DataProvider {
     let props = this.datasetProps[name];
     if (!props) {
       props = [
-        this.propVal(name, 'compression', 'lz4'),
+        this.propVal(name, 'compression', this.datasets.find((d) => d.name === name)?.compression ?? 'lz4'),
         this.propVal(name, 'recordsize', '128K'),
         this.propVal(name, 'atime', 'on', 'default'),
         this.propVal(name, 'relatime', 'on', 'default'),
