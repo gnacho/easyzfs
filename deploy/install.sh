@@ -1206,6 +1206,11 @@ write_unit() {
 Description=EasyZFS — gestión ZFS del NAS (colector + PWA)
 After=network-online.target
 Wants=network-online.target
+# Arrancar antes de que exista /dev/zfs deja a 'zpool events' sin con quién
+# hablar. Sin Wants ni Requires a propósito: si el host no tiene ZFS (demo,
+# contenedor) la app arranca igual, y After= sobre un target inexistente no
+# hace nada.
+After=zfs.target zfs-import.target
 
 [Service]
 Type=simple
