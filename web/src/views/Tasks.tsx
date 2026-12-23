@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { getProvider } from '../data';
 import { subscribeEvents } from '../data/events';
-import type { Job, JobType } from '../data/types';
+import { ApiError, type Job, type JobType } from '../data/types';
 import { useData } from '../ui/useData';
 import { errorMessage, useApp } from '../ui/store';
 import { timeAgo } from '../ui/format';
@@ -25,12 +25,21 @@ export default function Tasks() {
   const ops = useData((p) => p.getLongOps());
   const repl = useData((p) => p.getReplicationJobs());
   const [err, setErr] = useState('');
+  // Tareas lanzadas con "Ejecutar ahora" que aún no han emitido job.finished.
+  // No tienen longop (las de replicación sí), así que el front lo lleva en
+  // local; el backend responde 409 igualmente si llega una segunda (#349).
+  const [launched, setLaunched] = useState<Set<number>>(() => new Set());
+  const setLaunchedFor = (id: number, on: boolean) => setLaunched((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  });
 
   // Cuando termina una tarea (evento) recargamos lista e historial; las
   // operaciones largas se refrescan con cada cambio de estado (longop.update)
   useEffect(() => subscribeEvents((ev) => {
     if (ev.type === 'job.finished' || ev.type === 'scrub.progress') {
-      if (ev.type === 'job.finished') { jobs.reload(); hist.reload(); }
+      if (ev.type === 'job.finished') { setLaunchedFor(ev.id, false); jobs.reload(); hist.reload(); }
     }
     if (ev.type === 'longop.update') { ops.reload(); repl.reload(); }
     if (ev.type === 'replication.finished') { repl.reload(); hist.reload(); }
@@ -55,8 +64,14 @@ export default function Tasks() {
 
   const run = async (id: number) => {
     setErr('');
+    setLaunchedFor(id, true);
     try { await getProvider().runJob(id); jobs.reload(); hist.reload(); notify(t('toast_task_started'), 'ok'); }
-    catch (e) { const m = errorMessage(e, t); setErr(m); notify(m, 'err'); }
+    catch (e) {
+      // 409 already_running: sigue en curso, el botón se queda desactivado
+      // hasta su job.finished. Cualquier otro error: no hay nada corriendo.
+      if (!(e instanceof ApiError && e.code === 'already_running')) setLaunchedFor(id, false);
+      const m = errorMessage(e, t); setErr(m); notify(m, 'err');
+    }
   };
   const toggleEnabled = async (j: Job, on: boolean) => {
     setErr('');
@@ -128,7 +143,7 @@ export default function Tasks() {
                 </div>
               </div>
               <button className="btn sm" onClick={() => openModal('sched', { job: j })}>{t('edit')}</button>
-              <button className="btn sm" onClick={() => run(j.id)}>{t('run_now')}</button>
+              <button className="btn sm" onClick={() => run(j.id)} disabled={launched.has(j.id)}>{t('run_now')}</button>
               <Switch checked={j.enabled} onChange={(on) => toggleEnabled(j, on)}
                 ariaLabel={j.enabled ? t('active') : t('paused')} />
             </div>
