@@ -24,6 +24,8 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -254,7 +256,7 @@ func (n *Notifier) sendOnce(url string, eventID int64, body []byte) error {
 	}
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return err
+		return redactURLErr(err)
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyCap))
@@ -262,6 +264,35 @@ func (n *Notifier) sendOnce(url string, eventID int64, body []byte) error {
 		return nil
 	}
 	return &httpStatusError{status: resp.StatusCode, body: string(respBody)}
+}
+
+// redactURLErr — el *url.Error de net/http lleva la URL entera, y en los
+// webhooks de Slack/Discord la URL ES la credencial (#342). Sin esto acababa
+// en la DLQ (BD y backups) y en el journal en cada alerta con el receptor
+// caído (#393). Se queda solo esquema y host: no se sabe qué parte de la ruta
+// es secreta en un receptor cualquiera.
+func redactURLErr(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	clean := *ue
+	clean.URL = redactURL(ue.URL)
+	if ue.Err != nil && ue.URL != "" {
+		clean.Err = errors.New(strings.ReplaceAll(ue.Err.Error(), ue.URL, clean.URL))
+	}
+	return &clean
+}
+
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "***"
+	}
+	if u.Path == "" && u.RawQuery == "" && u.User == nil {
+		return u.Scheme + "://" + u.Host
+	}
+	return u.Scheme + "://" + u.Host + "/***"
 }
 
 // saveDLQ persiste el evento no entregado para diagnóstico posterior.
