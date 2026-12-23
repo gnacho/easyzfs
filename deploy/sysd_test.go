@@ -259,3 +259,21 @@ func TestSysdNoCreaUnidadesConSaltoDeLinea(t *testing.T) {
 		})
 	}
 }
+
+// #411: cron-set conserva el comando byte a byte. Con 'awk -v' el '\%' de
+// cron se convertía en '%' (salto de línea en un crontab) y el comando quedaba
+// cortado en 'if [ $(date +'.
+func TestCronSetConservaLasBarras(t *testing.T) {
+	cmd := `root if [ $(date +\%w) -eq 0 ]; then printf 'a\\tb\n' >/dev/null; fi`
+	raiz := sysdFixture(t, "zfsutils-linux", "# trim\n24 0 1-7 * * "+cmd+"\n")
+	if out, err := sysd(t, raiz, "cron-set", "/etc/cron.d/zfsutils-linux", "2", "24 0 8-14 * *"); err != nil {
+		t.Fatalf("cron-set: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(raiz, "etc/cron.d/zfsutils-linux"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "# trim\n24 0 8-14 * * " + cmd + "\n"; string(got) != want {
+		t.Errorf("línea reescrita mal:\n got %q\nwant %q", got, want)
+	}
+}

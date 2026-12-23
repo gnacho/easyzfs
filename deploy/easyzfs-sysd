@@ -306,7 +306,10 @@ cmd_cron_set() { # cron-set <fichero> <línea> <schedule>
   [ -n "$rest" ] || die "no se pudo preservar el comando de la línea $n"
   newline="$sched $rest"
   local tmp; tmp="$(mktemp)"
-  awk -v n="$n" -v l="$newline" 'NR==n{print l; next} {print}' "$f" > "$tmp"
+  # La línea va por el entorno y no por -v: awk interpreta los escapes de las
+  # asignaciones -v y convertía el '\%' de cron en '%', que en un crontab es
+  # un salto de línea y corta el comando (#411).
+  EZ_LINE="$newline" awk -v n="$n" 'NR==n{print ENVIRON["EZ_LINE"]; next} {print}' "$f" > "$tmp"
   cat "$tmp" | atomic_write "$f"
   rm -f "$tmp"
   echo "cron-set: $f línea $n → '$sched'"
