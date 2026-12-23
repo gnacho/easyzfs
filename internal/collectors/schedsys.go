@@ -324,56 +324,24 @@ func cronFiles() []string {
 	return files
 }
 
-// parseCrontab extrae las líneas activas de un crontab: ignora comentarios,
-// asignaciones de entorno (VAR=valor) y líneas vacías. Con hasUser=true
-// (ficheros de /etc) hay un campo de usuario entre el schedule y el comando.
+// parseCrontab extrae las líneas activas de un crontab. El parseo de cada
+// línea es model.ParseCronLine, compartido con las acciones: antes de
+// reescribir una línea hay que poder comprobar que sigue siendo ESTA tarea, y
+// eso solo vale si ambos lados leen la línea igual (#289).
+//
+// El número de línea es 1-based y cuenta TODAS las líneas, también comentarios
+// y asignaciones, porque con él se reescribe el fichero.
 func parseCrontab(content, origin string, hasUser bool) []model.SysTimer {
 	out := []model.SysTimer{}
 	editable := strings.HasPrefix(origin, "/etc/")
-	lineNo := 0
-	for _, line := range strings.Split(content, "\n") {
-		lineNo++
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+	for i, line := range strings.Split(content, "\n") {
+		schedule, command, ok := model.ParseCronLine(line, hasUser)
+		if !ok {
 			continue
 		}
-		if strings.HasPrefix(line, "@") {
-			// Forma especial: @daily [@reboot…] [user] comando
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
-				continue
-			}
-			cmd := fields[1:]
-			if hasUser && len(cmd) > 1 {
-				cmd = cmd[1:]
-			}
-			command := strings.Join(cmd, " ")
-			out = append(out, model.SysTimer{
-				Source: "cron", Name: cronName(command, origin), Schedule: fields[0],
-				Command: command, Origin: origin, Line: lineNo, Editable: editable,
-			})
-			continue
-		}
-		fields := strings.Fields(line)
-		need := 6 // 5 campos de schedule + comando
-		if hasUser {
-			need = 7 // + campo de usuario
-		}
-		if len(fields) < need {
-			continue // asignación de entorno (VAR=valor) o línea malformada
-		}
-		if strings.Contains(fields[0], "=") {
-			continue // asignación de entorno
-		}
-		cmd := fields[5:]
-		if hasUser {
-			cmd = fields[6:]
-		}
-		schedule := strings.Join(fields[:5], " ")
-		command := strings.Join(cmd, " ")
 		out = append(out, model.SysTimer{
 			Source: "cron", Name: cronName(command, origin), Schedule: schedule,
-			Command: command, Origin: origin, Line: lineNo, Editable: editable,
+			Command: command, Origin: origin, Line: i + 1, Editable: editable,
 		})
 	}
 	return out
