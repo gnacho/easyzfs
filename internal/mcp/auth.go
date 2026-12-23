@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"easyzfs/internal/apikeys"
+	"easyzfs/internal/ratelimit"
 )
 
 // Handler devuelve el handler HTTP de /mcp: rate limit por IP -> auth Bearer
@@ -62,31 +62,14 @@ func bearerToken(r *http.Request) string {
 	return strings.TrimPrefix(v, "Bearer ")
 }
 
-// rlBucket es la ventana fija de un cliente (por IP).
-type rlBucket struct {
-	window time.Time
-	count  int
-}
-
-// rateLimit limita /mcp por IP (ventana fija de 1 minuto). Sin estado externo:
-// brute-force de claves queda acotado a ratePerMin intentos/min.
+// rateLimit limita /mcp por IP con el limitador comun (ventana deslizante y
+// purga de claves vencidas). Antes tenia el suyo con ventana fija, que dejaba
+// pasar casi el doble del limite colocando los intentos en la frontera, y que no
+// olvidaba una IP jamas (#320).
 func rateLimit(perMin int, next http.Handler) http.Handler {
-	var mu sync.Mutex
-	buckets := map[string]*rlBucket{}
-	window := time.Minute
+	lim := ratelimit.New(perMin, time.Minute)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := clientIP(r)
-		now := time.Now()
-		mu.Lock()
-		b := buckets[ip]
-		if b == nil || now.Sub(b.window) >= window {
-			b = &rlBucket{window: now}
-			buckets[ip] = b
-		}
-		b.count++
-		full := b.count > perMin
-		mu.Unlock()
-		if full {
+		if !lim.Allow(ratelimit.HostOf(r.RemoteAddr)) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "rate_limited"})
@@ -94,14 +77,4 @@ func rateLimit(perMin int, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// clientIP usa RemoteAddr. EasyZFS no tiene modo trusted proxy global; sin esa
-// configuracion, X-Forwarded-For no es fiable y no se debe usar para limitar.
-func clientIP(r *http.Request) string {
-	host := r.RemoteAddr
-	if i := strings.LastIndex(host, ":"); i > 0 {
-		host = host[:i]
-	}
-	return host
 }
