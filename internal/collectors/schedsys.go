@@ -177,10 +177,19 @@ func parseTimersCalendar(out string) string {
 var zfsTaskRe = regexp.MustCompile(`(?i)\b(zfs|zpool|zed|sanoid|syncoid|znapzend|zrepl|zfs-auto-snap[a-z-]*)\b`)
 
 // isZFSTask decide si una tarea del sistema está relacionada con ZFS.
+//
+// El ORIGEN cuenta, y es la mitad del caso casero: un /etc/cron.d/zfs-backup
+// que llama a un script propio no dice "zfs" ni en el nombre (sale del
+// ejecutable) ni en el comando, así que se quedaba fuera de la vista Tareas,
+// que es donde además se edita y se migra a timer (#310).
+//
+// El HORARIO no se mira: es una línea de cron o un OnCalendar, nunca puede
+// contener nada de este patrón. Comprobarlo era código muerto que ocupaba el
+// sitio del origen.
 func isZFSTask(t model.SysTimer) bool {
 	return zfsTaskRe.MatchString(t.Name) ||
 		zfsTaskRe.MatchString(t.Command) ||
-		zfsTaskRe.MatchString(t.Schedule)
+		zfsTaskRe.MatchString(t.Origin)
 }
 
 // sysdTimerJSON — subconjunto tolerante de `systemctl list-timers --output=json`
