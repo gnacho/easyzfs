@@ -364,23 +364,32 @@ func (s *Scheduler) RunNow(ctx context.Context, id int64) error {
 func (s *Scheduler) runJob(ctx context.Context, j Job) {
 	ok := true
 	detail := "ok"
+	result := "ok"
+	// skipped: la operación ya estaba en curso (scrub, resilver, TRIM, test
+	// SMART). No es un fallo ni un éxito: no levanta ni despeja job_failed (#476).
+	skipped := false
 	if err := s.execute(ctx, j); err != nil {
-		ok = false
-		detail = err.Error()
 		log.Printf("scheduler: job %d (%s %s): %v", j.ID, j.Tipo, j.Target, err)
+		if errors.Is(err, actions.ErrBusy) {
+			skipped = true
+			detail = "omitido: " + err.Error()
+			result = detail
+		} else {
+			ok = false
+			detail = err.Error()
+			result = "error: " + detail
+		}
 	}
 	now := time.Now().UTC()
-	result := "ok"
-	if !ok {
-		result = "error: " + detail
-	}
 	if err := s.store.MarkRun(ctx, j.ID, now, result); err != nil {
 		log.Printf("scheduler: mark run: %v", err)
 	}
 	if err := s.store.RecordHistory(ctx, j.ID, j.Tipo, j.Target, ok, detail); err != nil {
 		log.Printf("scheduler: history: %v", err)
 	}
-	ReportJob(ctx, s.alerter, fmt.Sprintf("job:%d", j.ID), j.Tipo+" "+j.Target, ok, detail)
+	if !skipped {
+		ReportJob(ctx, s.alerter, fmt.Sprintf("job:%d", j.ID), j.Tipo+" "+j.Target, ok, detail)
+	}
 	// Los SMART no cambian nada de la caché de pools; sin nadie con la UI
 	// abierta no hay quien relea, y el job no espera.
 	if s.refresh != nil && s.h.SubscriberCount() > 0 &&
@@ -429,16 +438,28 @@ func (s *Scheduler) execute(ctx context.Context, j Job) error {
 			if s.disks == nil {
 				return fmt.Errorf("sin caché de discos disponible")
 			}
-			var firstErr error
+			// Un disco con un test ya en marcha no debe tapar el fallo
+			// real de otro: el error ErrBusy solo se devuelve si no hay otro.
+			var firstErr, firstBusy error
 			for _, d := range s.disks() {
 				if d.Smart == "unknown" {
 					continue
 				}
-				if err := s.actions.SmartTest(ctx, "scheduler", d.Dev, testType); err != nil && firstErr == nil {
+				err := s.actions.SmartTest(ctx, "scheduler", d.Dev, testType)
+				switch {
+				case err == nil:
+				case errors.Is(err, actions.ErrBusy):
+					if firstBusy == nil {
+						firstBusy = err
+					}
+				case firstErr == nil:
 					firstErr = err
 				}
 			}
-			return firstErr
+			if firstErr != nil {
+				return firstErr
+			}
+			return firstBusy
 		}
 		return s.actions.SmartTest(ctx, "scheduler", j.Target, testType)
 	}

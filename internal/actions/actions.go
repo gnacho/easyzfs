@@ -37,7 +37,41 @@ var (
 	// el fichero cambió por fuera, el número de línea ya no apunta a la misma
 	// tarea y reescribirla tocaría OTRO trabajo de cron (#289).
 	ErrSysTaskStale = errors.New("la tarea ha cambiado en el fichero; recarga la lista y vuelve a intentarlo")
+	// ErrBusy — ya hay en curso una operación que hace lo mismo (scrub o
+	// resilver, TRIM, test SMART). El scheduler la trata como omitida y no
+	// como fallo: no hay nada roto, solo ha coincidido (#476).
+	ErrBusy = errors.New("ya hay una operación igual en curso")
 )
+
+// busyMarkers — mensajes de libzfs (libzfs_util.c: EZFS_SCRUBBING,
+// EZFS_ERRORSCRUBBING, EZFS_RESILVERING, EZFS_TRIMMING) cuando el pool ya
+// está haciendo esa operación.
+var busyMarkers = []string{
+	"currently scrubbing", "currently error scrubbing",
+	"currently resilvering", "currently trimming",
+}
+
+// asBusy envuelve err con ErrBusy si es una colisión con una operación en
+// curso; si no, lo devuelve tal cual.
+func asBusy(err error) error {
+	for _, m := range busyMarkers {
+		if strings.Contains(err.Error(), m) {
+			return fmt.Errorf("%w: %v", ErrBusy, err)
+		}
+	}
+	return err
+}
+
+// smartBusyMarker — smartctl -t con un self-test en marcha, en ATA
+// (atacmds.cpp) y en NVMe (nvmeprint.cpp). Sale por stdout con exit != 0.
+const smartBusyMarker = "without aborting current test"
+
+// lastLine — última línea no vacía de la salida (el motivo de smartctl va al
+// final, tras la cabecera de copyright).
+func lastLine(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
 
 // Whitelists de nombres (lección 6 + ejecución segura del skill).
 var (
@@ -209,6 +243,9 @@ func (s *Service) Scrub(ctx context.Context, actor, pool, action string) error {
 	args = append(args, pool)
 	s.audit(ctx, actor, "pool.scrub."+action, pool, nil, false)
 	if _, err := executil.Run(ctx, 15*time.Second, "zpool", args...); err != nil {
+		if action == "start" {
+			err = asBusy(err)
+		}
 		return fmt.Errorf("scrub %s: %w", action, err)
 	}
 	return nil
@@ -222,7 +259,7 @@ func (s *Service) Trim(ctx context.Context, actor, pool string) error {
 	}
 	s.audit(ctx, actor, "pool.trim", pool, nil, false)
 	if _, err := executil.Run(ctx, 15*time.Second, "zpool", "trim", pool); err != nil {
-		return fmt.Errorf("trim: %w", err)
+		return fmt.Errorf("trim: %w", asBusy(err))
 	}
 	return nil
 }
@@ -990,6 +1027,12 @@ func (s *Service) SmartTest(ctx context.Context, actor, dev, testType string) er
 		if strings.Contains(outStr, "Testing has begun") ||
 			strings.Contains(outStr, "Self-test has begun") {
 			return nil
+		}
+		if strings.Contains(outStr, smartBusyMarker) {
+			return fmt.Errorf("smart test %s: %w", dev, ErrBusy)
+		}
+		if l := lastLine(outStr); l != "" {
+			return fmt.Errorf("smart test %s: %w: %s", dev, err, l)
 		}
 		return fmt.Errorf("smart test: %w", err)
 	}
