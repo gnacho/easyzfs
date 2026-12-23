@@ -45,10 +45,14 @@ norm_file() {
 valid_cron_file() {
   local f="$1"
   if [ "$f" = "$CRONTAB" ]; then return 0; fi
+  # El prefijo por sí solo no basta: "$CROND_DIR"/* casa con
+  # /etc/cron.d/../passwd, cuyo basename es "passwd" y pasa el filtro de
+  # caracteres. Con eso el helper reescribía cualquier fichero del sistema
+  # (#298). Se comprueba el directorio REAL, no el principio de la cadena.
   case "$f" in
-    "$CROND_DIR"/*) ;;
-    *) die "fichero no permitido: $f" ;;
+    *..*) die "fichero no permitido: $f" ;;
   esac
+  [ "$(dirname "$f")" = "$CROND_DIR" ] || die "fichero no permitido: $f"
   local base; base="$(basename "$f")"
   case "$base" in
     *[!a-zA-Z0-9._-]*) die "nombre de fichero no permitido: $base" ;;
@@ -118,7 +122,13 @@ backup_file() {
 # VAR=valor algo que no debería (#295).
 atomic_write() {
   local dest="$1"
-  local tmp; tmp="$(mktemp "${dest}.XXXXXX")"
+  # El temporal va en el mismo directorio, que es lo que hace atómico el mv,
+  # pero OCULTO: "/etc/cron.d/scrub.XXXXXX" es un nombre que cron lee, así que
+  # durante la escritura había un segundo crontab publicado en un directorio
+  # que un demonio vigila (#299). not_a_crontab() de cronie descarta lo que
+  # empieza por "." como primera comprobación, y el cron de Debian descarta
+  # cualquier nombre con punto.
+  local tmp; tmp="$(mktemp "$(dirname "$dest")/.easyzfs.XXXXXX")"
   cat > "$tmp"
   if [ -e "$dest" ]; then
     chmod --reference="$dest" "$tmp"
