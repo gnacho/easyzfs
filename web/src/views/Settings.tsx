@@ -336,10 +336,12 @@ function BackupCard({ settings, onSave }: {
   const [importFile, setImportFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const load = () => getProvider().getBackupStatus().then(setSt).catch(() => {});
+  // Sin estado, la tarjeta diría "Nunca" aunque haya copias: el fallo de
+  // carga se enseña en el error de la tarjeta (#444).
+  const load = () => getProvider().getBackupStatus().then(setSt).catch((e) => setErr(errorMessage(e, t)));
   useEffect(() => {
     let alive = true;
-    getProvider().getBackupStatus().then((s) => alive && setSt(s)).catch(() => {});
+    getProvider().getBackupStatus().then((s) => alive && setSt(s)).catch((e) => { if (alive) setErr(errorMessage(e, t)); });
     return () => { alive = false; };
   }, []);
 
