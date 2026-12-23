@@ -154,6 +154,16 @@ func (a *Alerter) Raise(ctx context.Context, level, source, target, message stri
 // (source, kind), se REFRESCA su mensaje/ts/meta (sin re-notificar push ni
 // SSE: no es un evento nuevo). Con kind "" (legado) se deduplica por
 // (source, message) como siempre.
+//
+// Excepción: si el refresco SUBE la gravedad (warn → crit), sí se notifica
+// por todas las vías, con el mismo id. Antes el UPDATE reescribía el nivel en
+// silencio, y lo que comparte (source, kind) entre niveles son justo los
+// escalados: un disco que cruza el umbral crítico, un pool que pasa del aviso
+// al crítico de capacidad. Medido: 62 → 65 °C dejaba la fila en crit con 0
+// eventos alert.new (#364). Lo mismo cuando un pool cambia de estado sin
+// cambiar de nivel (DEGRADED → SUSPENDED, crit los dos). Mismo nivel o más bajo sigue siendo un refresco
+// callado (y el nivel guardado no baja), que es lo que evita el spam de
+// contadores volátiles y de valores oscilando en un umbral.
 func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message, kind string, params map[string]any) {
 	meta := ""
 	if kind != "" {
@@ -163,15 +173,36 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 	}
 	if kind != "" {
 		var id int64
+		var prev, prevMeta string
 		err := a.db.QueryRowContext(ctx,
-			"SELECT id FROM alerts WHERE source=? AND kind=? AND acked_at IS NULL LIMIT 1",
-			source, kind).Scan(&id)
+			"SELECT id, level, meta FROM alerts WHERE source=? AND kind=? AND acked_at IS NULL LIMIT 1",
+			source, kind).Scan(&id, &prev, &prevMeta)
 		if err == nil {
-			// Ya activa: refresca mensaje con los contadores actuales.
+			// Ya activa: refresca mensaje con los contadores actuales. El
+			// nivel NO baja: la fila es un incidente sin reconocer y conserva
+			// su pico. Si bajara, una temperatura oscilando en el umbral
+			// (64-65-64-65 °C) haría crit-warn-crit y cada subida volvería a
+			// notificar; así cada alerta avisa como mucho una vez por nivel.
+			escala := gravedad(level) > gravedad(prev)
+			if !escala {
+				level = prev
+			}
+			// Un pool que cambia de estado sin cambiar de nivel (DEGRADED y
+			// SUSPENDED son crit los dos) es una noticia nueva: perder la
+			// última redundancia o quedarse sin E/S no puede llegar como un
+			// refresco callado. Los estados no son contadores volátiles.
+			if kind == "pool_status" && paramStatus(prevMeta) != fmt.Sprint(params["status"]) {
+				escala = true
+			}
+			now := time.Now().UTC()
 			if _, err := a.db.ExecContext(ctx,
 				"UPDATE alerts SET ts=?, level=?, message=?, meta=? WHERE id=?",
-				time.Now().UTC().Format(time.RFC3339), level, message, meta, id); err != nil {
+				now.Format(time.RFC3339), level, message, meta, id); err != nil {
 				log.Printf("alerts: refresh: %v", err)
+				return
+			}
+			if escala {
+				a.notificar(id, now, level, source, target, message, kind, params)
 			}
 			return
 		}
@@ -193,6 +224,39 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 		return
 	}
 	id, _ := res.LastInsertId()
+	a.notificar(id, now, level, source, target, message, kind, params)
+}
+
+// paramStatus — params.status del meta guardado de una alerta ("" si no hay).
+func paramStatus(meta string) string {
+	var m struct {
+		Params struct {
+			Status string `json:"status"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(meta), &m) != nil {
+		return ""
+	}
+	return m.Params.Status
+}
+
+// gravedad — orden de los niveles para detectar un escalado. Un nivel
+// desconocido cuenta como el más bajo: nunca dispara una re-notificación.
+func gravedad(level string) int {
+	switch level {
+	case "info":
+		return 1
+	case "warn":
+		return 2
+	case "crit":
+		return 3
+	}
+	return 0
+}
+
+// notificar — todo lo que avisa a una persona de una alerta: SSE, webhook,
+// email, canales y push. La usan la alerta nueva y el escalado (#364).
+func (a *Alerter) notificar(id int64, now time.Time, level, source, target, message, kind string, params map[string]any) {
 	a.hub.Publish("alert.new", map[string]any{
 		"alert": model.Alert{ID: id, Ts: now, Level: level, Source: source, Target: target, Message: message},
 	})
