@@ -110,21 +110,52 @@ func timedCmd(cctx context.Context, name string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(cctx, name, args...)
 	cmd.Env = cLocaleEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
+	cmd.Cancel = groupCancel(cmd)
+	cmd.WaitDelay = waitDelay
+	return cmd
+}
+
+// killGrace — lo que espera KillGroup entre el SIGTERM y el SIGKILL de
+// escalado. Menor que waitDelay, para que el escalado llegue antes de que Wait
+// se rinda. Variable para los tests.
+var killGrace = 1500 * time.Millisecond
+
+// KillGroup termina el grupo de procesos que lidera pid: SIGTERM al grupo y,
+// pasada killGrace, SIGKILL al grupo para lo que lo haya ignorado.
+//
+// Empezar por SIGKILL no sirve en la instalación por defecto (#419). El
+// servicio corre como usuario sin privilegios y el grupo es `sudo` + el
+// comando real, que corre como root. El kernel solo deja a un proceso sin
+// privilegios señalizar a los de su mismo uid real o guardado, así que el
+// SIGKILL mata a sudo y no llega al comando, que sigue vivo colgado de PID 1
+// (medido en un host de producción con sudo 1.9.16p2). sudo sí reenvía al
+// comando las señales que puede capturar, como SIGTERM.
+//
+// El SIGKILL de escalado tampoco alcanza al comando root, pero cubre a los
+// procesos propios que ignoren SIGTERM. Va al pgid, que queda libre al morir
+// el grupo: que el kernel lo reasigne a otro líder de grupo dentro de la
+// gracia es teórico.
+func KillGroup(pid int) error {
+	if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone // ya había muerto
+		}
+		return err
+	}
+	time.AfterFunc(killGrace, func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	return nil
+}
+
+// groupCancel — cmd.Cancel que termina el grupo entero con KillGroup. El
+// Cancel por defecto de exec.CommandContext mata con SIGKILL solo al líder,
+// que en la instalación por defecto es sudo.
+func groupCancel(cmd *exec.Cmd) func() error {
+	return func() error {
 		if cmd.Process == nil {
 			return os.ErrProcessDone
 		}
-		// Negativo = el grupo entero, igual que longops.Cancel.
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
-			if errors.Is(err, syscall.ESRCH) {
-				return os.ErrProcessDone // ya había muerto
-			}
-			return err
-		}
-		return nil
+		return KillGroup(cmd.Process.Pid)
 	}
-	cmd.WaitDelay = waitDelay
-	return cmd
 }
 
 // cLocaleEnv devuelve el entorno del proceso con LC_ALL=C, para que la salida
@@ -248,6 +279,10 @@ func newCmd(ctx context.Context, name string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = cLocaleEnv() // mismo motivo que en timedCmd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Al cancelar el contexto, el grupo entero (#419); sin esto el timeout de
+	// 'zpool history' solo mataba a sudo y la lectura seguía hasta el final.
+	cmd.Cancel = groupCancel(cmd)
+	cmd.WaitDelay = waitDelay
 	return cmd
 }
 
