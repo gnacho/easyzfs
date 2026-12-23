@@ -226,8 +226,11 @@ func (u *Updater) ConsumePendingApply() *PendingApply {
 		return nil
 	}
 	if p.FromVersion != u.current {
-		// El update triunfó: confirmar y borrar
+		// El update triunfó: confirmar y borrar. "to" es la versión que corre
+		// ahora, no la registrada: si la versión cambió por otra vía, la
+		// registrada no es la instalada (#415).
 		os.Remove(u.pendingFile())
+		p.ToVersion = u.current
 		return &p
 	}
 	// La versión no cambió (falló o rollback): borrar sin confirmar
@@ -462,10 +465,28 @@ func (u *Updater) Apply(ctx context.Context) error {
 		return errors.New("updater: no hay versión más reciente")
 	}
 
-	// Registrar pending apply para confirmación post-reinicio
-	if err := u.WritePendingApply(u.current, latestV); err != nil {
-		log.Printf("updater: no se pudo escribir pending-apply: %v", err)
+	if err := u.stage(latestV, func(dst string) error { return up.UpdateTo(ctx, latest, dst) }); err != nil {
+		return err
 	}
+	log.Printf("[easyzfs] actualización %s descargada y validada → %s (flag .restart-me)", latestV, u.NewBinary())
+	return nil
+}
+
+// stage deja el binario nuevo en NewBinary con download y toca el flag de
+// reinicio. Registra antes el pending-apply y lo BORRA si algo falla: si se
+// quedaba, la siguiente vez que cambiara la versión por otra vía (timer
+// semanal, reinstalación) el aviso "actualizado a vX" nombraba la versión de
+// este intento fallido (#415).
+func (u *Updater) stage(latestV string, download func(dst string) error) (err error) {
+	// Registrar pending apply para confirmación post-reinicio
+	if werr := u.WritePendingApply(u.current, latestV); werr != nil {
+		log.Printf("updater: no se pudo escribir pending-apply: %v", werr)
+	}
+	defer func() {
+		if err != nil {
+			u.ClearPendingApply()
+		}
+	}()
 
 	// Descarga + validación + descompresión a un path temporal, y lo movemos al
 	// destino escribible por el servicio. UpdateTo espera el path del ejecutable
@@ -487,7 +508,7 @@ func (u *Updater) Apply(ctx context.Context) error {
 	// Progreso: descargando + validando (go-selfupdate hace todo en UpdateTo)
 	u.setProgress("downloading", 30)
 
-	if err := up.UpdateTo(ctx, latest, u.NewBinary()); err != nil {
+	if err := download(u.NewBinary()); err != nil {
 		return fmt.Errorf("updater: apply: %w", err)
 	}
 	if err := os.Chmod(u.NewBinary(), 0o755); err != nil {
@@ -505,7 +526,6 @@ func (u *Updater) Apply(ctx context.Context) error {
 	// Progreso: listo (el .path hará el restart)
 	u.setProgress("restarting", 100)
 
-	log.Printf("[easyzfs] actualización %s descargada y validada → %s (flag .restart-me)", stripV(latest.Version()), u.NewBinary())
 	return nil
 }
 
