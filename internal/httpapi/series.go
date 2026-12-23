@@ -33,11 +33,7 @@ func (s *Server) getSeries(w http.ResponseWriter, r *http.Request) {
 			points = n
 		}
 	}
-	retention := s.cfg.RetentionDays
-	if retention <= 0 {
-		retention = 30
-	}
-	pts, err := series.Range(r.Context(), s.db, src, from, to, points, retention)
+	pts, err := series.Range(r.Context(), s.db, src, from, to, points)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return

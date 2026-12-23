@@ -19,21 +19,36 @@ type Point struct {
 
 // Range consulta una fuente entre from y to (epoch segundos) y devuelve hasta
 // threshold puntos muestreados con LTTB. Rango vacío → slice vacío (200).
-// Usa series_daily (agregados diarios) para la parte del rango más vieja que
-// rawRetentionDays; combina ambas consultas y ordena por ts.
-func Range(ctx context.Context, db *sql.DB, source string, from, to int64, threshold int, rawRetentionDays int) ([]Point, error) {
+// Usa series_daily (agregados diarios) para la parte del rango anterior a la
+// muestra cruda más antigua que queda de esa fuente; combina ambas consultas y
+// ordena por ts.
+//
+// La frontera sale del DATO, no de RETENTION_DAYS (#324). Derivarla del ajuste
+// daba por hecho que la tabla cruda contiene exactamente esos días, cosa que
+// deja de ser cierta en cuanto el valor cambia: subirlo de 30 a 90 hacía que el
+// tramo de 31 a 90 días se le pidiera a la tabla cruda, purgada ahí hacía
+// meses, mientras series_daily lo tenía y no se consultaba. Medido sobre la
+// misma base de datos, consulta de 365 días: 59 puntos en esa franja con el
+// ajuste en 30, 0 con el ajuste en 90.
+func Range(ctx context.Context, db *sql.DB, source string, from, to int64, threshold int) ([]Point, error) {
 	if to <= from {
 		return []Point{}, nil
 	}
-	cutoff := time.Now().UTC().Add(-time.Duration(rawRetentionDays) * 24 * time.Hour).Unix()
+	// Sin crudas de esta fuente la frontera es el final del rango: todo sale
+	// del agregado diario.
+	cutoff := to
+	if v, ok, err := primeraCruda(ctx, db, source); err != nil {
+		return nil, err
+	} else if ok {
+		cutoff = v
+	}
+	// Las crudas se piden por el rango entero: antes de la frontera no hay
+	// ninguna por definición, así que recortar el inicio no cambiaba el
+	// resultado (lo comprobó un gate que no cazaba al quitarlo).
 	raw := []Point{}
 	if to > cutoff {
-		rawStart := from
-		if rawStart < cutoff {
-			rawStart = cutoff
-		}
 		var err error
-		raw, err = rangeTable(ctx, db, source, rawStart, to)
+		raw, err = rangeTable(ctx, db, source, from, to)
 		if err != nil {
 			return nil, err
 		}
@@ -55,6 +70,22 @@ func Range(ctx context.Context, db *sql.DB, source string, from, to int64, thres
 		return merged, nil
 	}
 	return LTTB(merged, threshold), nil
+}
+
+// primeraCruda — ts de la muestra cruda más antigua de la fuente, que es donde
+// empieza de verdad la tabla cruda y, por tanto, donde acaba el agregado
+// diario. Sin muestras devuelve ok=false. El índice idx_series_source_ts
+// resuelve este MIN sin recorrer la tabla; el orden lexicográfico de los ts en
+// RFC3339 con sufijo Z coincide con el cronológico.
+func primeraCruda(ctx context.Context, db *sql.DB, source string) (int64, bool, error) {
+	var ts sql.NullInt64
+	err := db.QueryRowContext(ctx,
+		`SELECT CAST(strftime('%s', MIN(ts)) AS INTEGER) FROM series WHERE source = ?`,
+		source).Scan(&ts)
+	if err != nil {
+		return 0, false, err
+	}
+	return ts.Int64, ts.Valid, nil
 }
 
 // rangeTable consulta las muestras crudas de series.

@@ -53,7 +53,7 @@ func rangeWindowCase(t *testing.T, now time.Time) {
 	}
 	from, to := now.Add(-24*time.Hour), now
 	got, err := Range(context.Background(), d, "disk.sda.temp",
-		from.Unix(), to.Unix(), 10000, 30)
+		from.Unix(), to.Unix(), 10000)
 	if err != nil {
 		t.Fatal(err)
 	}
