@@ -146,6 +146,9 @@ func (s *Server) putChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+
 	// El webhook vive en settings, no en la config de canales.
 	if name == "webhook" {
 		s.putWebhook(w, r, p)
@@ -235,12 +238,14 @@ func (s *Server) putChannel(w http.ResponseWriter, r *http.Request) {
 }
 
 // putWebhook — guarda la URL del webhook saliente en settings (aplica sin
-// reiniciar: el notifier la lee en cada envío).
+// reiniciar: el notifier la lee en cada envío). Sin `url` no cambia nada,
+// como el resto de canales; "" lo borra (#361). Llamar con cfgMu tomado.
 func (s *Server) putWebhook(w http.ResponseWriter, r *http.Request, p channelPatch) {
-	raw := ""
-	if p.URL != nil {
-		raw = strings.TrimSpace(*p.URL)
+	if p.URL == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "channel": "webhook"})
+		return
 	}
+	raw := strings.TrimSpace(*p.URL)
 	if raw != "" {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -297,6 +302,8 @@ func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "unknown_channel", "canal desconocido: "+name)
 		return
 	}
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
 	if name == "webhook" {
 		s.putWebhook(w, r, channelPatch{URL: strPtr("")})
 		return

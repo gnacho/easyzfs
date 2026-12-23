@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"easyzfs/internal/actions"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func serverChannelsPrueba(t *testing.T, ch *channels.Client) (http.Handler, *htt
 	srv := NewServer(Deps{
 		Cfg: cfg, DB: d, Auth: am, Users: us,
 		Channels: ch, ChannelStore: channels.NewStore(d),
-		Settings: st,
+		Settings: st, Actions: actions.NewService(d),
 	})
 	cookie, err := am.CreateSession(context.Background(), "admin")
 	if err != nil {
