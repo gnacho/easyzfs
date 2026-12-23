@@ -43,7 +43,7 @@ func TestRaiseKind_EnviaCanales(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := channels.New(channels.Config{NtfyURL: srv.URL})
+	c := channels.New(channels.Config{NtfyURL: srv.URL + "/alertas"})
 	a := New(d, hub.NewHub(), st)
 	a.SetChannels(c)
 	a.RaiseKind(context.Background(), "warn", "pool.tank", "pools:tank",
