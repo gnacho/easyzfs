@@ -128,18 +128,18 @@ func validCronItem(item string, f cronField) error {
 		return fmt.Errorf("más de un paso en %q", item)
 	}
 
-	var ini, fin int
 	esRango := false
 	switch {
 	case base == "*":
-		ini, fin, esRango = f.low, f.high, true
+		esRango = true
 	case strings.Contains(base, "-"):
 		a, b, _ := strings.Cut(base, "-")
-		var err error
-		if ini, err = cronValue(a, f); err != nil {
+		ini, err := cronValue(a, f)
+		if err != nil {
 			return err
 		}
-		if fin, err = cronValue(b, f); err != nil {
+		fin, err := cronValue(b, f)
+		if err != nil {
 			return err
 		}
 		// Rango invertido. Aquí los dos cron se portan distinto y manda el
@@ -155,17 +155,14 @@ func validCronItem(item string, f cronField) error {
 		}
 		esRango = true
 	default:
-		v, err := cronValue(base, f)
-		if err != nil {
+		if _, err := cronValue(base, f); err != nil {
 			return err
 		}
-		ini, fin = v, v
 	}
 
 	if !hayPaso {
 		return nil
 	}
-	_ = fin // el rango solo hacía falta para saber si el paso está permitido
 	if !esRango {
 		return fmt.Errorf("el paso solo va detrás de * o de un rango, no de un valor suelto (%q); para \"cada %s\" se escribe */%s", item, paso, paso)
 	}
