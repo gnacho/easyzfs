@@ -638,8 +638,20 @@ func (s *Server) my2FADisable(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// my2FARecovery — GET /api/me/2fa/recovery → {codes}.
+// my2FARecovery — POST /api/me/2fa/recovery → {codes}.
 // Regenera los recovery codes (solo con 2FA activo). Los anteriores se borran.
+//
+// Es POST y no GET porque DESTRUYE los diez códigos anteriores, y un GET
+// destructivo cae justo en el único hueco que deja la defensa CSRF de la casa
+// (#345): csrfGuard está apagado salvo que se active CSRF_CHECK, así que lo que
+// protege de verdad es el SameSite=Lax de la cookie, y Lax tiene exactamente una
+// excepción, la navegación de nivel superior con método seguro. MEDIDO sobre la
+// versión GET: con CSRF_CHECK=1 y un Origin ajeno el GET pasaba con 200 mientras
+// el POST equivalente daba 403. Seguir un enlace bastaba para dejar al usuario
+// con diez códigos que nunca ha visto y una hoja impresa que ya no sirve.
+//
+// No se puede ofrecer un GET que los lea sin regenerarlos: se guardan como
+// hash SHA-256 y no hay forma de recuperarlos.
 func (s *Server) my2FARecovery(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	enabled, err := s.users.TOTPEnabled(r.Context(), user)
