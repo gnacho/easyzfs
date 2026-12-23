@@ -305,14 +305,12 @@ func TestLightCollectDoesNotInheritStaleTTLValues(t *testing.T) {
 }
 
 func TestNextInterval(t *testing.T) {
-	c := NewZpoolCollector(nil, nil, nil,
-		100*time.Millisecond, 200*time.Millisecond, 5*time.Second,
-		func() int { return 0 })
+	r := nuevoRitmoZpool(100*time.Millisecond, 200*time.Millisecond, 5*time.Second)
 
-	if got := c.nextInterval(true); got != 100*time.Millisecond {
+	if got := r.base(true); got != 100*time.Millisecond {
 		t.Fatalf("active: esperaba 100ms, got %v", got)
 	}
-	if got := c.nextInterval(false); got != 200*time.Millisecond {
+	if got := r.base(false); got != 200*time.Millisecond {
 		t.Fatalf("idle: esperaba 200ms, got %v", got)
 	}
 }

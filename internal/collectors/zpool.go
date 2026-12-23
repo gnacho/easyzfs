@@ -27,6 +27,7 @@ const (
 	zpoolAlertDef    = 60 * time.Second // heartbeat de salud con la UI cerrada
 	zpoolIdleDef     = 5 * time.Minute  // full collect con la UI cerrada
 	zpoolMaxBackoff  = 5 * time.Minute
+	zpoolFailsStale  = 3                // fallos seguidos antes de declarar la fuente stale
 	seriesInterval   = 10 * time.Minute // persistir series con esta cadencia minima
 	historyTTL       = 10 * time.Minute // re-leer 'zpool history' como maximo con esta cadencia
 	historyTimeout   = 90 * time.Second // historiales grandes (bigtank: ~20 s / 275 MB)
@@ -57,6 +58,11 @@ type ZpoolCollector struct {
 	prevVdevErrs map[string]vdevErrs
 
 	// Intervalos dinamicos segun presencia de UI (#126).
+	// ritmo — decisión del intervalo. Se fija en un test ANTES de arrancar la
+	// goroutine para poder mirar su estado sin medir tiempos de pared, que es
+	// como el CI cazó el data race de #326.
+	ritmo *ritmoZpool
+
 	activeInterval time.Duration // full collect con UI abierta
 	alertInterval  time.Duration // heartbeat de salud con UI cerrada
 	idleInterval   time.Duration // full collect con UI cerrada
@@ -274,6 +280,72 @@ func (c *ZpoolCollector) takeRefreshWaiters() []chan struct{} {
 
 // Run — bucle con ticker dinamico: full collect con UI abierta, heartbeat
 // ligero con UI cerrada, y backoff tras 3 fallos seguidos.
+// reprograma — deja el ticker en el intervalo que toca y mantiene al día la
+// marca de fuente stale.
+//
+// Es UN solo sitio a propósito: antes el tick periódico y el refresco bajo
+// demanda reprogramaban el ticker cada uno por su cuenta, y solo el primero
+// sabía del backoff. Dos sitios decidiendo lo mismo es exactamente cómo
+// aparecieron #312, #316, #318, #320, #324, #326, #328 y #329, y aquí el gate
+// que cortaba la rama del refresco no lo cazaba ningún test porque esa rama no
+// tenía con qué compararse.
+func (c *ZpoolCollector) reprograma(t *time.Ticker, r *ritmoZpool) {
+	espera := r.tras(c.fails, c.presenceFn() > 0)
+	if c.fails >= zpoolFailsStale {
+		if !c.stale {
+			log.Printf("zpool: fuente stale tras %d fallos; se reintenta cada %s",
+				c.fails, espera)
+		}
+		c.stale = true
+	} else {
+		c.stale = false
+	}
+	t.Reset(espera)
+}
+
+// ritmoZpool — decide cada cuánto vuelve a sondear el colector. Va aparte del
+// bucle, sin relojes ni procesos, para poder probar la SECUENCIA entera: el
+// defecto de #332 no estaba en ningún paso suelto sino en el orden de varios
+// (fallar, recuperarse, volver a fallar).
+type ritmoZpool struct {
+	activo, alerta, max time.Duration
+	backoff             time.Duration // 0 = no hay backoff en curso
+}
+
+func nuevoRitmoZpool(activo, alerta, max time.Duration) *ritmoZpool {
+	return &ritmoZpool{activo: activo, alerta: alerta, max: max}
+}
+
+// base — intervalo normal, según haya alguien con la UI abierta (#126).
+func (r *ritmoZpool) base(hayUI bool) time.Duration {
+	if hayUI {
+		return r.activo
+	}
+	return r.alerta
+}
+
+// tras — cuánto esperar hasta el siguiente sondeo, visto el número de fallos
+// seguidos que lleva.
+//
+// Con la fuente caída dobla desde el intervalo normal hasta el tope. En cuanto
+// una pasada sale bien el backoff se OLVIDA, y eso es justo lo que faltaba:
+// antes la variable del bucle solo se asignaba al entrar en el backoff, nunca
+// al salir, así que crecía durante toda la vida del proceso. El primer episodio
+// de fallos subía 120s → 240s → 300s, y cualquier episodio posterior arrancaba
+// ya en el tope, con lo que notar que ZFS había vuelto costaba 5 minutos en vez
+// de 2 (#332).
+func (r *ritmoZpool) tras(fallos int, hayUI bool) time.Duration {
+	if fallos < zpoolFailsStale {
+		r.backoff = 0
+		return r.base(hayUI)
+	}
+	if r.backoff == 0 {
+		r.backoff = r.base(hayUI)
+	}
+	r.backoff = min(2*r.backoff, r.max)
+	return r.backoff
+}
+
 func (c *ZpoolCollector) Run(ctx context.Context) {
 	defer func() {
 		close(c.stopped)
@@ -288,8 +360,11 @@ func (c *ZpoolCollector) Run(ctx context.Context) {
 	}
 	go c.runHistory(ctx)
 
-	interval := c.nextInterval(false)
-	t := time.NewTicker(interval)
+	r := c.ritmo
+	if r == nil {
+		r = nuevoRitmoZpool(c.activeInterval, c.alertInterval, zpoolMaxBackoff)
+	}
+	t := time.NewTicker(r.base(false))
 	defer t.Stop()
 
 	for {
@@ -309,7 +384,7 @@ func (c *ZpoolCollector) Run(ctx context.Context) {
 			for _, w := range waiters {
 				close(w)
 			}
-			t.Reset(c.nextInterval(c.presenceFn() > 0))
+			c.reprograma(t, r)
 		case <-t.C:
 			active := c.presenceFn() > 0
 			var err error
@@ -327,27 +402,9 @@ func (c *ZpoolCollector) Run(ctx context.Context) {
 			} else {
 				c.fails = 0
 			}
-			if c.fails >= 3 {
-				if !c.stale {
-					log.Printf("zpool: fuente stale tras %d fallos; backoff", c.fails)
-				}
-				c.stale = true
-				interval = min(2*interval, zpoolMaxBackoff)
-				t.Reset(interval)
-			} else {
-				c.stale = false
-				t.Reset(c.nextInterval(active))
-			}
+			c.reprograma(t, r)
 		}
 	}
-}
-
-// nextInterval elige el siguiente intervalo segun haya UI abierta.
-func (c *ZpoolCollector) nextInterval(active bool) time.Duration {
-	if active {
-		return c.activeInterval
-	}
-	return c.alertInterval
 }
 
 // Pools — caché de pools (copia defensiva).
