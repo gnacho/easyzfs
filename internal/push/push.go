@@ -69,8 +69,17 @@ type Sender struct {
 func New(cfg *config.Config, db *sql.DB, h Hub) *Sender {
 	return &Sender{
 		cfg: cfg, db: db, hub: h,
-		client: &http.Client{Timeout: 15 * time.Second},
-		sleep:  esperaReal,
+		client: &http.Client{
+			Timeout: 15 * time.Second,
+			// Sin redirecciones (#371). El endpoint lo pone cualquier usuario
+			// autenticado, no solo el admin, y un 307 desde un HTTPS externo
+			// llevaba el POST a http://<LAN>. Ningún servicio push real
+			// redirige: contestan ellos mismos (RFC 8030 §5).
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		sleep: esperaReal,
 	}
 }
 
@@ -265,6 +274,9 @@ func (s *Sender) sendTo(ctx context.Context, sub subscription, a Alert) {
 			}
 			log.Printf("push: servicio responde HTTP %d tras %d intentos (sub %s): se conserva la suscripción",
 				status, intento, fp(sub.endpoint))
+			return
+		case status >= 300 && status < 400:
+			log.Printf("push: HTTP %d (redirección, no se sigue) al enviar (sub %s)", status, fp(sub.endpoint))
 			return
 		case status >= 400:
 			// 400/401/403/413: probablemente bug nuestro (VAPID/payload). Sin endpoint.
