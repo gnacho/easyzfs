@@ -615,6 +615,29 @@ resolve_asset_url() {
   printf '%s\n' "$url"
 }
 
+# resolve_checksums_url BASE ARCH — URL del fichero de checksums publicado en
+# la release, o cadena vacía si no hay ninguno. Dos nombres posibles:
+# checksums.txt (naming nuevo, v3+) y checksums-<arch>.txt (releases antiguas).
+#
+# Va aparte para poder fijarlo en un test. Antes era una cadena
+# `curl A && want=A || curl B && want=B`, y en bash `&&` y `||` tienen la MISMA
+# precedencia y asocian por la izquierda: cuando A existía, la última asignación
+# se ejecutaba igual y `want` acababa apuntando a B, el fichero que NO está. El
+# efecto era el peor posible: la verificación sha256 se saltaba sola y el aviso
+# decía que la release no publicaba checksums, que es falso (#314).
+resolve_checksums_url() {
+  local base="$1" arch="$2"
+  if curl -fsSL --max-time 15 "${base}/checksums.txt" -o /dev/null 2>/dev/null; then
+    printf '%s\n' "${base}/checksums.txt"
+    return 0
+  fi
+  if curl -fsSL --max-time 15 "${base}/checksums-${arch}.txt" -o /dev/null 2>/dev/null; then
+    printf '%s\n' "${base}/checksums-${arch}.txt"
+    return 0
+  fi
+  return 0
+}
+
 # select_binary_source — prioridad: --binary > --url > --source > ./easyzfs;
 # en interactivo ofrece menú (compilar solo si hay go + make + Makefile).
 select_binary_source() {
@@ -701,10 +724,7 @@ install_binary() {
         # URL explícita de asset: se usa tal cual (sin adivinar).
         want_url="$url"
         asset_name="$(basename "$url")"
-        curl -fsSL --max-time 15 "${rel_base}/checksums.txt" -o /dev/null 2>/dev/null \
-          && want_sums="${rel_base}/checksums.txt" \
-          || curl -fsSL --max-time 15 "${rel_base}/checksums-${ARCH}.txt" -o /dev/null 2>/dev/null \
-             && want_sums="${rel_base}/checksums-${ARCH}.txt"
+        want_sums="$(resolve_checksums_url "$rel_base" "$ARCH")"
       fi
 
       info "Descargando: ${want_url}"
