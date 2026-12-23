@@ -567,7 +567,7 @@ func (s *Service) PoolExpand(ctx context.Context, actor, pool, vdev, disk string
 	if !reRaidzVdev.MatchString(vdev) {
 		return fmt.Errorf("%w: el vdev objetivo debe ser raidz[123]-N", ErrInvalidInput)
 	}
-	if !reDev.MatchString(disk) {
+	if !validNewDev(disk) { // nombre base o /dev/disk/by-id/… (#470)
 		return ErrInvalidDev
 	}
 	s.audit(ctx, actor, "pool.expand", pool,
