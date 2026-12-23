@@ -279,7 +279,8 @@ func (c *SchedSysCollector) cronEntries(ctx context.Context) []model.SysTimer {
 	}
 
 	// Ficheros de sistema: incluyen campo de usuario entre schedule y comando.
-	for _, f := range cronFiles() {
+	debian := isDebianCron()
+	for _, f := range listCronFiles("/etc/crontab", "/etc/cron.d", debian) {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			continue
@@ -299,7 +300,7 @@ func (c *SchedSysCollector) cronEntries(ctx context.Context) []model.SysTimer {
 			continue // sin cron instalado o directorio ausente: tolerado
 		}
 		for _, e := range entries {
-			if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			if !runPartsRuns(filepath.Join(dir, e.Name()), debian) {
 				continue
 			}
 			out = append(out, model.SysTimer{
@@ -314,23 +315,70 @@ func (c *SchedSysCollector) cronEntries(ctx context.Context) []model.SysTimer {
 	return out
 }
 
-// cronFiles — /etc/crontab + /etc/cron.d/* (ficheros regulares visibles).
-func cronFiles() []string {
-	files := []string{}
-	if st, err := os.Stat("/etc/crontab"); err == nil && st.Mode().IsRegular() {
-		files = append(files, "/etc/crontab")
+// isDebianCron — ¿el cron del host aplica la regla de nombres de run-parts a
+// /etc/cron.d? Es el cron de Debian y derivados (Ubuntu, Proxmox). Sustituible
+// en tests.
+var isDebianCron = func() bool {
+	_, err := os.Stat("/etc/debian_version")
+	return err == nil
+}
+
+// runPartsName — nombres que admite run-parts en Debian (y el cron de Debian
+// en /etc/cron.d, man 8 cron): letras, dígitos, '_' y '-'. Sin puntos.
+var runPartsName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// cronNameRead — ¿lee el cron de este host un fichero con este nombre? (#430)
+//
+// Listar lo que cron ignora enseñaba tareas que no se ejecutan, y editables:
+// un <fichero>.easyzfs-bak que dejaron versiones anteriores a #291, o un
+// .dpkg-dist, duplicaban en la vista las tareas del original. En Debian
+// cualquier nombre con punto se ignora. En cronie (Fedora, RHEL, Arch,
+// openSUSE) solo los que empiezan por '.' o '#', acaban en '~' o llevan
+// .rpmsave/.rpmorig/.rpmnew (not_a_crontab), así que allí una copia
+// .easyzfs-bak SÍ se ejecuta y tiene que seguir viéndose.
+func cronNameRead(base string, debian bool) bool {
+	if debian {
+		return runPartsName.MatchString(base)
 	}
-	matches, _ := filepath.Glob("/etc/cron.d/*")
+	if strings.HasPrefix(base, ".") || strings.ContainsAny(base, "~#") {
+		return false
+	}
+	for _, suf := range []string{".rpmsave", ".rpmorig", ".rpmnew"} {
+		if strings.Contains(base, suf) {
+			return false
+		}
+	}
+	return true
+}
+
+// listCronFiles — el crontab del sistema y los ficheros de cron.d que cron
+// lee. Rutas inyectables para los tests.
+func listCronFiles(crontab, dir string, debian bool) []string {
+	files := []string{}
+	if st, err := os.Stat(crontab); err == nil && st.Mode().IsRegular() {
+		files = append(files, crontab)
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*"))
 	for _, m := range matches {
-		base := filepath.Base(m)
-		if strings.HasPrefix(base, ".") || strings.ContainsAny(base, "~#") {
-			continue // ocultos y backups de editores
+		if !cronNameRead(filepath.Base(m), debian) {
+			continue
 		}
 		if st, err := os.Stat(m); err == nil && st.Mode().IsRegular() {
 			files = append(files, m)
 		}
 	}
 	return files
+}
+
+// runPartsRuns — ¿ejecuta run-parts este fichero de /etc/cron.{hourly,...}?
+// Hace falta el nombre válido y el bit de ejecución, en las dos familias: un
+// script sin +x o un .dpkg-old no corren y no deben salir como tareas (#430).
+func runPartsRuns(path string, debian bool) bool {
+	if !cronNameRead(filepath.Base(path), debian) {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
 }
 
 // parseCrontab extrae las líneas activas de un crontab. El parseo de cada
