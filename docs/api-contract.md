@@ -176,6 +176,7 @@ Los endpoints de suscripción devuelven 503 `push_not_configured` si el servidor
   - `disk.temp` `{dev, temp_c}` · `alert.new` `{alert}` · `job.finished` `{id, ok, detail}`
   - `longop.update` `{op}` (lote B: ciclo de vida de operaciones largas)
   - `replication.finished` `{id, ok, detail}` (lote C: fin de una replicación)
+  - `alert.new` sale al crear una alerta y **también cuando una alerta activa empeora**, con el **mismo id**: sube de nivel (`warn` → `crit`) o, en `pool_status`, el pool cambia de estado (DEGRADED → SUSPENDED). Lo mismo vale para webhook, email, canales y push. Un refresco con el mismo nivel no emite nada, y el nivel de una alerta activa no baja hasta que se reconoce: guarda su pico, para que un valor oscilando en el umbral no avise en cada cruce (#364).
   - `overview` (cambios agregados para refrescar KPIs)
 
 ## Operaciones largas (lote B; runner `internal/longops`)
