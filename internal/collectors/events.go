@@ -24,12 +24,17 @@ import (
 	"easyzfs/internal/executil"
 )
 
-const (
+// Ritmo de reconexión. Son variables, y no constantes, solo para que los tests
+// puedan bajarlas a milisegundos: un test que compruebe el ritmo real tardaría
+// minutos. Nadie las toca en producción.
+var (
 	eventsMinBackoff = 5 * time.Second
 	eventsMaxBackoff = 2 * time.Minute
 	// Si el proceso muere antes de este tiempo de vida se considera fallo de
-	// arranque (zpool events no disponible); tras 2 seguidos se desactiva.
+	// arranque: 'zpool events' no está disponible, o todavía no lo está.
 	eventsMinAlive = 3 * time.Second
+	// Fallos de arranque seguidos tras los que se pasa al ritmo más lento.
+	eventsBadStarts = 2
 )
 
 // kvRe — líneas 'clave = "valor"' o 'clave = 0x…' de los bloques de eventos.
@@ -183,34 +188,50 @@ func (c *EventsCollector) fresh(ev map[string]string) bool {
 // Name implementa Collector.
 func (c *EventsCollector) Name() string { return "events" }
 
-// Run — bucle de reconexión con backoff exponencial; se desactiva tras 2
-// arranques fallidos seguidos (zpool events no disponible en este host).
+// Run — bucle de reconexión con backoff exponencial. No abandona nunca: tras
+// varios arranques fallidos seguidos pasa al ritmo más lento y avisa UNA vez,
+// en lugar de salirse del bucle (#326). Salirse convertía un fallo pasajero -el
+// servicio arrancando antes de que exista /dev/zfs, una recarga del módulo- en
+// la pérdida permanente de las alertas por eventos de ZFS, sin más rastro que
+// una línea en el journal y sin nada que volviera a intentarlo.
 func (c *EventsCollector) Run(ctx context.Context) {
 	backoff := eventsMinBackoff
 	badStarts := 0
+	avisado := false
 	for {
 		started := time.Now()
 		err := c.follow(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		alive := time.Since(started)
-		if alive < eventsMinAlive {
+		if time.Since(started) < eventsMinAlive {
 			badStarts++
-			if badStarts >= 2 {
-				log.Printf("events: 'zpool events' no disponible (%v); colector desactivado (capability off)", err)
-				return
+		} else {
+			// Ha estado vivo de verdad: lo anterior fue un corte puntual, así
+			// que el ritmo vuelve a empezar. Sin esto, el backoff solo subía y
+			// un proceso que llevaba meses en pie heredaba la espera de la
+			// última reconexión.
+			badStarts = 0
+			avisado = false
+			backoff = eventsMinBackoff
+		}
+		if badStarts >= eventsBadStarts {
+			backoff = eventsMaxBackoff
+			if !avisado {
+				log.Printf("events: 'zpool events' no responde (%v); se sigue intentando cada %s", err, backoff)
+				avisado = true
 			}
 		} else {
-			badStarts = 0
+			log.Printf("events: proceso terminado (%v); reconexión en %s", err, backoff)
 		}
-		log.Printf("events: proceso terminado (%v); reconexión en %s", err, backoff)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(backoff):
 		}
-		backoff = min(2*backoff, eventsMaxBackoff)
+		if badStarts < eventsBadStarts {
+			backoff = min(2*backoff, eventsMaxBackoff)
+		}
 	}
 }
 
