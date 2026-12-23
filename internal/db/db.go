@@ -212,14 +212,47 @@ func Open(path string) (*sql.DB, error) {
 	return d, nil
 }
 
+// schemaVersion — hasta dónde está migrada la base.
+//
+// Antes, cualquier fallo al leer esto se tomaba por "base recién creada" y se
+// reaplicaban todas las migraciones desde la primera. Para una base nueva está
+// bien, pero una base BLOQUEADA, CORRUPTA o a la que le falta la tabla de
+// versiones tomaba el mismo camino y moría en la migración 2 con "duplicate
+// column name: target" (medido), que manda a mirar el esquema en vez de la
+// restauración, el bloqueo o la corrupción que lo causó (#308).
+//
+// Para no tener que adivinar leyendo el texto de un error, se le pregunta al
+// esquema: sqlite_master existe siempre, así que si ESA consulta falla es un
+// problema de verdad y se devuelve.
+func schemaVersion(ctx context.Context, d *sql.DB) (int, error) {
+	var tablas, conVersiones int
+	if err := d.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE name='migrations')
+		FROM sqlite_master WHERE type='table'`).Scan(&tablas, &conVersiones); err != nil {
+		return 0, fmt.Errorf("leer el esquema de la base: %w", err)
+	}
+	if conVersiones == 0 {
+		if tablas > 0 {
+			// Reconstruir la versión adivinando qué migraciones corrieron
+			// sería peor: podría marcar como completo un esquema a medias.
+			return 0, fmt.Errorf("la base tiene %d tablas pero le falta la tabla 'migrations', "+
+				"así que no se sabe por qué versión va: restaura una copia de seguridad "+
+				"o parte de una base vacía (los datos no se tocan)", tablas)
+		}
+		return 0, nil // base nueva: la tabla la crea la primera migración
+	}
+	var version int
+	if err := d.QueryRowContext(ctx,
+		"SELECT COALESCE(MAX(version),0) FROM migrations").Scan(&version); err != nil {
+		return 0, fmt.Errorf("leer la versión del esquema: %w", err)
+	}
+	return version, nil
+}
+
 // Migrate aplica las migraciones pendientes en orden (cada una en su tx).
 func Migrate(ctx context.Context, d *sql.DB) error {
-	var version int
-	err := d.QueryRowContext(ctx,
-		"SELECT COALESCE(MAX(version),0) FROM migrations").Scan(&version)
+	version, err := schemaVersion(ctx, d)
 	if err != nil {
-		// La tabla migrations puede no existir todavía: la crea la migración 1.
-		version = 0
+		return err
 	}
 	for i, m := range migrations {
 		v := i + 1
