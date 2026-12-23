@@ -17,6 +17,7 @@ export default function Pools() {
 
   // Tiempo real: progreso de scrub y temperaturas de vdevs sin recargar todo
   useEffect(() => subscribeEvents((ev) => {
+    if (ev.type === 'resync') reload();
     if (ev.type === 'scrub.progress') {
       setData((cur) => cur?.map((p) => p.name === ev.pool
         ? { ...p, scrub: { ...p.scrub, state: ev.pct >= 100 ? 'done' : 'running', kind: ev.kind ?? p.scrub.kind, pct: ev.pct, eta_sec: ev.eta_sec } }

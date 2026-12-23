@@ -18,6 +18,7 @@ export default function Datasets() {
   // Operaciones largas en vivo (rewrite…): refresca el indicador por fila
   useEffect(() => subscribeEvents((ev) => {
     if (ev.type === 'longop.update') ops.reload();
+    if (ev.type === 'resync') { ops.reload(); reload(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 

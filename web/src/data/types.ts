@@ -599,7 +599,10 @@ export type AppEvent =
   | { type: 'job.finished'; id: number; ok: boolean; detail: string }
   | { type: 'replication.finished'; id: number; ok: boolean; detail: string }
   | { type: 'longop.update'; op: LongOp }
-  | { type: 'overview' };
+  | { type: 'overview' }
+  // Local (no viene del servidor): el stream SSE se ha reconectado y lo
+  // publicado durante el corte se perdió; las vistas recargan (#449).
+  | { type: 'resync' };
 
 // --- Notificaciones push (Web Push) ---
 // Suscripción tal como la devuelve PushSubscription.toJSON() en el navegador.
