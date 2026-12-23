@@ -3,12 +3,9 @@ package httpapi
 
 import (
 	"context"
+	"log"
 	"net/http"
-	"strings"
-	"sync"
-	"time"
 
-	"easyzfs/internal/executil"
 	"easyzfs/internal/model"
 	"easyzfs/internal/recs"
 )
@@ -37,7 +34,13 @@ func (s *Server) disksEnriched(ctx context.Context) []model.Disk {
 			}
 		}
 	}
-	inUse := mountedDisks(ctx)
+	// Un fallo aquí no puede pasar por "no hay nada montado": se registra y
+	// los discos se quedan sin la marca, que es lo único que se puede decir.
+	inUse, err := mountedDiskSet()
+	if err != nil {
+		log.Printf("discos: no se puede leer la tabla de montajes: %v", err)
+		inUse = map[string]bool{}
+	}
 	for i := range disks {
 		if disks[i].Pool == "" {
 			disks[i].Pool = poolForDisk(names, vdevs, disks[i].Dev, disks[i].ByID)
@@ -45,38 +48,6 @@ func (s *Server) disksEnriched(ctx context.Context) []model.Disk {
 		disks[i].InUse = inUse[disks[i].Dev]
 	}
 	return disks
-}
-
-// --- discos "en uso": alguna partición montada o swap activo ---
-
-var mountedCache = struct {
-	sync.Mutex
-	ts time.Time
-	m  map[string]bool
-}{}
-
-// mountedDisks — mapa dev→true si el disco (o alguna partición) está montado
-// o es swap activo. Caché de 15 s (lsblk es barato pero cada petición no).
-func mountedDisks(ctx context.Context) map[string]bool {
-	mountedCache.Lock()
-	defer mountedCache.Unlock()
-	if time.Since(mountedCache.ts) < 15*time.Second && mountedCache.m != nil {
-		return mountedCache.m
-	}
-	m := map[string]bool{}
-	out, err := executil.Run(ctx, 5*time.Second, "lsblk", "-rno", "NAME,MOUNTPOINTS")
-	if err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			f := strings.Fields(line)
-			if len(f) < 2 {
-				continue // sin punto de montaje
-			}
-			m[stripPart(f[0])] = true
-		}
-	}
-	mountedCache.ts = time.Now()
-	mountedCache.m = m
-	return m
 }
 
 // powerOff — POST /api/disks/{dev}/poweroff {confirm?} → 202.
@@ -117,7 +88,16 @@ func (s *Server) powerOff(w http.ResponseWriter, r *http.Request) {
 		if !requireConfirm(w, body.Confirm, dev) {
 			return
 		}
-	} else if mountedDisks(r.Context())[dev] {
+	} else if mounted, err := mountedDiskSet(); err != nil {
+		// Sin tabla de montajes no se puede afirmar que el disco esté libre, y
+		// esta guarda existe justo para no apagar el disco del que arranca el
+		// sistema. Se exige la misma confirmación escrita que para un miembro
+		// de pool en vez de dejar pasar, que es lo que hacía antes (#284).
+		log.Printf("poweroff %s: no se puede leer la tabla de montajes: %v", dev, err)
+		if !requireConfirm(w, body.Confirm, dev) {
+			return
+		}
+	} else if mounted[dev] {
 		writeErr(w, http.StatusConflict, "dev_mounted", "el disco tiene particiones montadas o swap activo")
 		return
 	}
