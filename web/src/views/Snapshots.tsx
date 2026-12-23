@@ -21,7 +21,7 @@ export default function Snapshots() {
   useEffect(() => { if (!poolFilter && pools.data?.length) setPoolFilter(pools.data[0].name); }, [pools.data, poolFilter]);
 
   useEffect(() => subscribeEvents((ev) => {
-    if (ev.type === 'job.finished' || ev.type === 'overview') reload();
+    if (ev.type === 'job.finished' || ev.type === 'overview' || ev.type === 'resync') reload();
   }), []);
 
   const groups = useMemo(

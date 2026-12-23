@@ -69,10 +69,11 @@ export default function Dashboard() {
   };
 
   useEffect(() => subscribeEvents((ev) => {
-    if (ev.type === 'overview' || ev.type === 'alert.new' || ev.type === 'pool.status') {
+    if (ev.type === 'overview' || ev.type === 'alert.new' || ev.type === 'pool.status' || ev.type === 'resync') {
       ov.reload();
       missing.reload();
     }
+    if (ev.type === 'resync') { pools.reload(); perf.reload(); disks.reload(); recs.reload(); }
     if (ev.type === 'scrub.progress') {
       pools.setData((cur) => cur?.map((p) => p.name === ev.pool
         ? { ...p, scrub: { ...p.scrub, state: 'running', kind: ev.kind ?? p.scrub.kind, pct: ev.pct, eta_sec: ev.eta_sec } }

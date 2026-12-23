@@ -58,7 +58,7 @@ function smartParts(d: Disk, t: TFunc): string[] {
 export default function Disks() {
   const { t, isAdmin, notify } = useApp();
   const { openModal } = useModal();
-  const { data, loading, setData } = useData((p) => p.getDisks());
+  const { data, loading, setData, reload } = useData((p) => p.getDisks());
   const recs = useData((p) => p.getRecommendations());
   const [msg, setMsg] = useState('');
   const [arm, setArm] = useState('');
@@ -66,6 +66,7 @@ export default function Disks() {
   // Temperaturas y salud SMART en tiempo real vía eventos (sin disk.smart
   // una pestaña abierta mostraba el SMART obsoleto hasta recargar a mano).
   useEffect(() => subscribeEvents((ev) => {
+    if (ev.type === 'resync') { reload(); recs.reload(); }
     if (ev.type === 'disk.temp') {
       setData((cur) => cur?.map((d) => d.dev === ev.dev ? { ...d, temp_c: ev.temp_c } : d) ?? cur);
     }

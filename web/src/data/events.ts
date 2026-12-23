@@ -43,9 +43,13 @@ let retryMs = RETRY_MIN_MS;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let authFails = 0;
 let stopped = true;
+// true tras la primera conexión de esta sesión: las siguientes son
+// reconexiones y piden a las vistas que recarguen (#449).
+let everOpened = false;
 
 const SSE_TYPES: AppEvent['type'][] = [
   'pool.status', 'scrub.progress', 'disk.temp', 'disk.smart', 'alert.new', 'job.finished', 'longop.update', 'overview',
+  'replication.finished', // faltaba: la lista de réplicas no se refrescaba nunca (#448)
 ];
 
 function clearRetry(): void {
@@ -65,6 +69,8 @@ function openStream(): void {
     // Conexión OK: reset de backoff y de fallos de autenticación
     retryMs = RETRY_MIN_MS;
     authFails = 0;
+    if (everOpened) emitEvent({ type: 'resync' });
+    everOpened = true;
   };
   es.onerror = () => {
     if (es) { es.close(); es = null; }
@@ -118,6 +124,7 @@ export function connectSSE(): () => void {
   stopped = false;
   retryMs = RETRY_MIN_MS;
   authFails = 0;
+  everOpened = false;
   openStream();
   return disconnectSSE;
 }

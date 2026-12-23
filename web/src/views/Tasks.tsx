@@ -43,6 +43,7 @@ export default function Tasks() {
     }
     if (ev.type === 'longop.update') { ops.reload(); repl.reload(); }
     if (ev.type === 'replication.finished') { repl.reload(); hist.reload(); }
+    if (ev.type === 'resync') { jobs.reload(); hist.reload(); sys.reload(); ops.reload(); repl.reload(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
 

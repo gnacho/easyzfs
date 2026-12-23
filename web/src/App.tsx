@@ -57,7 +57,7 @@ function AlertsPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     load();
     // Nuevas alertas en tiempo real
-    return subscribeEvents((ev) => { if (ev.type === 'alert.new') load(); });
+    return subscribeEvents((ev) => { if (ev.type === 'alert.new' || ev.type === 'resync') load(); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -235,6 +235,9 @@ function Shell() {
       .catch(() => {});
     return subscribeEvents((ev) => {
       if (ev.type === 'alert.new') setHasPending(true);
+      if (ev.type === 'resync') {
+        getProvider().getAlerts().then((a) => alive && setHasPending(a.some((x) => !x.acked))).catch(() => {});
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, user]);
