@@ -634,7 +634,10 @@ function DatasetPropsModal({ ds, onClose }: { ds: Dataset; onClose: () => void }
       setEditing(null);
       refresh();
       notify(t('toast_saved'), 'ok');
-    } catch (e) { const msg = errorMessage(e, t); setErr(msg); notify(msg, 'err'); setBusy(false); }
+    } catch (e) { const msg = errorMessage(e, t); setErr(msg); notify(msg, 'err'); }
+    // También tras un éxito: el modal sigue abierto y el resto de botones
+    // se quedaban deshabilitados hasta cerrarlo (#478).
+    setBusy(false);
   };
 
   const inherit = async (p: DatasetProp) => {
@@ -644,7 +647,8 @@ function DatasetPropsModal({ ds, onClose }: { ds: Dataset; onClose: () => void }
       await load();
       refresh();
       notify(t('toast_prop_inherited'), 'ok');
-    } catch (e) { const msg = errorMessage(e, t); setErr(msg); notify(msg, 'err'); setBusy(false); }
+    } catch (e) { const msg = errorMessage(e, t); setErr(msg); notify(msg, 'err'); }
+    setBusy(false);
   };
 
   const enumValues = (name: string): string[] => {
@@ -665,11 +669,20 @@ function DatasetPropsModal({ ds, onClose }: { ds: Dataset; onClose: () => void }
   };
 
   if (!props) {
+    // Sin este error la carga fallida dejaba el spinner para siempre (#478).
     return (
       <ModalBox onClose={onClose} wide label={t('prp_title')}>
         <h3>{t('prp_title')}</h3>
         <p className="desc mono">{ds.name}</p>
-        <div style={{ padding: '24px 0', textAlign: 'center' }}><Spinner label={t('prp_loaded')} /></div>
+        {err ? (<>
+          <p className="form-err" role="alert">{err}</p>
+          <div className="m-actions">
+            <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
+            <button type="button" className="btn primary" onClick={() => { void load(); }}>{t('retry')}</button>
+          </div>
+        </>) : (
+          <div style={{ padding: '24px 0', textAlign: 'center' }}><Spinner label={t('prp_loaded')} /></div>
+        )}
       </ModalBox>
     );
   }
@@ -693,12 +706,17 @@ function DatasetPropsModal({ ds, onClose }: { ds: Dataset; onClose: () => void }
                 </select>
               ) : mode === 'enum' ? (
                 <select value={draft} onChange={(e) => setDraft(e.target.value)}>
+                  {/* Valor actual fuera de la lista (compression=on de Proxmox,
+                      zstd-3, checksum=blake3...): se enseña tal cual y no se
+                      puede reenviar. Antes el select pintaba la primera opción
+                      mientras draft seguía con el valor viejo (#478). */}
+                  {!enumValues(p.name).includes(p.value) && <option value={p.value} disabled>{p.value}</option>}
                   {enumValues(p.name).map((v) => <option key={v} value={v}>{v}</option>)}
                 </select>
               ) : (
                 <input value={draft} onChange={(e) => setDraft(e.target.value)} style={{ width: 140 }} />
               )}
-              <button className="btn sm" disabled={busy} onClick={() => save(p)}>{t('prp_save')}</button>
+              <button className="btn sm" disabled={busy || draft.trim() === p.value} onClick={() => save(p)}>{t('prp_save')}</button>
               <button className="btn sm" onClick={() => setEditing(null)}>{t('prp_cancel')}</button>
             </span>
           ) : editable ? (
