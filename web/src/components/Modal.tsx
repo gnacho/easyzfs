@@ -35,8 +35,8 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 // label = título del diálogo (el mismo texto del h3): nombre accesible del role="dialog".
 // xlarge = diálogo tipo Pulse en desktop (800x600, columna flex con scroll
 // interno); en móvil sigue siendo la hoja anclada abajo (ver .modal-xlarge en CSS).
-export function ModalBox({ children, onClose, wide, xlarge, label }: {
-  children: ReactNode; onClose: () => void; wide?: boolean; xlarge?: boolean; label: string;
+export function ModalBox({ children, onClose, wide, xlarge, label, className }: {
+  children: ReactNode; onClose: () => void; wide?: boolean; xlarge?: boolean; label: string; className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const prevFocus = useRef<Element | null>(null);
@@ -69,7 +69,7 @@ export function ModalBox({ children, onClose, wide, xlarge, label }: {
 
   return (
     <div className="overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={xlarge ? 'modal modal-xlarge' : 'modal'} role="dialog" aria-modal="true" ref={ref} tabIndex={-1}
+      <div className={(xlarge ? 'modal modal-xlarge' : 'modal') + (className ? ` ${className}` : '')} role="dialog" aria-modal="true" ref={ref} tabIndex={-1}
         style={wide ? { maxWidth: 620 } : undefined}
         aria-label={label}>
         {children}
