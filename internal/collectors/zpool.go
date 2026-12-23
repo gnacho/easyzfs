@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"easyzfs/internal/alerts"
@@ -1249,6 +1250,12 @@ var zfsTimeZoneRe = regexp.MustCompile(`\s+(?:[A-Za-z]{3,5}|[+-]\d{2}:?(?:\d{2})
 // Medido con TZ=UTC: "Sun Dec 13 17:56:43 CET 2026" salía como las 17:56 UTC en
 // vez de las 16:56. El formato de texto, sin zona, tenía el mismo desfase desde
 // siempre, porque time.Parse asume UTC.
+// zfsTimeLoc — zona con la que se leen las fechas de zpool. nil = time.Local,
+// que es lo que se usa en producción. Existe para que los tests fijen una zona
+// sin reasignar time.Local, que es global y la leen las demás goroutines en
+// cada time.Now(): con -race eso era una carrera (#402).
+var zfsTimeLoc atomic.Pointer[time.Location]
+
 func parseZfsTime(s string) time.Time {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -1256,7 +1263,11 @@ func parseZfsTime(s string) time.Time {
 	}
 	noZone := zfsTimeZoneRe.ReplaceAllString(s, " $1")
 	for _, l := range zfsTimeLayouts {
-		if t, err := time.ParseInLocation(l, noZone, time.Local); err == nil {
+		loc := zfsTimeLoc.Load()
+		if loc == nil {
+			loc = time.Local
+		}
+		if t, err := time.ParseInLocation(l, noZone, loc); err == nil {
 			return t.UTC()
 		}
 	}

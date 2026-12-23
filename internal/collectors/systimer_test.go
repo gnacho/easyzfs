@@ -7,6 +7,9 @@ package collectors
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -41,22 +44,33 @@ func TestSysdTimeEsRFC3339UTC(t *testing.T) {
 // servidor en UTC y el navegador en Madrid un timer pendiente para dentro de
 // 42 minutos se pintaba como "hace 18 min".
 func TestSysdTimeNoDependeDelTZDelServidor(t *testing.T) {
-	const usec = "1798014455771175"
-	// time.Local es global del proceso: restaurarla o el resto de tests del
-	// paquete se ejecutarían con la zona del último caso.
-	original := time.Local
-	t.Cleanup(func() { time.Local = original })
+	// Cada zona va en un proceso hijo con TZ en el entorno: Go la lee al
+	// arrancar. Reasignar time.Local aquí era una carrera con cualquier
+	// goroutine viva del paquete que llamase a time.Now() (#402).
+	if os.Getenv(envHijoTZ) != "" {
+		fmt.Println(marcaTZ + sysdTime(json.RawMessage("1798014455771175")))
+		return
+	}
 	var primero string
 	for _, tz := range []string{"UTC", "Europe/Madrid", "America/New_York", "Australia/Sydney"} {
-		t.Setenv("TZ", tz)
-		// Go cachea time.Local, así que hay que releerla para que el cambio
-		// de TZ tenga efecto dentro del proceso.
-		loc, err := time.LoadLocation(tz)
-		if err != nil {
+		if _, err := time.LoadLocation(tz); err != nil {
 			t.Skipf("sin tzdata para %s: %v", tz, err)
 		}
-		time.Local = loc
-		got := sysdTime(json.RawMessage(usec))
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSysdTimeNoDependeDelTZDelServidor$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "TZ="+tz, envHijoTZ+"=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("TZ=%s: %v\n%s", tz, err, out)
+		}
+		var got string
+		for _, l := range strings.Split(string(out), "\n") {
+			if v, ok := strings.CutPrefix(l, marcaTZ); ok {
+				got = v
+			}
+		}
+		if got == "" {
+			t.Fatalf("TZ=%s: el hijo no devolvió resultado\n%s", tz, out)
+		}
 		if primero == "" {
 			primero = got
 		} else if got != primero {
@@ -67,6 +81,11 @@ func TestSysdTimeNoDependeDelTZDelServidor(t *testing.T) {
 		t.Errorf("%q, quería 2026-12-23T08:27:35Z", primero)
 	}
 }
+
+const (
+	envHijoTZ = "EASYZFS_TEST_HIJO_TZ"
+	marcaTZ   = "SYSDTIME="
+)
 
 // Un timer que no se ha disparado nunca, o que no tiene próxima ejecución,
 // viene como `null` (TABLE_EMPTY → json_variant_new_null). Eso es "no se sabe",

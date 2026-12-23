@@ -12,7 +12,7 @@ import (
 	"easyzfs/internal/model"
 )
 
-// withTZ fija la zona local del proceso durante el test. Es lo que hace falta
+// withTZ fija la zona con la que se leen las fechas de zpool durante el test. Es lo que hace falta
 // para que esto no dependa de la máquina: la primera versión pasaba en un
 // equipo en CET y fallaba en el CI, que corre en UTC.
 func withTZ(t *testing.T, name string) {
@@ -21,9 +21,10 @@ func withTZ(t *testing.T, name string) {
 	if err != nil {
 		t.Skipf("sin tzdata para %s: %v", name, err)
 	}
-	prev := time.Local
-	time.Local = loc
-	t.Cleanup(func() { time.Local = prev })
+	// No se toca time.Local: es global y reasignarla es una carrera con
+	// cualquier goroutine que llame a time.Now() (#402).
+	prev := zfsTimeLoc.Swap(loc)
+	t.Cleanup(func() { zfsTimeLoc.Store(prev) })
 }
 
 func TestParseZfsTimeReadsWhatZpoolEmits(t *testing.T) {
