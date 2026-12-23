@@ -12,7 +12,7 @@ type keyMutator interface {
 	SetKeyStatus(name, status string)
 }
 
-// dsStateMutator — montaje y promoción simulados sobre la caché del mock, para
+// dsStateMutator - montaje y promoción simulados sobre la caché del mock, para
 // que la vista ofrezca la acción contraria tras ejecutarla (#490).
 type dsStateMutator interface {
 	SetMounted(name string, mounted bool)

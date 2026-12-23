@@ -275,7 +275,7 @@ func (m *Mock) AddDataset(name, typ, compression string, encrypted bool) {
 	m.h.Publish("overview", map[string]any{"reason": "dataset.create"})
 }
 
-// SetMounted — montaje o desmontaje simulado de un sistema de ficheros (MOCK=1).
+// SetMounted - montaje o desmontaje simulado de un sistema de ficheros (MOCK=1).
 func (m *Mock) SetMounted(name string, mounted bool) {
 	m.mu.Lock()
 	for i := range m.datasets {
@@ -290,7 +290,7 @@ func (m *Mock) SetMounted(name string, mounted bool) {
 	m.h.Publish("overview", map[string]any{"reason": "dataset.mount"})
 }
 
-// ClearOrigin — promoción simulada de un clon: deja de tener origen (MOCK=1).
+// ClearOrigin - promoción simulada de un clon: deja de tener origen (MOCK=1).
 func (m *Mock) ClearOrigin(name string) {
 	m.mu.Lock()
 	for i := range m.datasets {

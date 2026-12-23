@@ -1682,7 +1682,7 @@ func (c *ZpoolCollector) listDatasets(ctx context.Context) ([]model.Dataset, err
 	return parseDatasets(string(out)), nil
 }
 
-// parseDatasets — salida de listDatasets, una línea por dataset con las 11
+// parseDatasets - salida de listDatasets, una línea por dataset con las 11
 // columnas en ese orden.
 func parseDatasets(out string) []model.Dataset {
 	datasets := []model.Dataset{}
