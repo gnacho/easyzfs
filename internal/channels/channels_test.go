@@ -16,11 +16,13 @@ import (
 	"time"
 )
 
-// ntfy recibe POST en / con Authorization Bearer.
+// ntfy recibe POST en la RAÍZ con el topic en el JSON y Authorization Bearer.
+// En la URL del topic, ntfy no interpreta el JSON (#421).
 func TestNtfy(t *testing.T) {
 	var got map[string]string
-	var auth string
+	var auth, gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
 		if r.Method != http.MethodPost {
 			t.Errorf("método %s, esperado POST", r.Method)
 		}
@@ -30,7 +32,7 @@ func TestNtfy(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(Config{NtfyURL: srv.URL, NtfyToken: "tok123"})
+	c := New(Config{NtfyURL: srv.URL + "/alertas", NtfyToken: "tok123"})
 	if !c.Enabled() {
 		t.Fatal("con ntfy URL debería estar enabled")
 	}
@@ -38,7 +40,10 @@ func TestNtfy(t *testing.T) {
 	defer cancel()
 	c.Send(ctx, "Título", "Cuerpo")
 
-	if got["title"] != "Título" || got["message"] != "Cuerpo" {
+	if gotPath != "/" {
+		t.Fatalf("POST a %q, esperado la raíz /", gotPath)
+	}
+	if got["topic"] != "alertas" || got["title"] != "Título" || got["message"] != "Cuerpo" {
 		t.Fatalf("payload ntfy inesperado: %v", got)
 	}
 	if auth != "Bearer tok123" {
@@ -209,9 +214,8 @@ func TestRedactTopicOnNetworkError(t *testing.T) {
 	if strings.Contains(err.Error(), "mi-topic-secreto") {
 		t.Fatalf("el error filtra el topic: %v", err)
 	}
-	if !strings.Contains(err.Error(), "***") {
-		t.Fatalf("el error debería redactar el topic con ***: %v", err)
-	}
+	// Desde #421 el topic viaja en el cuerpo y no en la URL, así que el error
+	// de red ya no lo contiene; la redacción sigue para la URL configurada.
 }
 
 // Redacción del bot token de Telegram en fallos de red.
@@ -244,7 +248,7 @@ func TestRetryOn5xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(Config{NtfyURL: srv.URL})
+	c := New(Config{NtfyURL: srv.URL + "/alertas"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := c.Test(ctx, "ntfy", "t", "b"); err != nil {
@@ -264,7 +268,7 @@ func TestNoRetry4xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(Config{NtfyURL: srv.URL})
+	c := New(Config{NtfyURL: srv.URL + "/alertas"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := c.Test(ctx, "ntfy", "t", "b")
@@ -305,7 +309,7 @@ func TestSyslogUDP(t *testing.T) {
 		t.Fatal(err)
 	}
 	msg := string(buf[:n])
-	if !strings.HasPrefix(msg, "<9>") { // facility 1*8 + severity 1 = 9
+	if !strings.HasPrefix(msg, "<13>") { // facility 1*8 + notice 5 = 13 (#422)
 		t.Fatalf("PRI inesperado: %q", msg[:4])
 	}
 	if !strings.Contains(msg, "Título: Cuerpo") {
@@ -362,6 +366,27 @@ func TestChannelTestOnDisabledIsNoop(t *testing.T) {
 	for _, name := range []string{"ntfy", "gotify", "telegram", "syslog"} {
 		if err := c.Test(context.Background(), name, "t", "b"); err != nil {
 			t.Fatalf("%s desactivado debe ser no-op: %v", name, err)
+		}
+	}
+}
+
+// #421: raíz y topic de la URL configurada, también con ntfy bajo una subruta.
+func TestNtfyEndpoint(t *testing.T) {
+	cases := []struct{ in, root, topic string }{
+		{"https://ntfy.sh/mi-topic", "https://ntfy.sh/", "mi-topic"},
+		{"https://ntfy.sh/mi-topic/", "https://ntfy.sh/", "mi-topic"},
+		{"https://casa.example/ntfy/mi-topic?x=1", "https://casa.example/ntfy/", "mi-topic"},
+		{"http://10.0.0.5:8080/t", "http://10.0.0.5:8080/", "t"},
+	}
+	for _, c := range cases {
+		root, topic, err := ntfyEndpoint(c.in)
+		if err != nil || root != c.root || topic != c.topic {
+			t.Errorf("ntfyEndpoint(%q) = %q, %q, %v; want %q, %q", c.in, root, topic, err, c.root, c.topic)
+		}
+	}
+	for _, bad := range []string{"https://ntfy.sh", "https://ntfy.sh/", "/solo-ruta"} {
+		if _, _, err := ntfyEndpoint(bad); err == nil {
+			t.Errorf("ntfyEndpoint(%q) sin error", bad)
 		}
 	}
 }

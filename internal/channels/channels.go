@@ -199,14 +199,19 @@ func (c *Client) sendNtfy(ctx context.Context, cfg Config, title, body string) e
 	if cfg.NtfyURL == "" {
 		return nil
 	}
+	root, topic, err := ntfyEndpoint(cfg.NtfyURL)
+	if err != nil {
+		return redactErr(err, topicOf(cfg.NtfyURL))
+	}
 	payload, err := json.Marshal(map[string]string{
+		"topic":   topic,
 		"title":   title,
 		"message": truncateRunes(body, maxMessageRunes),
 	})
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.NtfyURL, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, root, bytes.NewReader(payload))
 	if err != nil {
 		return redactErr(err, topicOf(cfg.NtfyURL))
 	}
@@ -290,8 +295,9 @@ func (c *Client) sendSyslog(ctx context.Context, cfg Config, title, body string)
 	if cfg.SyslogHost == "" {
 		return nil
 	}
-	// facility*8 + severity(1=notice); fallback 14 (1*8+1=9 → user.notice).
-	pri := cfg.SyslogFacility*8 + 1
+	// facility*8 + severity. Severidad 5 = notice (RFC 5424 §6.2.1). Antes era
+	// 1, que es alert, y todo aviso llegaba como user.alert (#422).
+	pri := cfg.SyslogFacility*8 + syslogNotice
 	msg := fmt.Sprintf("<%d>%s EasyZFS[%d]: %s: %s",
 		pri, time.Now().Format("Jan _2 15:04:05"), 0, title, truncateRunes(body, maxMessageRunes))
 	addr := net.JoinHostPort(cfg.SyslogHost, strconv.Itoa(cfg.SyslogPort))
@@ -318,6 +324,9 @@ func (c *Client) sendSyslog(ctx context.Context, cfg Config, title, body string)
 	}
 	return nil
 }
+
+// syslogNotice — severidad syslog "notice" (RFC 5424 §6.2.1; 1 es alert).
+const syslogNotice = 5
 
 // --- entrega con reintento acotado ---
 
@@ -437,6 +446,31 @@ func topicOf(rawURL string) string {
 		return ""
 	}
 	return t
+}
+
+// ntfyEndpoint parte la URL del topic en la raíz del servidor y el topic.
+//
+// ntfy solo interpreta un cuerpo JSON si se publica en la URL RAÍZ, con el
+// topic dentro ("Publish as JSON" en la documentación de ntfy). Publicado en la
+// URL del topic, el JSON entero se queda como texto del mensaje y sin título:
+// así llegaban todos los avisos (#421, medido en ntfy.sh). La raíz es la URL
+// sin su último segmento, para que un ntfy propio bajo una subruta
+// (https://host/ntfy/<topic>) siga funcionando.
+func ntfyEndpoint(rawURL string) (root, topic string, err error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", "", err
+	}
+	topic = topicOf(rawURL)
+	if u.Host == "" || topic == "" {
+		return "", "", fmt.Errorf("URL de ntfy sin servidor o sin topic")
+	}
+	dir := path.Dir(path.Clean(u.Path))
+	if !strings.HasSuffix(dir, "/") {
+		dir += "/"
+	}
+	u.Path, u.RawPath, u.RawQuery, u.Fragment = dir, "", "", ""
+	return u.String(), topic, nil
 }
 
 // NtfyServer — servidor de una URL de ntfy sin el topic (para la API: el topic
