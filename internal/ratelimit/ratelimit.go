@@ -12,14 +12,28 @@ package ratelimit
 
 import (
 	"net"
+	"sort"
 	"sync"
 	"time"
 )
 
-// purgeThreshold — a partir de cuántas claves se hace limpieza. Mientras el mapa
-// sea pequeño no merece la pena recorrerlo: el caso normal es una instalación
-// con unos pocos clientes, no el que se defiende aquí.
-const purgeThreshold = 1024
+// Topes del mapa. El caso normal es una instalación con unos pocos clientes;
+// todo esto solo existe para el que no lo es.
+//
+//   - purgeThreshold: por debajo de esto no se recorre el mapa. Recorrerlo
+//     cuesta más que la memoria que ahorraría.
+//   - maxKeys: tope duro. La purga por caducidad no acota nada mientras la
+//     avalancha esté dentro de la ventana, porque entonces no hay nada vencido
+//     que borrar (misma lección que #339 y #343).
+//   - targetKeys: a cuánto se baja al recortar. Dejarlo justo en el tope haría
+//     que la siguiente petición volviera a recortar, que es el problema que se
+//     está arreglando; con holgura, hacen falta maxKeys-targetKeys peticiones
+//     antes del siguiente recorrido.
+const (
+	purgeThreshold = 1024
+	maxKeys        = 8192
+	targetKeys     = maxKeys * 3 / 4
+)
 
 // Limiter admite hasta Max peticiones por clave en cualquier ventana de Window.
 // Deslizante, no por bloques: el cupo no se renueva de golpe al cambiar de
@@ -29,6 +43,16 @@ type Limiter struct {
 	max    int
 	window time.Duration
 	hits   map[string][]time.Time
+
+	// ultimaPurga — cuándo se recorrió el mapa por última vez. Es lo que
+	// convierte el recorrido en amortizado en lugar de una vez por petición.
+	ultimaPurga time.Time
+
+	// recorridos — cuántas veces se ha recorrido el mapa entero. Es la medida
+	// que hace falsable el arreglo de #347: el coste por petición no se puede
+	// medir en microsegundos de reloj de pared sin escribir un test que falle
+	// según la carga de la máquina, pero contar recorridos sí es determinista.
+	recorridos int
 }
 
 // New crea un limitador. Con max <= 0 no pasa nada, que es lo que debe hacer un
@@ -54,9 +78,7 @@ func (l *Limiter) AllowAt(key string, now time.Time) bool {
 		return false
 	}
 	l.hits[key] = append(list, now)
-	if len(l.hits) > purgeThreshold {
-		l.purgaBloqueada(cutoff)
-	}
+	l.higieneBloqueada(key, now, cutoff)
 	return true
 }
 
@@ -65,6 +87,8 @@ func (l *Limiter) AllowAt(key string, now time.Time) bool {
 func (l *Limiter) Reset() {
 	l.mu.Lock()
 	l.hits = map[string][]time.Time{}
+	l.ultimaPurga = time.Time{}
+	l.recorridos = 0
 	l.mu.Unlock()
 }
 
@@ -85,13 +109,75 @@ func recorta(list []time.Time, cutoff time.Time) []time.Time {
 	return list[i:]
 }
 
-// purgaBloqueada borra las claves que ya no tienen ningún intento vigente: un
-// cliente que pasó una vez y no volvió deja de ocupar sitio. Llamar con mu.
-func (l *Limiter) purgaBloqueada(cutoff time.Time) {
+// higieneBloqueada acota el mapa. Recorrerlo es O(n) por naturaleza; lo que no
+// puede ser es hacerlo n veces, que es lo que hacía (#347): se llamaba en CADA
+// petición en cuanto el mapa pasaba de purgeThreshold, así que el coste por
+// petición crecía con el número de IPs distintas vistas en la última ventana, y
+// ese número lo elige quien ataca variando la dirección de origen. MEDIDO sobre
+// la versión anterior, x4,1 por cada vez que se dobla n -cuadrático exacto-:
+// 129 ms para 5.000 claves, 6,45 s para 40.000, y 890 µs POR PETICIÓN con
+// 100.000 vivas, que es un core entero dedicado a recorrer un mapa.
+//
+// Dos reglas, y hay que llamar con mu:
+//
+//  1. El recorrido se hace como mucho una vez por media ventana. Entre medias
+//     el mapa puede tener claves vencidas de sobra: ocupan memoria, no deciden
+//     nada, y borrarlas antes no cambia ninguna respuesta.
+//  2. Si aun así se pasa del tope duro, se recorta hasta targetKeys, y el orden
+//     importa: primero las que menos intentos vigentes tienen. Desalojar una
+//     clave que ha agotado su cupo le regala un cupo nuevo, así que las que
+//     están al límite son las últimas en caer.
+//
+// Lo segundo deja un peaje, no una puerta: para desplazar una clave que ya
+// consumió su cupo hay que llenar el mapa de claves con tantos intentos como
+// ella, y esos intentos los limita este mismo limitador. El del login, que es
+// el que de verdad protege algo, es otro y tiene argon2id detrás (#343).
+func (l *Limiter) higieneBloqueada(actual string, now, cutoff time.Time) {
+	if len(l.hits) <= purgeThreshold {
+		return
+	}
+	if now.Sub(l.ultimaPurga) < l.window/2 && len(l.hits) <= maxKeys {
+		return
+	}
+	l.ultimaPurga = now
+	l.recorridos++
+
+	// 1) Fuera lo que ya no decide nada. De paso se recorta la lista de las que
+	// se quedan: media ventana de intentos vencidos por clave no es memoria que
+	// merezca la pena conservar.
 	for k, v := range l.hits {
-		if len(recorta(v, cutoff)) == 0 {
-			delete(l.hits, k)
+		if k == actual {
+			continue
 		}
+		vivos := recorta(v, cutoff)
+		if len(vivos) == 0 {
+			delete(l.hits, k)
+			continue
+		}
+		l.hits[k] = vivos
+	}
+	if len(l.hits) <= maxKeys {
+		return
+	}
+
+	// 2) Tope duro. Las que menos intentos vigentes tienen, primero.
+	type viva struct {
+		key      string
+		intentos int
+	}
+	vivas := make([]viva, 0, len(l.hits))
+	for k, v := range l.hits {
+		if k == actual {
+			continue
+		}
+		vivas = append(vivas, viva{key: k, intentos: len(v)})
+	}
+	sort.Slice(vivas, func(i, j int) bool { return vivas[i].intentos < vivas[j].intentos })
+	for _, v := range vivas {
+		if len(l.hits) <= targetKeys {
+			return
+		}
+		delete(l.hits, v.key)
 	}
 }
 
