@@ -441,6 +441,15 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.10.1
+
+Three small fixes on top of v2.10.0. If you are upgrading an existing installation, the v2.10.0 upgrade note still applies: run `deploy/install.sh` once so the helpers, including the weekly auto-update script, are the new ones.
+
+- **Datasets only offer the actions ZFS would accept (#490)**: Mount or Unmount depending on the mount state, Promote only on clones, no Delete or Rename on a pool's root dataset, and Rewrite only on a mounted dataset. `GET /api/datasets` now includes `mounted` and `origin`.
+- **The usage bar follows the capacity thresholds in Settings (#453)**: the pool card bar and the dashboard capacity meter used a fixed 80/90 % while the alerts used the configured thresholds. `GET /api/pools` and `GET /api/overview` now include `cap_warn_pct` and `cap_crit_pct`.
+- **A scan that starts and finishes between two collections now updates the views (#463)**: Pools and the dashboard kept the previous scan's date and error count until a reload.
+- The v2.10.0 notes now include the upgrade note for existing installations (#506).
+
 ### v2.10.0
 
 A deep maintenance release: more than a hundred fixes since v2.9.37, a weekly auto-update that rolls back on its own, and an in-app changelog.
