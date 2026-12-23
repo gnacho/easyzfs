@@ -141,7 +141,8 @@ func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// runJob — POST /api/jobs/{id}/run → 202 (ejecución en segundo plano).
+// runJob — POST /api/jobs/{id}/run → 202 (ejecución en segundo plano;
+// 409 already_running si ya hay una del job, igual que replicación).
 func (s *Server) runJob(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseID(w, r)
 	if !ok {
@@ -150,6 +151,10 @@ func (s *Server) runJob(w http.ResponseWriter, r *http.Request) {
 	if err := s.sched.RunNow(r.Context(), id); err != nil {
 		if errors.Is(err, scheduler.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, "not_found", "job no encontrado")
+			return
+		}
+		if errors.Is(err, scheduler.ErrAlreadyRunning) {
+			writeErr(w, http.StatusConflict, "already_running", err.Error())
 			return
 		}
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())

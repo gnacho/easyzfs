@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"easyzfs/internal/actions"
@@ -51,6 +52,9 @@ var ValidRetentions = []string{"1w", "1m", "3m", "1y"}
 
 // ErrNotFound — job inexistente.
 var ErrNotFound = errors.New("job no encontrado")
+
+// ErrAlreadyRunning — ya hay una ejecución en curso de ese job (HTTP 409).
+var ErrAlreadyRunning = errors.New("ya hay una ejecución en curso de esta tarea")
 
 // Store — persistencia de jobs e historial.
 type Store struct {
@@ -204,6 +208,34 @@ type Scheduler struct {
 	h       *hub.Hub
 	disks   func() []model.Disk   // caché de discos para smart_* con target 'all'
 	refresh func(context.Context) // refresca la caché de pools (nil: sin refresco)
+
+	// inFlight — jobs en ejecución ahora mismo. Sin esto el mismo job corría
+	// dos veces a la vez (#349): un doble clic en "Ejecutar ahora", o el tick
+	// llegando mientras corre uno lanzado a mano, porque last_run solo se
+	// escribe al TERMINAR y durante la ejecución el job sigue pareciendo
+	// vencido. replication.Runner ya lo resolvía así; aquí faltaba.
+	inFlightMu sync.Mutex
+	inFlight   map[int64]struct{}
+}
+
+// claim reserva el job de forma atómica: false si ya está en curso.
+func (s *Scheduler) claim(id int64) bool {
+	s.inFlightMu.Lock()
+	defer s.inFlightMu.Unlock()
+	if s.inFlight == nil {
+		s.inFlight = map[int64]struct{}{}
+	}
+	if _, ok := s.inFlight[id]; ok {
+		return false
+	}
+	s.inFlight[id] = struct{}{}
+	return true
+}
+
+func (s *Scheduler) release(id int64) {
+	s.inFlightMu.Lock()
+	delete(s.inFlight, id)
+	s.inFlightMu.Unlock()
 }
 
 // refreshTimeout acota la espera del refresco tras un job.
@@ -262,7 +294,14 @@ func (s *Scheduler) check(ctx context.Context) {
 		if next.After(now) {
 			continue // aún no toca
 		}
+		// En curso (lanzado a mano): no es un error, es que el tick ha llegado
+		// mientras corre. Cuando termine, MarkRun mueve last_run y el siguiente
+		// tick ya calcula la próxima a partir de ahí.
+		if !s.claim(j.ID) {
+			continue
+		}
 		s.runJob(ctx, j)
+		s.release(j.ID)
 	}
 }
 
@@ -272,7 +311,13 @@ func (s *Scheduler) RunNow(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	go s.runJob(context.Background(), *j)
+	if !s.claim(j.ID) {
+		return ErrAlreadyRunning
+	}
+	go func() {
+		defer s.release(j.ID)
+		s.runJob(context.Background(), *j)
+	}()
 	return nil
 }
 
