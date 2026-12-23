@@ -32,6 +32,8 @@ import (
 
 	selfupdate "github.com/creativeprojects/go-selfupdate"
 	"github.com/Masterminds/semver/v3"
+
+	"easyzfs/deploy"
 )
 
 const (
@@ -93,6 +95,12 @@ type Updater struct {
 	restartPathUnit    string
 	restartServiceUnit string
 
+	// staleHelpers — helpers root que no son los de esta versión. Inyectable
+	// porque mirar /usr/local/libexec de verdad hace que el resultado del test
+	// dependa de si la máquina tiene EasyZFS instalado: en el CI no hay nada y
+	// en un host de producción sí, y el mismo test diría cosas distintas.
+	staleHelpers func() []deploy.State
+
 	mu               sync.Mutex
 	currentDevBuild  bool   // el binario en ejecución no es una release (#155)
 	currentLatest    string // última versión detectada (cache del último Check)
@@ -118,6 +126,7 @@ func New(current, dataDir, ghToken string) *Updater {
 		ghToken:            ghToken,
 		restartPathUnit:    restartPathUnit,
 		restartServiceUnit: restartServiceUnit,
+		staleHelpers:       deploy.StaleHelpers,
 		subs:               make(map[chan Status]struct{}),
 	}
 }
@@ -516,6 +525,16 @@ type Check struct {
 	Summary string `json:"summary"`
 }
 
+// stale — los helpers que no son los de esta versión. Un Updater construido a
+// mano (sin New) no tiene la función puesta: eso no puede dejar el Plan sin
+// comprobaciones ni hacerlo explotar, así que se trata como "nada que decir".
+func (u *Updater) stale() []deploy.State {
+	if u.staleHelpers == nil {
+		return nil
+	}
+	return u.staleHelpers()
+}
+
 // Plan — comprobaciones pre-vuelo locales (espacio, permisos, concurrencia).
 func (u *Updater) Plan() Plan {
 	u.mu.Lock()
@@ -527,6 +546,7 @@ func (u *Updater) Plan() Plan {
 		{ID: "write_perms", Status: "pass", Title: "Write permissions", Summary: "Data directory is writable."},
 		{ID: "no_concurrent", Status: "pass", Title: "No update in progress", Summary: "No other update is running."},
 		{ID: "restart_ready", Status: "pass", Title: "Restart mechanism", Summary: "systemd path unit is installed and will apply the update."},
+		{ID: "helpers", Status: "pass", Title: "Privileged helpers", Summary: "The root helpers on disk are the ones this version ships."},
 	}
 
 	var st syscall.Statfs_t
@@ -551,6 +571,40 @@ func (u *Updater) Plan() Plan {
 	if !u.IsRestartConfigured() {
 		checks[3].Status = "fail"
 		checks[3].Summary = "The systemd restart unit is missing; install easyzfs-update.path/service or restart manually."
+	}
+
+	// Los helpers root tienen que ser los de ESTA versión. En un host anterior
+	// a #290 la sincronización automática no puede arrancar sola: quien aplica
+	// la actualización es el easyzfs-apply.sh instalado, y el viejo no
+	// sincroniza nada, ni siquiera a sí mismo. El binario se actualiza, los
+	// helpers se quedan, y la única salida es volver a pasar el instalador.
+	// Por eso esto se avisa en vez de intentar arreglarlo desde aquí: el
+	// servicio no corre como root y no puede escribir en /usr/local/libexec.
+	//
+	// Es "warn" y no "fail": un helper viejo no impide actualizar, y de hecho
+	// actualizar (con el instalador) es lo que lo arregla. Bloquear la
+	// actualización por esto dejaría al host atascado justo en la versión que
+	// tiene el problema.
+	if stale := u.stale(); len(stale) > 0 {
+		var falta, viejos []string
+		for _, h := range stale {
+			if h.Status == deploy.StateMissing {
+				falta = append(falta, h.Path)
+			} else {
+				viejos = append(viejos, h.Path)
+			}
+		}
+		var partes []string
+		if len(viejos) > 0 {
+			partes = append(partes, "from another version: "+strings.Join(viejos, ", "))
+		}
+		if len(falta) > 0 {
+			partes = append(partes, "not installed: "+strings.Join(falta, ", "))
+		}
+		checks[4].Status = "warn"
+		checks[4].Summary = "Root helpers do not match the running version (" +
+			strings.Join(partes, "; ") + "). Re-run the installer to refresh them: " +
+			"curl -fsSL https://raw.githubusercontent.com/gnacho/easyzfs/main/deploy/install.sh | bash"
 	}
 
 	canApply := true

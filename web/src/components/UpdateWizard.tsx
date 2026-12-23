@@ -211,6 +211,11 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
   }
 
   const failChecks = plan.checks.filter((c) => c.status === 'fail');
+  // Los avisos también se enseñan aquí, y no solo lo que bloquea: el caso que
+  // los trajo es un helper root que no es el de esta versión (#290), que es
+  // justo lo que hay que saber ANTES de pulsar, porque actualizar desde aquí
+  // no lo arregla (hace falta volver a pasar el instalador).
+  const warnChecks = plan.checks.filter((c) => c.status === 'warn');
   const activeIdx = STEP_ORDER.indexOf(step);
 
   return (
@@ -248,10 +253,13 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
               )}
             </div>
           )}
-          {failChecks.length > 0 && (
+          {(failChecks.length > 0 || warnChecks.length > 0) && (
             <div className="uz-checks" role="alert">
               {failChecks.map((c) => (
                 <div key={c.id}>✗ {c.summary}</div>
+              ))}
+              {warnChecks.map((c) => (
+                <div key={c.id} style={{ color: 'var(--warn)' }}>⚠ {c.summary}</div>
               ))}
             </div>
           )}
