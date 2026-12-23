@@ -582,6 +582,7 @@ func (s *Server) my2FAConfirm(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
+	s.audit(r, "user.2fa_enable", user, nil)
 	// Generar y guardar recovery codes (10), devolverlos en claro una vez.
 	codes := []string{}
 	if err := s.users.ClearRecoveryCodes(r.Context(), user); err != nil {
@@ -635,6 +636,7 @@ func (s *Server) my2FADisable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
+	s.audit(r, "user.2fa_disable", user, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

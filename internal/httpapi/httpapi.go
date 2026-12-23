@@ -149,11 +149,11 @@ func (s *Server) Handler() http.Handler {
 	a.HandleFunc("DELETE /api/users/{name}", s.auth.RequireAdmin(s.deleteUser))
 	a.HandleFunc("POST /api/users/{name}/password", s.auth.RequireAdmin(s.setUserPassword))
 	a.HandleFunc("PUT /api/users/{name}/language", s.auth.RequireAdmin(s.setUserLanguage))
-	a.HandleFunc("DELETE /api/users/{name}/2fa", s.auth.RequireAdmin(s.admin2FADisable))
+	a.HandleFunc("DELETE /api/users/{name}/2fa", s.auth.RequireAdmin(s.audited("user.2fa_disable", "name", s.admin2FADisable)))
 	// API keys de solo lectura (admin, #87)
 	a.HandleFunc("GET /api/keys", s.auth.RequireAdmin(s.listAPIKeys))
 	a.HandleFunc("POST /api/keys", s.auth.RequireAdmin(s.createAPIKey))
-	a.HandleFunc("DELETE /api/keys/{id}", s.auth.RequireAdmin(s.deleteAPIKey))
+	a.HandleFunc("DELETE /api/keys/{id}", s.auth.RequireAdmin(s.audited("apikey.delete", "id", s.deleteAPIKey)))
 	// sistema
 	a.HandleFunc("GET /api/version", s.getVersion)
 	a.HandleFunc("GET /api/settings", s.auth.RequireAdmin(s.getSettings))
@@ -164,8 +164,8 @@ func (s *Server) Handler() http.Handler {
 	a.HandleFunc("GET /api/overview", s.getOverview)
 	// canales de alerta (#134): estado (sin secretos), configuración y prueba
 	a.HandleFunc("GET /api/channels", s.auth.RequireAdmin(s.getChannels))
-	a.HandleFunc("PUT /api/channels/{name}", s.auth.RequireAdmin(s.putChannel))
-	a.HandleFunc("DELETE /api/channels/{name}", s.auth.RequireAdmin(s.deleteChannel))
+	a.HandleFunc("PUT /api/channels/{name}", s.auth.RequireAdmin(s.audited("channel.update", "name", s.putChannel)))
+	a.HandleFunc("DELETE /api/channels/{name}", s.auth.RequireAdmin(s.audited("channel.delete", "name", s.deleteChannel)))
 	a.HandleFunc("POST /api/channels/{name}/test", s.auth.RequireAdmin(s.testChannel))
 	a.HandleFunc("GET /api/system-timers", s.listSystemTimers)
 	a.HandleFunc("POST /api/system-timers/schedule", s.auth.RequireAdmin(s.sysTimerSchedule))
@@ -173,7 +173,7 @@ func (s *Server) Handler() http.Handler {
 	// pools (mutaciones: admin — son potencialmente destructivas)
 	a.HandleFunc("GET /api/pools", s.listPools)
 	a.HandleFunc("GET /api/pools/missing", s.missingPools)
-	a.HandleFunc("DELETE /api/pools/missing/{name}", s.auth.RequireAdmin(s.forgetMissingPool))
+	a.HandleFunc("DELETE /api/pools/missing/{name}", s.auth.RequireAdmin(s.audited("pool.forget_missing", "name", s.forgetMissingPool)))
 	a.HandleFunc("POST /api/pools", s.auth.RequireAdmin(s.createPool))
 	a.HandleFunc("POST /api/pools/import", s.auth.RequireAdmin(s.importPool))
 	a.HandleFunc("POST /api/pools/{name}/scrub", s.auth.RequireAdmin(s.scrubPool))
@@ -207,7 +207,7 @@ func (s *Server) Handler() http.Handler {
 	a.HandleFunc("POST /api/datasets/{name}/properties/{prop}/inherit", s.auth.RequireAdmin(s.inheritDatasetProp))
 	// operaciones largas (runner longops: rewrite, futura replicación)
 	a.HandleFunc("GET /api/longops", s.listLongOps)
-	a.HandleFunc("POST /api/longops/{id}/cancel", s.auth.RequireAdmin(s.cancelLongOp))
+	a.HandleFunc("POST /api/longops/{id}/cancel", s.auth.RequireAdmin(s.audited("longop.cancel", "id", s.cancelLongOp)))
 	// snapshots
 	a.HandleFunc("GET /api/snapshots", s.listSnapshots)
 	a.HandleFunc("GET /api/snapshots/diff", s.diffSnapshots)
@@ -411,6 +411,53 @@ func requireConfirm(w http.ResponseWriter, confirm, target string) bool {
 // actor — usuario autenticado para el audit_log.
 func actor(r *http.Request) string {
 	return auth.UserFromContext(r.Context())
+}
+
+// audit — entrada en audit_log (Ajustes → Actividad) sin secretos en params.
+// Tolera s.act nil: hay tests que montan el Server sin Actions.
+func (s *Server) audit(r *http.Request, action, target string, params any) {
+	if s.act == nil {
+		return
+	}
+	s.act.AuditOnly(r.Context(), actor(r), action, target, params)
+}
+
+// statusRecorder — guarda el código de respuesta para audited.
+type statusRecorder struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusRecorder) WriteHeader(code int) {
+	if w.code == 0 {
+		w.code = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// audited — registra la acción si el handler responde 2xx, con el valor de
+// ruta param como target ("" = sin target). Para rutas cuyo sujeto va en la
+// ruta y cuya respuesta escriben funciones anidadas (putChannel → putWebhook),
+// donde una llamada explícita tendría que repetirse en cada salida (#369).
+func (s *Server) audited(action, param string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w}
+		h(rec, r)
+		if rec.code >= 200 && rec.code < 300 {
+			target := ""
+			if param != "" {
+				target = r.PathValue(param)
+			}
+			s.audit(r, action, target, nil)
+		}
+	}
 }
 
 // actionErr traduce errores de actions/scheduler a respuestas HTTP.

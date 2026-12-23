@@ -65,7 +65,7 @@ func (s *Server) postUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.updater.Status()
-	eid := s.recordUpdateStart("admin", st.Current, st.Latest)
+	eid := s.recordUpdateStart(actor(r), st.Current, st.Latest)
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
@@ -75,6 +75,7 @@ func (s *Server) postUpdateApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "update_apply_failed", err.Error())
 		return
 	}
+	s.audit(r, "update.apply", st.Latest, map[string]any{"from": st.Current, "to": st.Latest})
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "restarting": true})
 }
 
@@ -148,7 +149,7 @@ func (s *Server) wireUpdater(a *http.ServeMux) {
 	a.HandleFunc("GET /api/update/plan", s.auth.RequireAdmin(s.getUpdatePlan))
 	a.HandleFunc("GET /api/updates/history", s.auth.RequireAdmin(s.getUpdateHistory))
 	a.HandleFunc("POST /api/update/apply", s.auth.RequireAdmin(s.postUpdateApply))
-	a.HandleFunc("POST /api/update/rollback", s.auth.RequireAdmin(s.postUpdateRollback))
+	a.HandleFunc("POST /api/update/rollback", s.auth.RequireAdmin(s.audited("update.rollback", "", s.postUpdateRollback)))
 }
 
 var _ = updater.Status{} // mantener el import si el updater solo se usa vía wiring
