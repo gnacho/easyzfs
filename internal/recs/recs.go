@@ -93,11 +93,54 @@ func holdFor(d model.Disk, byPool map[string]model.Pool) (bool, string) {
 	if p.Scrub.State == "running" && p.Scrub.Kind == "resilver" {
 		return true, model.HoldResilver
 	}
-	if p.Status != "ONLINE" {
+	if p.Status != "ONLINE" && !causesDegradation(d, p) {
 		return true, model.HoldPoolDegraded
 	}
 	if p.Topo == "stripe" {
 		return true, model.HoldNoRedundancy
 	}
 	return false, ""
+}
+
+// causesDegradation — ¿es ESTE disco el único motivo de que el pool no esté
+// ONLINE? (#432). La espera por pool degradado protege de retirar un miembro
+// sano cuando ya falta redundancia. Pero lo normal es que el pool esté DEGRADED
+// porque ZFS ha puesto en FAULTED justo el disco que se recomienda sustituir:
+// ese ya no aporta redundancia, y sustituirlo es lo que devuelve el pool a
+// ONLINE. Antes se le decía al usuario que esperase justo con lo único que lo
+// arregla.
+//
+// El cruce disco-vdev es el de poolForDisk (httpapi): dev y by-id contra el
+// nombre del vdev y su ruta resuelta. Spares, cache y log no cuentan.
+func causesDegradation(d model.Disk, p model.Pool) bool {
+	keys := []string{model.StripPart(d.Dev)}
+	if d.ByID != "" {
+		keys = append(keys, model.StripPart(d.ByID))
+	}
+	isThis := func(v model.Vdev) bool {
+		for _, k := range keys {
+			if model.VdevKey(v.Dev) == k || (v.Path != "" && model.VdevKey(v.Path) == k) {
+				return true
+			}
+		}
+		return false
+	}
+	found := false
+	for _, v := range p.Vdevs {
+		switch v.Role {
+		case "spare", "cache", "log":
+			continue
+		}
+		if isThis(v) {
+			if v.Status == "ONLINE" {
+				return false
+			}
+			found = true
+			continue
+		}
+		if v.Status != "ONLINE" {
+			return false // otro dispositivo también falla: retirar este es arriesgado
+		}
+	}
+	return found
 }

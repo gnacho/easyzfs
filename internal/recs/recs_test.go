@@ -151,3 +151,51 @@ func TestEvaluate_UmbralRealloc(t *testing.T) {
 		}
 	}
 }
+
+// #432: si el pool está degradado SOLO por el disco que se recomienda
+// sustituir, no se retiene: sustituirlo es el remedio. Si falla otro, sí.
+func TestEvaluate_HoldDegradadoPorEsteDisco(t *testing.T) {
+	dying := model.Disk{Dev: "sdb", ByID: "ata-WDC_X", Serial: "X", Pool: "tank", PendingSectors: 10}
+	mk := func(vs ...model.Vdev) model.Pool {
+		p := pool("tank", "DEGRADED", "mirror")
+		p.Vdevs = vs
+		return p
+	}
+	casos := []struct {
+		nombre string
+		pool   model.Pool
+		hold   bool
+	}{
+		{"este disco FAULTED (por by-id)", mk(
+			model.Vdev{Dev: "ata-WDC_X-part1", Path: "/dev/sdb1", Role: "mirror", Status: "FAULTED"},
+			model.Vdev{Dev: "ata-WDC_Y", Path: "/dev/sdc", Role: "mirror", Status: "ONLINE"},
+			model.Vdev{Dev: "sdz", Role: "spare", Status: "AVAIL"},
+		), false},
+		{"este disco UNAVAIL sin ruta, por nombre", mk(
+			model.Vdev{Dev: "sdb", Role: "mirror", Status: "UNAVAIL"},
+			model.Vdev{Dev: "sdc", Role: "mirror", Status: "ONLINE"},
+		), false},
+		{"falla otro disco", mk(
+			model.Vdev{Dev: "sdb", Path: "/dev/sdb", Role: "mirror", Status: "ONLINE"},
+			model.Vdev{Dev: "sdc", Path: "/dev/sdc", Role: "mirror", Status: "FAULTED"},
+		), true},
+		{"fallan este y otro", mk(
+			model.Vdev{Dev: "sdb", Role: "raidz1", Status: "FAULTED"},
+			model.Vdev{Dev: "sdc", Role: "raidz1", Status: "DEGRADED"},
+			model.Vdev{Dev: "sdd", Role: "raidz1", Status: "ONLINE"},
+		), true},
+		{"sdbb no es sdb", mk(
+			model.Vdev{Dev: "sdbb", Role: "mirror", Status: "FAULTED"},
+			model.Vdev{Dev: "sdc", Role: "mirror", Status: "ONLINE"},
+		), true},
+	}
+	for _, c := range casos {
+		rs := Evaluate([]model.Disk{dying}, []model.Pool{c.pool})
+		if len(rs) != 1 {
+			t.Fatalf("%s: recs = %d", c.nombre, len(rs))
+		}
+		if rs[0].Hold != c.hold {
+			t.Errorf("%s: Hold = %v (%s), esperado %v", c.nombre, rs[0].Hold, rs[0].HoldReason, c.hold)
+		}
+	}
+}

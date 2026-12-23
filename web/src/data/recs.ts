@@ -20,7 +20,7 @@ export function computeRecommendations(disks: Disk[], pools: Pool[]): Recommenda
         const p = byPool.get(d.pool);
         if (p) {
           if (p.scrub.state === 'running' && p.scrub.kind === 'resilver') { r.hold = true; r.hold_reason = 'resilver'; }
-          else if (p.status !== 'ONLINE') { r.hold = true; r.hold_reason = 'pool_degraded'; }
+          else if (p.status !== 'ONLINE' && !causesDegradation(d, p)) { r.hold = true; r.hold_reason = 'pool_degraded'; }
           else if (p.topo === 'stripe') { r.hold = true; r.hold_reason = 'no_redundancy'; }
         }
       }
@@ -38,4 +38,27 @@ export function computeRecommendations(disks: Disk[], pools: Pool[]): Recommenda
   }
   const rank = (l: string) => (l === 'crit' ? 0 : l === 'warn' ? 1 : 2);
   return out.sort((a, b) => rank(a.level) - rank(b.level));
+}
+
+// Réplica de causesDegradation (internal/recs, #432): si el pool está degradado
+// SOLO por este disco, sustituirlo es el remedio y no se retiene. Cruce
+// simplificado para la demo: nombre base del disco o by-id contra dev/path del vdev.
+function causesDegradation(d: Disk, p: Pool): boolean {
+  const key = (v: string) => v.replace(/^\/dev\//, '').replace(/^disk\/by-id\//, '');
+  const keys = [d.dev, d.by_id].filter(Boolean) as string[];
+  // Igual, o el nombre base seguido de un sufijo de partición (sda1, nvme0n1p2, -part1).
+  const same = (x: string, k: string) => x === k || (x.startsWith(k) && /^(p?\d+|-part\d+)$/.test(x.slice(k.length)));
+  const isThis = (dev: string, path?: string) =>
+    keys.some((k) => same(key(dev), k) || (!!path && same(key(path), k)));
+  let found = false;
+  for (const v of p.vdevs) {
+    if (v.role === 'spare' || v.role === 'cache' || v.role === 'log') continue;
+    if (isThis(v.dev, v.path)) {
+      if (v.status === 'ONLINE') return false;
+      found = true;
+      continue;
+    }
+    if (v.status !== 'ONLINE') return false;
+  }
+  return found;
 }
