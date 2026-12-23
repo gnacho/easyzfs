@@ -556,7 +556,12 @@ func (c *SmartCollector) applyCrcDeltas(disks []model.Disk) {
 		}
 		prev, ok := c.prevCRC[key]
 		applyCrcDelta(&disks[i], prev, ok)
-		c.prevCRC[key] = disks[i].CrcErrors
+		// El contador es de por vida y no baja: una lectura menor es una
+		// pasada en la que smartctl falló (CrcErrors queda a 0). Guardarla
+		// convertía el histórico entero en "+N nuevos" a la siguiente (#464).
+		if !ok || disks[i].CrcErrors >= prev {
+			c.prevCRC[key] = disks[i].CrcErrors
+		}
 		seen[key] = true
 	}
 	// Podar discos retirados.
