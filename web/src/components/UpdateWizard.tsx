@@ -53,6 +53,9 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
   const uptimeRef = useRef<number>(Number.MAX_SAFE_INTEGER);
   const phaseRef = useRef<Phase>('confirm');
   const seenRef = useRef(false); // ¿hemos visto un apply en curso? (evita el falso final del evento inicial)
+  // Update ya en curso al abrir: se adopta en un efecto posterior, cuando
+  // startStream ya existe (#451).
+  const [adopt, setAdopt] = useState(false);
 
   const setPhaseBoth = (p: Phase) => {
     phaseRef.current = p;
@@ -68,7 +71,7 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
         setStatus(st);
         setPlan(pl);
         // Ya hay un update en curso: adoptarlo en fase de progreso.
-        if (st.inProgress) setPhaseBoth('progress');
+        if (st.inProgress) { setPhaseBoth('progress'); setAdopt(true); }
       })
       .catch(() => { /* sin sesión/red: se muestra el error en confirm */ })
       .finally(() => { if (alive) setLoading(false); });
@@ -164,6 +167,19 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
       startPolling();
     }
   }, [closeStream, handleStatus, startPolling, waitAndReload, step]);
+
+  // Adopción de un update en vuelo: antes solo se cambiaba la fase, sin
+  // stream ni polling, y el modal (que no se deja cerrar mientras está
+  // ocupado) se quedaba en "progreso" para siempre (#451).
+  useEffect(() => {
+    if (!adopt) return;
+    seenRef.current = true;
+    getProvider().getVersion()
+      .then((v) => { if (typeof v.uptime_sec === 'number') uptimeRef.current = v.uptime_sec; })
+      .catch(() => { /* sin baseline: el primer uptime menor recarga */ });
+    startStream();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adopt]);
 
   const apply = async () => {
     if (!ackDown || !plan?.canApply) return;
