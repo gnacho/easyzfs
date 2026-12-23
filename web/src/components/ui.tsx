@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { fmtPct } from '../ui/format';
+import { errorMessage, useApp } from '../ui/store';
 import { IconChev } from './icons';
 
 export type Tone = 'ok' | 'warn' | 'err' | 'info';
@@ -116,6 +117,19 @@ export function Switch({ checked, onChange, ariaLabel, disabled }: {
         aria-label={ariaLabel} onChange={(e) => onChange(e.target.checked)} />
       <span className="track" />
     </label>
+  );
+}
+
+// LoadError — la primera carga de una vista ha fallado: mensaje y Reintentar.
+// Sin esto el spinner desaparecía y la vista se quedaba en blanco (#440 en la
+// portada, #488 en el resto).
+export function LoadError({ error, loading, onRetry }: { error: unknown; loading: boolean; onRetry: () => void }) {
+  const { t } = useApp();
+  return (
+    <div className="card pad" role="alert">
+      <p className="form-err" style={{ marginBottom: 10 }}>{errorMessage(error, t)}</p>
+      <button className="btn sm" onClick={onRetry} disabled={loading}>{t('retry')}</button>
+    </div>
   );
 }
 

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useData } from '../ui/useData';
 import { useApp, errorMessage } from '../ui/store';
 import { fmtBytes, timeAgo } from '../ui/format';
-import { Badge, Spinner } from '../components/ui';
+import { Badge, LoadError, Spinner } from '../components/ui';
 import { IconChev } from '../components/icons';
 import { useModal } from '../components/Modal';
 import { subscribeEvents } from '../data/events';
@@ -14,7 +14,7 @@ export default function Snapshots() {
   const { openModal } = useModal();
   const pools = useData((p) => p.getPools());
   const [poolFilter, setPoolFilter] = useState<string>('');
-  const { data, loading, reload } = useData((p) => p.getSnapshots());
+  const { data, error, loading, reload } = useData((p) => p.getSnapshots());
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [err, setErr] = useState('');
 
@@ -57,6 +57,7 @@ export default function Snapshots() {
         </button>
       </div>
       {loading && !data && <Spinner label={t('loading')} />}
+      {!data && !!error && <LoadError error={error} loading={loading} onRetry={reload} />}
       {err && <p className="form-err" role="alert">{err}</p>}
       <div className="grid snaps">
         {groups.map((g) => (

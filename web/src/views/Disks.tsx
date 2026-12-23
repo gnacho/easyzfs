@@ -5,7 +5,7 @@ import { subscribeEvents } from '../data/events';
 import { useData } from '../ui/useData';
 import { errorMessage, useApp } from '../ui/store';
 import { fmtBytes, fmtInt } from '../ui/format';
-import { Badge, InfoBubble, Spinner } from '../components/ui';
+import { Badge, InfoBubble, LoadError, Spinner } from '../components/ui';
 import { Sparkline } from '../components/Sparkline';
 import { IconZap, IconClock, IconPower } from '../components/icons';
 import type { Disk, SeriesPoint } from '../data/types';
@@ -58,7 +58,7 @@ function smartParts(d: Disk, t: TFunc): string[] {
 export default function Disks() {
   const { t, isAdmin, notify } = useApp();
   const { openModal } = useModal();
-  const { data, loading, setData, reload } = useData((p) => p.getDisks());
+  const { data, error, loading, setData, reload } = useData((p) => p.getDisks());
   const recs = useData((p) => p.getRecommendations());
   const [msg, setMsg] = useState('');
   const [arm, setArm] = useState('');
@@ -120,6 +120,7 @@ export default function Disks() {
   return (
     <div className="view">
       {loading && !data && <Spinner label={t('loading')} />}
+      {!data && !!error && <LoadError error={error} loading={loading} onRetry={reload} />}
       {msg && <p className="desc" style={{ marginBottom: 10, fontSize: 13, color: 'var(--info)', fontWeight: 600 }}>{msg}</p>}
       <div className="card tblwrap">
         <table className="data responsive">
