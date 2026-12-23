@@ -153,31 +153,90 @@ func TestDatasetUnloadKey(t *testing.T) {
 	}
 }
 
+// fakeZFSKey reescribe el zfs falso de newKeyTestService: 'get' devuelve root
+// como encryptionroot, 'load-key -n' falla como zfs si la clave leída por
+// stdin no es good, y todo lo demás sale 0. Sigue anotando argv y stdin.
+func fakeZFSKey(t *testing.T, argsLog, stdinLog, root, good string) {
+	t.Helper()
+	script := `#!/bin/sh
+echo "$@" >> ` + argsLog + `
+case "$1" in
+get) echo "` + root + `"; exit 0 ;;
+load-key)
+  read -r k
+  printf '%s\n' "$k" >> ` + stdinLog + `
+  if [ "$k" != "` + good + `" ]; then echo "Key load error: Incorrect key provided for '$5'." >&2; exit 255; fi
+  exit 0 ;;
+esac
+cat >> ` + stdinLog + `
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(filepath.Dir(argsLog), "zfs"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDatasetChangeKey(t *testing.T) {
 	svc, argsLog, stdinLog := newKeyTestService(t)
+	fakeZFSKey(t, argsLog, stdinLog, "tank/secretos", testPass)
 	nueva := "nu3va-cl4ve-larga"
-	if err := svc.DatasetChangeKey(context.Background(), "tester", "tank/secretos", nueva); err != nil {
+	if err := svc.DatasetChangeKey(context.Background(), "tester", "tank/secretos", testPass, nueva); err != nil {
 		t.Fatalf("DatasetChangeKey: %v", err)
 	}
 	args, _ := os.ReadFile(argsLog)
 	got := strings.TrimSpace(string(args))
-	if got != "change-key -o keyformat=passphrase tank/secretos" {
-		t.Fatalf("argv = %q", got)
+	want := "get -H -o value encryptionroot tank/secretos\n" +
+		"load-key -n -L prompt tank/secretos\n" +
+		"change-key -o keyformat=passphrase tank/secretos"
+	if got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
 	}
-	if strings.Contains(got, nueva) {
-		t.Fatal("la passphrase nueva aparece en argv")
+	if strings.Contains(got, nueva) || strings.Contains(got, testPass) {
+		t.Fatal("una passphrase aparece en argv")
 	}
 	stdin, _ := os.ReadFile(stdinLog)
-	if s := string(stdin); s != nueva+"\n"+nueva+"\n" {
-		t.Fatalf("stdin = %q, esperaba la nueva clave dos veces", s)
+	if s := string(stdin); s != testPass+"\n"+nueva+"\n"+nueva+"\n" {
+		t.Fatalf("stdin = %q, esperaba la actual y la nueva dos veces", s)
 	}
 	var detail string
 	if err := svc.db.QueryRow(
 		"SELECT detail FROM audit_log WHERE action='dataset.change_key'").Scan(&detail); err != nil {
 		t.Fatalf("audit_log: %v", err)
 	}
-	if strings.Contains(detail, nueva) {
-		t.Errorf("la passphrase aparece en audit_log: %s", detail)
+	if strings.Contains(detail, nueva) || strings.Contains(detail, testPass) {
+		t.Errorf("una passphrase aparece en audit_log: %s", detail)
+	}
+}
+
+// #417: con la passphrase actual incorrecta no se cambia nada.
+func TestDatasetChangeKeyActualIncorrecta(t *testing.T) {
+	svc, argsLog, stdinLog := newKeyTestService(t)
+	fakeZFSKey(t, argsLog, stdinLog, "tank/secretos", testPass)
+	err := svc.DatasetChangeKey(context.Background(), "tester", "tank/secretos", "otra-cosa", "nu3va-cl4ve-larga")
+	if !errors.Is(err, ErrWrongKey) {
+		t.Fatalf("err = %v, want ErrWrongKey", err)
+	}
+	args, _ := os.ReadFile(argsLog)
+	if strings.Contains(string(args), "change-key") {
+		t.Fatalf("se ejecutó change-key con la clave actual mal: %q", args)
+	}
+	if _, err := os.Stat(stdinLog); err == nil {
+		if b, _ := os.ReadFile(stdinLog); strings.Contains(string(b), "nu3va") {
+			t.Fatal("la passphrase nueva llegó a zfs")
+		}
+	}
+}
+
+// #417: un hijo que hereda la clave se comprueba contra su encryptionroot.
+func TestDatasetChangeKeyHijoCompruebaLaRaiz(t *testing.T) {
+	svc, argsLog, stdinLog := newKeyTestService(t)
+	fakeZFSKey(t, argsLog, stdinLog, "tank/secretos", testPass)
+	if err := svc.DatasetChangeKey(context.Background(), "tester", "tank/secretos/fotos", testPass, "nu3va-cl4ve-larga"); err != nil {
+		t.Fatalf("DatasetChangeKey: %v", err)
+	}
+	args, _ := os.ReadFile(argsLog)
+	if !strings.Contains(string(args), "load-key -n -L prompt tank/secretos\n") {
+		t.Fatalf("load-key -n no fue contra la encryptionroot: %q", args)
 	}
 }
 

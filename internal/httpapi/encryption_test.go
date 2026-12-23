@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -227,5 +228,15 @@ func TestExpandGates(t *testing.T) {
 	p := s.pools.Pools()[0]
 	if p.Scrub.Kind != "expand" || p.Scrub.State != "running" {
 		t.Fatalf("scrub tras expand: %+v", p.Scrub)
+	}
+}
+
+// #417: la passphrase actual incorrecta es un 400 con código propio, que la UI
+// muestra tal cual, no un 500 de ejecución.
+func TestActionErrWrongKey(t *testing.T) {
+	rec := httptest.NewRecorder()
+	actionErr(rec, fmt.Errorf("envuelto: %w", actions.ErrWrongKey))
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"wrong_key"`) {
+		t.Fatalf("code=%d body=%s, want 400 wrong_key", rec.Code, rec.Body)
 	}
 }

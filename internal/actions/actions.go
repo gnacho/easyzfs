@@ -30,6 +30,8 @@ var (
 	ErrInvalidAction    = errors.New("acción inválida")
 	ErrInvalidInput     = errors.New("entrada inválida")
 	ErrSnapshotNotFound = errors.New("el snapshot no existe; refresca la lista")
+	// ErrWrongKey — la passphrase actual no abre el dataset (#417).
+	ErrWrongKey = errors.New("la passphrase actual no es correcta")
 	// La lista de tareas del sistema se sirve de una caché que se refresca
 	// cada 5 minutos, y el usuario además tarda lo suyo en el formulario. Si
 	// el fichero cambió por fuera, el número de línea ya no apunta a la misma
@@ -711,15 +713,39 @@ func (s *Service) DatasetUnloadKey(ctx context.Context, actor, name string) erro
 }
 
 // DatasetChangeKey — 'zfs change-key -o keyformat=passphrase <name>' con la
-// NUEVA passphrase por stdin (zfs la pide dos veces; con keyformat=passphrase
-// y la clave cargada no pide la actual, por eso currentKey no se usa — el
-// handler la exige como confirmación de posesión, documentado en el contrato).
-func (s *Service) DatasetChangeKey(ctx context.Context, actor, name, newPassphrase string) error {
+// NUEVA passphrase por stdin (zfs la pide dos veces).
+//
+// Con la clave cargada zfs no pide la actual, así que antes se comprueba aquí
+// (#417): hasta entonces cualquier texto no vacío valía. 'zfs load-key -n' es
+// un dry-run que solo verifica la clave, también con ella ya cargada; '-L
+// prompt' la lee de stdin aunque keylocation apunte a un fichero. Va contra la
+// encryptionroot: sobre un hijo que hereda la clave, load-key falla.
+func (s *Service) DatasetChangeKey(ctx context.Context, actor, name, currentPassphrase, newPassphrase string) error {
 	if !reDataset.MatchString(name) {
 		return ErrInvalidName
 	}
+	if currentPassphrase == "" {
+		return fmt.Errorf("%w: se requiere la passphrase actual", ErrInvalidInput)
+	}
 	if len(newPassphrase) < 8 {
 		return fmt.Errorf("%w: la passphrase nueva debe tener al menos 8 caracteres", ErrInvalidInput)
+	}
+	root := name
+	if out, err := executil.Run(ctx, 15*time.Second, "zfs", "get", "-H", "-o", "value", "encryptionroot", name); err != nil {
+		return fmt.Errorf("cambiar clave: %w", err)
+	} else if r := strings.TrimSpace(string(out)); r != "" && r != "-" {
+		if !reDataset.MatchString(r) {
+			return fmt.Errorf("cambiar clave: encryptionroot inesperada %q", r)
+		}
+		root = r
+	}
+	curBuf := []byte(currentPassphrase + "\n")
+	defer executil.Zero(curBuf)
+	if _, err := executil.RunStdin(ctx, 30*time.Second, curBuf, "zfs", "load-key", "-n", "-L", "prompt", root); err != nil {
+		if strings.Contains(err.Error(), "ncorrect key") {
+			return ErrWrongKey
+		}
+		return fmt.Errorf("comprobar la passphrase actual: %w", err)
 	}
 	s.audit(ctx, actor, "dataset.change_key", name, nil, false) // SIN claves
 	keyBuf := []byte(newPassphrase + "\n" + newPassphrase + "\n")

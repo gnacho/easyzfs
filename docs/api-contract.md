@@ -120,7 +120,7 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 - **Cifrado nativo** (lote D; admin; audit sin claves NUNCA):
   - `POST /api/datasets/{name}/unlock` `{key}` → 204 (`zfs load-key`, clave por stdin; monta). 400 `invalid_input` (sin clave o dataset sin cifrar), 404 `not_found`.
   - `POST /api/datasets/{name}/lock` → 204 (`zfs unload-key`, sin `-f`: si el dataset está ocupado se devuelve el error legible de zfs).
-  - `POST /api/datasets/{name}/change-key` `{current_key, new_key}` → 204 (`zfs change-key -o keyformat=passphrase`; la nueva va por stdin dos veces). Con keyformat=passphrase y la clave cargada, zfs no pide la actual: `current_key` se exige como confirmación de posesión pero no se envía al CLI (limitación conocida: el backend no verifica la passphrase actual; quien la tenga mal obtendrá éxito igualmente — la nueva clave se aplica). `new_key` mín. 8.
+  - `POST /api/datasets/{name}/change-key` `{current_key, new_key}` → 204 (`zfs change-key -o keyformat=passphrase`; la nueva va por stdin dos veces). `current_key` se comprueba antes con `zfs load-key -n -L prompt <encryptionroot>` (dry-run, válido con la clave ya cargada; #417): incorrecta → 400 `wrong_key` y no se cambia nada. Ninguna passphrase va en argv ni en el audit log.
 
 ## Snapshots
 - `GET /api/snapshots?dataset=` → agrupado: `[{dataset, snaps:[{name, full, ts, used_bytes, kind:"auto"|"manual"}]}]`

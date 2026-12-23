@@ -489,6 +489,8 @@ func actionErr(w http.ResponseWriter, err error) {
 		// 409: el objetivo existía cuando se listó y ya no es el mismo. No es
 		// culpa de la petición (400) ni un fallo al ejecutar (500).
 		writeErr(w, http.StatusConflict, "stale", err.Error())
+	case errors.Is(err, actions.ErrWrongKey):
+		writeErr(w, http.StatusBadRequest, "wrong_key", err.Error())
 	case strings.Contains(err.Error(), "inválid"):
 		writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
 	default:
