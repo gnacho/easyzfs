@@ -26,6 +26,9 @@ var hostnsHelper []byte
 //go:embed easyzfs-apply.sh
 var applyScript []byte
 
+//go:embed easyzfs-update-weekly.sh
+var weeklyScript []byte
+
 // Helper — un fichero privilegiado que acompaña al binario.
 type Helper struct {
 	Name string // nombre en deploy/
@@ -53,6 +56,12 @@ var helpers = []Helper{
 	{Name: "easyzfs-sysd", Path: "/usr/local/libexec/easyzfs-sysd", Mode: 0o755, Data: sysdHelper},
 	{Name: "easyzfs-hostns", Path: "/usr/local/libexec/easyzfs-hostns", Mode: 0o755, Data: hostnsHelper},
 	{Name: "easyzfs-apply.sh", Path: "/opt/easyzfs/easyzfs-apply.sh", Mode: 0o755, Data: applyScript},
+	// El del auto-update semanal entra también: es el único helper que se
+	// ejecuta solo, sin que nadie pulse nada, y era el único que no se
+	// actualizaba nunca. Como sync_helpers solo toca lo que ya está instalado
+	// en su sitio, en los hosts que tienen el semanal desactivado no aparece
+	// (install.sh lo borra al desactivarlo) y aquí no se repone (#316).
+	{Name: "easyzfs-update-weekly.sh", Path: "/opt/easyzfs/easyzfs-update-weekly.sh", Mode: 0o755, Data: weeklyScript},
 }
 
 // Helpers — el catálogo, ordenado por nombre.
