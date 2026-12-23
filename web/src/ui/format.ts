@@ -107,6 +107,18 @@ export function fmtDuration(sec: number): string {
 }
 
 // Parsea tamaños tipo "500G", "1T", "2048M" a bytes (para cuotas/zvols)
+// parseSizeInput — lo que escribe el usuario en un campo de tamaño: vacío,
+// "none" o 0 → 0 (sin límite); un tamaño válido → bytes; cualquier otra cosa
+// → null. parseSize a secas devuelve 0 si no entiende el texto, y 0 es "sin
+// cuota": una errata quitaba la cuota en silencio (#484).
+export function parseSizeInput(s: string): number | null {
+  const v = s.trim();
+  if (v === '' || /^none$/i.test(v)) return 0;
+  const n = parseSize(v);
+  if (n > 0) return n;
+  return /^0+(?:[.,]0+)?\s*(?:[KMGT]?I?B?)?$/i.test(v) ? 0 : null;
+}
+
 export function parseSize(s: string): number {
   const m = /^\s*(\d+(?:[.,]\d+)?)\s*([KMGT]?I?B?)?\s*$/i.exec(s);
   if (!m) return 0;

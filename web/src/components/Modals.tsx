@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getProvider } from '../data';
 import { errorMessage, useApp } from '../ui/store';
-import { fmtBytes, fmtDateTime, fmtDuration, parseSize } from '../ui/format';
+import { fmtBytes, fmtDateTime, fmtDuration, parseSizeInput } from '../ui/format';
 import { statusLabel } from '../ui/labels';
 import type { TFunc } from '../ui/i18n';
 import { ModalBox, useModal } from './Modal';
@@ -84,7 +84,6 @@ export function ModalHost() {
     case 'newpool': return <NewPoolModal onClose={closeModal} />;
     case 'importpool': return <ImportPoolModal preset={p.name as string | undefined} onClose={closeModal} />;
     case 'newds': return <NewDatasetModal vol={!!p.vol} onClose={closeModal} />;
-    case 'editds': return <EditDatasetModal ds={p.ds as Dataset} onClose={closeModal} />;
     case 'propsds': return <DatasetPropsModal ds={p.ds as Dataset} onClose={closeModal} />;
     case 'diskdetail': return <DiskDetailModal disk={p.disk as Disk} onClose={closeModal} />;
     case 'poweroffdisk': return <PowerOffDiskModal disk={p.disk as Disk} onClose={closeModal} />;
@@ -468,11 +467,14 @@ function NewDatasetModal({ vol, onClose }: { vol: boolean; onClose: () => void }
   const passOk = !enc || (pass1.length >= 8 && pass1 === pass2);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const quotaBytes = vol ? 0 : parseSizeInput(quota);
+    const volBytes = vol ? parseSizeInput(volsize) : 0;
+    if (quotaBytes === null || volBytes === null || (vol && !volBytes)) { setErr(t('size_invalid')); return; }
     setBusy(true); setErr('');
     try {
       await getProvider().createDataset({
         pool, name: name.trim(), type: vol ? 'volume' : 'fs', compression: comp, atime,
-        quota_bytes: parseSize(quota), volsize_bytes: vol ? parseSize(volsize) : undefined,
+        quota_bytes: quotaBytes, volsize_bytes: vol ? volBytes : undefined,
         encryption: enc || undefined, passphrase: enc ? pass1 : undefined,
         sharing: sharing || undefined,
       });
@@ -536,49 +538,6 @@ function NewDatasetModal({ vol, onClose }: { vol: boolean; onClose: () => void }
         <div className="m-actions">
           <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
           <SubmitBtn label={t('create')} busy={busy} disabled={!name.trim() || !pool || (vol && !volsize.trim()) || !passOk} />
-        </div>
-      </form>
-    </ModalBox>
-  );
-}
-
-// ---------- editar dataset (cuota / compresión) ----------
-function EditDatasetModal({ ds, onClose }: { ds: Dataset; onClose: () => void }) {
-  const { t, refresh, notify } = useApp();
-  const [comp, setComp] = useState(ds.compression);
-  const [quota, setQuota] = useState(ds.quota_bytes ? fmtBytes(ds.quota_bytes).replace('iB', '').replace('B', '') : '');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true); setErr('');
-    try {
-      await getProvider().updateDataset(ds.name, { compression: comp, quota_bytes: parseSize(quota) });
-      refresh(); onClose();
-      notify(t('toast_ds_updated'), 'ok');
-    } catch (ex) { const msg = errorMessage(ex, t); setErr(msg); notify(msg, 'err'); setBusy(false); }
-  };
-
-  return (
-    <ModalBox onClose={onClose} label={t('eds_title')}>
-      <form onSubmit={submit}>
-        <h3>{t('eds_title')}</h3>
-        <p className="desc mono">{ds.name}</p>
-        <label htmlFor="ed-comp">{t('nds_comp')}</label>
-        <select id="ed-comp" value={comp} onChange={(e) => setComp(e.target.value)}>
-          <option value="lz4">lz4</option>
-          <option value="zstd">zstd</option>
-          <option value="off">{t('nds_comp_off')}</option>
-        </select>
-        {ds.type === 'fs' && (<>
-          <label htmlFor="ed-quota">{t('nds_quota')}</label>
-          <input id="ed-quota" placeholder={t('nds_quota_ph')} value={quota} onChange={(e) => setQuota(e.target.value)} />
-        </>)}
-        {err && <p className="form-err" role="alert">{err}</p>}
-        <div className="m-actions">
-          <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
-          <SubmitBtn label={t('save')} busy={busy} />
         </div>
       </form>
     </ModalBox>

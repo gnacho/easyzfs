@@ -268,6 +268,7 @@ const es = {
   nds_atime: 'Registro de acceso (atime)', nds_atime_relatime: 'relatime (recomendado)',
   nds_atime_on: 'on', nds_atime_off: 'off',
   nds_quota: 'Cuota (0 = sin límite)', nds_quota_ph: 'p. ej. 500G',
+  size_invalid: 'Tamaño no válido: usa un número con K, M, G o T (p. ej. 500G)',
   nds_volsize: 'Tamaño del volumen', nds_volsize_ph: 'p. ej. 100G',
   // Compartición por red (issue #166)
   nds_sharing: 'Preparado para compartir (Samba, NFS, Time Machine)',
@@ -1000,6 +1001,7 @@ const en: Record<I18nKey, string> = {
   nds_atime: 'Access time (atime)', nds_atime_relatime: 'relatime (recommended)',
   nds_atime_on: 'on', nds_atime_off: 'off',
   nds_quota: 'Quota (0 = no limit)', nds_quota_ph: 'e.g. 500G',
+  size_invalid: 'Invalid size: use a number with K, M, G or T (e.g. 500G)',
   nds_volsize: 'Volume size', nds_volsize_ph: 'e.g. 100G',
   // Network sharing (issue #166)
   nds_sharing: 'Ready for sharing (Samba, NFS, Time Machine)',
