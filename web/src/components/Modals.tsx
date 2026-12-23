@@ -156,6 +156,10 @@ function HistoryModal({ pool, onClose }: { pool: string; onClose: () => void }) 
   // Duración: <60 s con decimal; si no, fmtDuration ("4 h 12 min")
   const fmtDur = (sec?: number) => {
     if (!sec) return '—';
+    // zpool mide el historial en milisegundos, así que casi toda duración real
+    // cae por debajo del segundo: redondear a dos decimales las convertía en
+    // "0 s" (#270).
+    if (sec < 1) return `${Math.round(sec * 1000).toLocaleString()} ms`;
     if (sec < 60) return `${(Math.round(sec * 100) / 100).toLocaleString()} s`;
     return fmtDuration(sec);
   };
