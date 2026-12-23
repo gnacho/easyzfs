@@ -301,9 +301,9 @@ El servicio lee `/etc/easyzfs/env`:
 | `EASYZFS_BASE_PATH` | - | Ruta base bajo la que se sirve la app en el modo integrado de ProxMenux (por ejemplo `/plugins/easyzfs`). Requiere `EASYZFS_PLUGIN_SECRET` |
 | `EASYZFS_PLUGIN_SECRET` | - | Clave HMAC en hexadecimal (64 caracteres) que firma las cabeceras de identidad del Monitor de ProxMenux en modo integrado |
 | `RETENTION_DAYS` | `30` | Días que se guardan las muestras crudas antes de agregarse a media diaria, 1-1825 (de madrugada, a las 03:30). La media diaria se conserva 5 años, así que cambiar este valor no acorta el histórico que se ve en las gráficas |
-| `EASYZFS_ZPOOL_INTERVAL` | `10` | Intervalo de recolección completa (segundos) con la web UI abierta |
-| `EASYZFS_ZPOOL_ALERT_INTERVAL` | `60` | Intervalo del heartbeat de salud/alertas (segundos) con la UI cerrada |
-| `EASYZFS_ZPOOL_IDLE_INTERVAL` | `300` | Intervalo de recolección completa (segundos) con la UI cerrada |
+| `EASYZFS_ZPOOL_INTERVAL` | `10` | Intervalo de recolección completa en segundos, 1-86400, con la web UI abierta |
+| `EASYZFS_ZPOOL_ALERT_INTERVAL` | `60` | Intervalo del heartbeat de salud/alertas en segundos, 1-86400, con la UI cerrada |
+| `EASYZFS_ZPOOL_IDLE_INTERVAL` | `300` | Intervalo de recolección completa en segundos, 1-86400, con la UI cerrada |
 | `VAPID_PUBLIC_KEY` | - | Clave pública Web Push (generada por el instalador) |
 | `VAPID_PRIVATE_KEY` | - | Clave privada Web Push (solo servidor; push desactivado si falta) |
 | `VAPID_SUBJECT` | `mailto:easyzfs@localhost` | Contacto VAPID (`mailto:`, requerido por Safari) |

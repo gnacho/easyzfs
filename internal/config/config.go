@@ -122,7 +122,7 @@ func Load() *Config {
 		VAPIDSubject:    env("VAPID_SUBJECT", "mailto:easyzfs@localhost"),
 
 		WebhookSecret:  os.Getenv("WEBHOOK_SECRET"),
-		WebhookTimeout: time.Duration(envInt("WEBHOOK_TIMEOUT", 10)) * time.Second,
+		WebhookTimeout: time.Duration(envIntMax("WEBHOOK_TIMEOUT", 10, int(maxSegundos))) * time.Second,
 		// El backoff es RetryDelay * (1 << attempt): con 20 intentos ya son
 		// ~12 días de espera, y pasado 63 el desplazamiento desborda y el
 		// backoff se desploma a cero.
@@ -134,7 +134,7 @@ func Load() *Config {
 		SMTPPass:       os.Getenv("SMTP_PASS"),
 		SMTPFrom:       os.Getenv("SMTP_FROM"),
 		SMTPEncryption: env("SMTP_ENCRYPTION", "starttls"),
-		SMTPTimeout:    time.Duration(envInt("SMTP_TIMEOUT", 10)) * time.Second,
+		SMTPTimeout:    time.Duration(envIntMax("SMTP_TIMEOUT", 10, int(maxSegundos))) * time.Second,
 		SMTPTestTo:     os.Getenv("SMTP_TEST_TO"),
 
 		NtfyURL:        os.Getenv("NTFY_URL"),
@@ -150,11 +150,11 @@ func Load() *Config {
 		TelegramChatID:   os.Getenv("TELEGRAM_CHAT_ID"),
 		TelegramThreadID: strings.TrimSpace(os.Getenv("TELEGRAM_MESSAGE_THREAD_ID")),
 
-		ZpoolInterval:      time.Duration(envInt("EASYZFS_ZPOOL_INTERVAL", 10)) * time.Second,
-		ZpoolAlertInterval: time.Duration(envInt("EASYZFS_ZPOOL_ALERT_INTERVAL", 60)) * time.Second,
-		ZpoolIdleInterval:  time.Duration(envInt("EASYZFS_ZPOOL_IDLE_INTERVAL", 300)) * time.Second,
+		ZpoolInterval:      time.Duration(envIntMax("EASYZFS_ZPOOL_INTERVAL", 10, int(maxSegundos))) * time.Second,
+		ZpoolAlertInterval: time.Duration(envIntMax("EASYZFS_ZPOOL_ALERT_INTERVAL", 60, int(maxSegundos))) * time.Second,
+		ZpoolIdleInterval:  time.Duration(envIntMax("EASYZFS_ZPOOL_IDLE_INTERVAL", 300, int(maxSegundos))) * time.Second,
 
-		PoolMissingAfter: time.Duration(envInt("EASYZFS_POOL_MISSING_AFTER", 300)) * time.Second,
+		PoolMissingAfter: time.Duration(envIntMax("EASYZFS_POOL_MISSING_AFTER", 300, int(maxSegundos))) * time.Second,
 
 		MCPEnabled:    envBool("EASYZFS_MCP_ENABLED"),
 		MCPRatePerMin: envInt("EASYZFS_MCP_RATE_PER_MIN", 60),
@@ -279,6 +279,23 @@ func envInt(key string, def int) int {
 	}
 	return def
 }
+
+// maxSegundos — tope de toda variable que acabe multiplicada por time.Second.
+//
+// Un día es más de lo que cualquier intervalo o timeout de esta app necesita, y
+// basta para que la multiplicación no se acerque siquiera al desbordamiento del
+// int64. El tope no es una política sobre lo que alguien quiera configurar: es
+// la frontera a partir de la cual el número deja de significar lo que dice.
+//
+// MEDIDO: a partir de 9223372037 segundos la duración sale NEGATIVA
+// (-2562047h47m16s) y time.NewTicker revienta el proceso con "non-positive
+// interval for NewTicker". Como no hay ningún recover en el programa, se lleva
+// por delante la API, la UI, las alertas y el resto de colectores; y con
+// Restart=on-failure y la variable todavía en el fichero de entorno, systemd
+// vuelve a arrancarlo directo al mismo panic, para siempre. Justo por debajo
+// del desbordamiento tampoco hay nada que salvar: 9223372036 se acepta y deja
+// un intervalo de 2562047 horas, o sea no volver a sondear nunca, en silencio.
+const maxSegundos int64 = 86400
 
 // envIntMax — como envInt pero con tope. Para las variables cuyo valor acaba
 // dentro de una multiplicación de time.Duration o de un desplazamiento de
