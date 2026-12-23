@@ -384,7 +384,7 @@ func (a *Alerter) emailTypeEnabled(ctx context.Context, userID, tipo string) boo
 	var enabled int
 	err := a.db.QueryRowContext(ctx,
 		"SELECT enabled FROM notification_preferences WHERE user_id=? AND tipo=?",
-		userID, tipo).Scan(&enabled)
+		userID, push.PrefTipo(tipo)).Scan(&enabled) // eventos ZFS: su grupo (#454)
 	if err != nil {
 		return true // sql.ErrNoRows u otro error: default habilitado
 	}

@@ -617,7 +617,8 @@ export interface PushSubscriptionJSON {
 // Debe casar con push.Tipos del backend: la API devuelve una preferencia por
 // cada tipo del catálogo y Ajustes las pinta todas, así que un tipo que falte
 // aquí sale como un interruptor sin nombre (#273).
-export type PushAlertTipo = 'pool_capacity' | 'pool_status' | 'pool_missing' | 'scrub_errors' | 'disk_temp' | 'smart_status' | 'vdev_errors';
+export type PushAlertTipo = 'pool_capacity' | 'pool_status' | 'pool_missing' | 'scrub_errors' | 'disk_temp' | 'smart_status' | 'vdev_errors'
+  | 'zfs_errors' | 'zfs_io_delay' | 'zfs_progress';
 
 export interface PushPreference {
   tipo: PushAlertTipo;

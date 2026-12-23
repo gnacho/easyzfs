@@ -21,7 +21,41 @@ import (
 
 // Tipos — catálogo de tipos de alerta configurables por el usuario (casan con
 // notification_preferences.tipo y con las claves del catálogo i18n).
-var Tipos = []string{"pool_capacity", "pool_status", "pool_missing", "scrub_errors", "disk_temp", "smart_status", "vdev_errors"}
+var Tipos = []string{"pool_capacity", "pool_status", "pool_missing", "scrub_errors", "disk_temp", "smart_status", "vdev_errors",
+	"zfs_errors", "zfs_io_delay", "zfs_progress"}
+
+// prefGrupos — tipos de preferencia que cubren varios kinds de los eventos
+// ZFS en tiempo real (colector events). Antes ninguno estaba en Tipos y no se
+// podían desactivar: cada scrub terminado mandaba push y email, y la E/S
+// lenta de un disco USB no había forma de callarla (#454). Se agrupan para no
+// llenar Ajustes con nueve interruptores; la E/S lenta va sola porque es la
+// más ruidosa. Las críticas siguen atravesando las preferencias en el push.
+var prefGrupos = map[string][]string{
+	"zfs_errors":   {"zfs_io_error", "zfs_checksum_error", "zfs_data_error", "zfs_deadman", "vdev_state"},
+	"zfs_io_delay": {"zfs_io_delay"},
+	"zfs_progress": {"resilver_start", "resilver_finish", "scrub_finish"},
+}
+
+// PrefTipo — tipo de preferencia que gobierna un kind de alerta: su grupo si
+// lo tiene, o el propio kind.
+func PrefTipo(kind string) string {
+	for g, kinds := range prefGrupos {
+		for _, k := range kinds {
+			if k == kind {
+				return g
+			}
+		}
+	}
+	return kind
+}
+
+// KindsDe — kinds de alerta que cubre un tipo de preferencia.
+func KindsDe(tipo string) []string {
+	if ks, ok := prefGrupos[tipo]; ok {
+		return ks
+	}
+	return []string{tipo}
+}
 
 // TipoValido — ¿tipo de alerta conocido?
 func TipoValido(tipo string) bool {
@@ -83,13 +117,14 @@ func (s *Sender) SetPreference(ctx context.Context, userID, tipo string, enabled
 	return err
 }
 
-// prefEnabled — ¿el usuario tiene habilitado este tipo? Sin fila = true.
-// Ante error de BD se asume habilitado (mejor un push de más que perderlo).
-func (s *Sender) prefEnabled(ctx context.Context, userID, tipo string) bool {
+// prefEnabled — ¿el usuario tiene habilitado este kind (vía su tipo de
+// preferencia, PrefTipo)? Sin fila = true. Ante error de BD se asume
+// habilitado (mejor un push de más que perderlo).
+func (s *Sender) prefEnabled(ctx context.Context, userID, kind string) bool {
 	var enabled int
 	err := s.db.QueryRowContext(ctx,
 		"SELECT enabled FROM notification_preferences WHERE user_id=? AND tipo=?",
-		userID, tipo).Scan(&enabled)
+		userID, PrefTipo(kind)).Scan(&enabled)
 	if err != nil {
 		return true // sql.ErrNoRows u otro error: default habilitado
 	}

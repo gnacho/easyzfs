@@ -61,10 +61,13 @@ func TestCatalogoParidad(t *testing.T) {
 // Los tipos configurables por el usuario tienen que estar en el catálogo: son
 // los que la UI de Ajustes ofrece desactivar.
 func TestTiposConfigurablesTienenTextos(t *testing.T) {
+	// Un grupo (#454) no se compone nunca: lo que se envía son sus kinds.
 	for _, tipo := range Tipos {
-		for _, lang := range []string{"es", "en"} {
-			if _, ok := catalogo[lang][tipo]; !ok {
-				t.Errorf("tipo configurable %q sin textos en %q", tipo, lang)
+		for _, kind := range KindsDe(tipo) {
+			for _, lang := range []string{"es", "en"} {
+				if _, ok := catalogo[lang][kind]; !ok {
+					t.Errorf("kind %q (tipo configurable %q) sin textos en %q", kind, tipo, lang)
+				}
 			}
 		}
 	}
