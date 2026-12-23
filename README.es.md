@@ -452,6 +452,15 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.10.1
+
+Tres arreglos pequeños sobre la v2.10.0. Si actualizas una instalación existente, sigue valiendo la nota de la v2.10.0: pasa `deploy/install.sh` una vez para que los helpers, incluido el script de la actualización automática semanal, sean los nuevos.
+
+- **Datasets solo ofrece las acciones que ZFS aceptaría (#490)**: Montar o Desmontar según el estado, Promover solo en clones, sin Borrar ni Renombrar en el dataset raíz de un pool y Rewrite solo con el dataset montado. `GET /api/datasets` incluye ahora `mounted` y `origin`.
+- **La barra de uso sigue los umbrales de capacidad de Ajustes (#453)**: la barra de la tarjeta del pool y el medidor de capacidad del panel usaban un 80/90 % fijo mientras las alertas usaban los umbrales configurados. `GET /api/pools` y `GET /api/overview` incluyen ahora `cap_warn_pct` y `cap_crit_pct`.
+- **Un scan que empieza y acaba entre dos recolectas ya actualiza las vistas (#463)**: Pools y el panel se quedaban con la fecha y los errores del scan anterior hasta recargar.
+- Las notas de la v2.10.0 incluyen ahora el aviso para instalaciones existentes (#506).
+
 ### v2.10.0
 
 Una versión de mantenimiento a fondo: más de cien correcciones desde la v2.9.37, una actualización automática semanal que vuelve atrás sola y un registro de cambios dentro de la app.
