@@ -13,9 +13,11 @@ import (
 	"context"
 	"io"
 	"log"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"easyzfs/internal/model"
@@ -310,12 +312,24 @@ func (c *EventsCollector) follow(ctx context.Context) error {
 	}
 	done := make(chan error, 1)
 	go func() {
-		scanEvents(stdout, func(block string) { c.onBlock(ctx, block) })
+		if err := scanEvents(stdout, func(block string) { c.onBlock(ctx, block) }); err != nil {
+			// El scanner se ha rendido y 'zpool events -f' sigue escribiendo.
+			// Llamar a Wait() sin drenar la tubería es un bloqueo PERMANENTE
+			// (medido): la tubería se llena, zpool se queda en write(), y Wait
+			// espera a un proceso que ya no puede terminar. os/exec lo dice:
+			// cierra la tubería DESPUÉS de ver salir al comando.
+			//
+			// Colgarse aquí deja el seguidor muerto sin una línea en el
+			// journal y sin llegar nunca al reintento, que es exactamente el
+			// agujero que #326 vino a tapar por la otra puerta.
+			log.Printf("events: lectura interrumpida (%v); se reinicia el seguidor", err)
+			matarGrupo(cmd)
+		}
 		done <- cmd.Wait()
 	}()
 	select {
 	case <-ctx.Done():
-		_ = cmd.Process.Kill()
+		matarGrupo(cmd)
 		<-done
 		return ctx.Err()
 	case err := <-done:
@@ -323,8 +337,26 @@ func (c *EventsCollector) follow(ctx context.Context) error {
 	}
 }
 
+// matarGrupo mata el proceso y su grupo. executil.NewCommand pone Setpgid, así
+// que matar solo al líder dejaría vivos a los hijos que heredaron la tubería -
+// y mientras alguno la tenga abierta, Wait() no vuelve.
+func matarGrupo(cmd *exec.Cmd) {
+	if cmd.Process == nil {
+		return
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		_ = cmd.Process.Kill() // sin grupo (o ya muerto): al menos el líder
+	}
+}
+
 // scanEvents lee bloques separados por líneas en blanco y los entrega a fn.
-func scanEvents(r io.Reader, fn func(string)) {
+//
+// Devuelve el error del scanner, y ese error IMPORTA: bufio.Scanner se rinde
+// para siempre ante una línea mayor que su búfer ("token too long") o ante
+// cualquier error de lectura, y entonces vuelve de aquí con el proceso todavía
+// vivo y escribiendo. Quien llame tiene que matarlo en lugar de esperarlo
+// (#333).
+func scanEvents(r io.Reader, fn func(string)) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	var b strings.Builder
@@ -351,6 +383,7 @@ func scanEvents(r io.Reader, fn func(string)) {
 		}
 	}
 	flush()
+	return sc.Err()
 }
 
 // eventVdev — dispositivo al que se refiere el evento. La clave del payload

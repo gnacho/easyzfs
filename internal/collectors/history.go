@@ -11,6 +11,7 @@ package collectors
 import (
 	"bufio"
 	"io"
+	"log"
 	"regexp"
 	"strconv"
 	"strings"
@@ -73,6 +74,13 @@ func parseHistoryStream(r io.Reader) []model.HistoryEntry {
 			ring[n%historyKeep] = e
 			n++
 		}
+	}
+	if err := sc.Err(); err != nil {
+		// Sin esto el historial se quedaba corto en silencio: el scanner se
+		// rinde para siempre ante una línea mayor que su búfer y lo que se
+		// devuelve parece un historial completo, solo que más corto (#333).
+		log.Printf("history: salida truncada (%v); se devuelven %d entradas",
+			err, min(n, historyKeep))
 	}
 	if n == 0 {
 		return []model.HistoryEntry{}
