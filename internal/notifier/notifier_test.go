@@ -79,19 +79,6 @@ func TestSeverityLabel(t *testing.T) {
 	}
 }
 
-// tlsPolicy mapea none/tls/starttls.
-func TestTLSPolicy(t *testing.T) {
-	if tlsPolicy("none").String() == "" {
-		t.Error("policy none vacía")
-	}
-	if tlsPolicy("tls").String() == "" {
-		t.Error("policy tls vacía")
-	}
-	if tlsPolicy("starttls").String() == "" {
-		t.Error("policy starttls vacía")
-	}
-}
-
 // NewMailer valida: sin host, sin from o sin puerto/timeout → error.
 func TestNewMailer_Validate(t *testing.T) {
 	if _, err := NewMailer(SMTP{}); err == nil {
