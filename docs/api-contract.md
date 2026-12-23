@@ -215,7 +215,10 @@ el destino y se reintenta completo UNA vez; sin él, `last_error` lo explica y
 no se toca el destino. **Recepción a medias** (`partially-complete state`, tras
 un corte con `recv -s`): se descarta con `zfs recv -A <destino>` (local o por
 SSH), que no toca los snapshots ya recibidos, y se reintenta el incremental UNA
-vez, con o sin `force_full`. **Cualquier otro fallo** (sin espacio, SSH
+vez, con o sin `force_full`. **Destino inexistente** (`destination '<destino>'
+does not exist`, p. ej. borrado a mano, #408): con `force_full` se recrea con un
+envío completo sin pasar por `zfs destroy`; sin él, `last_error` dice que falta
+el destino y que `force_full` lo recrea. **Cualquier otro fallo** (sin espacio, SSH
 cortado, timeout): el job falla con el error y el destino no se toca nunca,
 aunque tenga `force_full`. La ejecución va por el runner
 longops (`type:"replication"`, pipeline `bash -c 'set -o pipefail; zfs send -v

@@ -83,10 +83,11 @@ func TestCausaDeFallo(t *testing.T) {
 		{"a medias", op(`cannot receive incremental stream: destination bak/a contains partially-complete state from "zfs receive -s".`), fallaParcial},
 		{"sin espacio", op("cannot receive incremental stream: out of space"), fallaOtra},
 		{"ssh cortado", op("Connection reset by peer", "warning: cannot send 'tank/a@s': Broken pipe"), fallaOtra},
-		{"destino inexistente", op("cannot receive incremental stream: destination 'bak/a' does not exist"), fallaOtra},
+		{"destino inexistente", op("cannot receive incremental stream: destination 'bak/a' does not exist"), fallaSinDestino},
+		{"otro destino inexistente", op("cannot receive incremental stream: destination 'bak/ab' does not exist"), fallaOtra},
 	}
 	for _, c := range casos {
-		if got := causaDeFallo(c.op); got != c.want {
+		if got := causaDeFallo(c.op, "bak/a"); got != c.want {
 			t.Errorf("%s: %d, esperaba %d", c.nombre, got, c.want)
 		}
 	}
