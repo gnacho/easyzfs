@@ -392,6 +392,9 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 	ov["cap_used_bytes"] = used
 	ov["cap_total_bytes"] = total
 	ov["snapshots_total"] = snapCount
+	if warn, crit, ok := s.capThresholds(r.Context()); ok {
+		ov["cap_warn_pct"], ov["cap_crit_pct"] = warn, crit
+	}
 
 	jobs, err := s.jstore.List(r.Context())
 	if err != nil {

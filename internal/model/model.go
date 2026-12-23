@@ -70,6 +70,11 @@ type Pool struct {
 	// y se crea uno nuevo, aunque reutilice el mismo nombre. Uso interno del
 	// colector (issue #197): no se expone al frontend.
 	GUID string `json:"-"`
+	// CapWarnPct / CapCritPct - umbrales de capacidad de Ajustes, para que la
+	// barra de uso cambie de color donde saltan las alertas (#453). Los rellena
+	// GET /api/pools; 0 (omitido) = la vista usa 80/90.
+	CapWarnPct int `json:"cap_warn_pct,omitempty"`
+	CapCritPct int `json:"cap_crit_pct,omitempty"`
 }
 
 // MissingPool — pool conocido (visto antes por el colector) que ya no aparece

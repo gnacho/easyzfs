@@ -82,7 +82,26 @@ func (s *Server) forgetMissingPool(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listPools(w http.ResponseWriter, r *http.Request) {
 	pools := s.pools.Pools()
 	model.AttachVdevTemps(pools, s.disks.Disks())
+	if warn, crit, ok := s.capThresholds(r.Context()); ok {
+		for i := range pools {
+			pools[i].CapWarnPct, pools[i].CapCritPct = warn, crit
+		}
+	}
 	writeJSON(w, http.StatusOK, pools)
+}
+
+// capThresholds - umbrales de capacidad de Ajustes, legibles por cualquier rol
+// (GET /api/settings es solo admin) para colorear las barras de uso (#453).
+// Sin ajustes no es un error: la vista se queda con 80/90.
+func (s *Server) capThresholds(ctx context.Context) (warn, crit int, ok bool) {
+	if s.settings == nil {
+		return 0, 0, false
+	}
+	st, err := s.settings.Load(ctx)
+	if err != nil {
+		return 0, 0, false
+	}
+	return st.CapWarnPct, st.CapCritPct, true
 }
 
 // createPool — POST /api/pools {name, topo, disks[], confirm, ashift?} → 202.
