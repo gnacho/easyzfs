@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -318,7 +319,14 @@ func main() {
 
 	go func() {
 		log.Printf("EasyZFS %s escuchando en %s (mock=%v demo=%v)", version, cfg.ListenAddr, cfg.Mock, cfg.Demo)
-		if err := httpSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		// Listen y Serve por separado: la prueba de vida para easyzfs-apply.sh
+		// (#434) se escribe cuando el puerto ya está abierto, no antes.
+		ln, err := net.Listen("tcp", cfg.ListenAddr)
+		if err != nil {
+			log.Fatalf("http: %v", err)
+		}
+		updaterSvc.MarkAlive()
+		if err := httpSrv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("http: %v", err)
 		}
 	}()

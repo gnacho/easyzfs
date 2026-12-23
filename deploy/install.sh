@@ -156,12 +156,13 @@ Opciones:
   --port <n>        Puerto de escucha (defecto: 8080)
   --demo            Arranca en modo demo (DEMO=1: datos de muestra, mutaciones 403)
   --root-mode       El servicio corre como root (sin usuario easyzfs ni sudoers)
-  --auto-update     Activa el auto-update semanal sin preguntar
+  --auto-update     Activa el auto-update semanal (también si se había
+                    desactivado desde Ajustes)
   --no-auto-update  No instala el auto-update semanal (útil si lo gestiona
                     otra herramienta, p. ej. ProxMenux)
-                    Sin ninguno de los dos flags: en una instalación nueva se
-                    pregunta (con --yes, activado) y al reinstalar se conserva
-                    el estado que ya tenga el host
+                    Sin ninguno de los dos flags: una instalación nueva lo deja
+                    activo (se puede desactivar en Ajustes) y al reinstalar se
+                    conserva el estado que ya tenga el host
   --uninstall       Desinstala unit, binario y sudoers (pregunta por los datos)
   --yes, -y         No interactivo: todo por defecto
   --help, -h        Muestra esta ayuda
@@ -1201,9 +1202,10 @@ weekly_update_state() {
 }
 
 # want_weekly_update - decide si esta ejecución deja instalado el timer
-# semanal (issue #169): un flag explícito manda; sin flag, una instalación
-# nueva pregunta (con --yes se activa) y una reinstalación conserva el estado
-# del host sin preguntar.
+# semanal: un flag explícito manda; sin flag, una instalación nueva lo deja
+# activo sin preguntar (#434: se desactiva desde Ajustes, y apply.sh vuelve
+# solo a la versión anterior si la nueva no arranca) y una reinstalación
+# conserva el estado del host (#169).
 want_weekly_update() {
   case "$OPT_AUTO_UPDATE" in
     0) return 1 ;;
@@ -1213,7 +1215,7 @@ want_weekly_update() {
     weekly_update_state
     return $?
   fi
-  confirm "¿Activar el auto-update semanal (comprueba y aplica releases estables 1 vez por semana)?" 1
+  return 0
 }
 
 # write_unit — unit basada en deploy/easyzfs.service del repo, con el usuario elegido.
@@ -1288,8 +1290,8 @@ EOF
   local upd_dir="${DATA_DIR}/update"
   # Timer semanal (issue #166): con --no-auto-update no se instala, porque otra
   # herramienta (p. ej. ProxMenux) puede gestionar las actualizaciones. Sin flag
-  # se pregunta en una instalación nueva (con --yes queda activo) y al reinstalar
-  # se conserva el estado del host (issue #169).
+  # una instalación nueva lo deja activo (#434) y al reinstalar se conserva el
+  # estado del host (issue #169).
   local want_weekly=0 weekly_reason="instalación nueva"
   if want_weekly_update; then want_weekly=1; fi
   case "$OPT_AUTO_UPDATE" in
@@ -1347,6 +1349,11 @@ EOF
     else
       "${SUDO[@]}" mkdir -p /opt/easyzfs
       install_deploy_file easyzfs-update-weekly.sh "$WEEKLY_SCRIPT" 0755
+      # --auto-update es una orden explícita: gana sobre el interruptor de
+      # Ajustes, que el script semanal lee de esta marca (#434).
+      if [ "$OPT_AUTO_UPDATE" = "1" ]; then
+        run "${SUDO[@]}" rm -f "${upd_dir}/.auto-update-off" || true
+      fi
       # Marcador de la release instalada: solo si se conoce. Sin él, la primera
       # comprobación semanal instala la última estable y lo escribe.
       if [ -n "$INSTALLED_RELEASE" ]; then

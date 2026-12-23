@@ -7,7 +7,7 @@ import type {
   ActivityItem, Alert, APIKeyCreated, APIKeyInfo, BackupFile, BackupStatus, ChannelName, ChannelPatch, ChannelsStatus, CreateDatasetReq, CreateJobReq, CreatePoolReq, CreateReplicationReq, CreateSnapshotReq, CreateUserReq,
   Dataset, DatasetProp, DatasetPropsResp, DiffEntry, Disk, DiskSmartLogResp, DiskSmartResp, Job, JobHistoryItem, Lang, LoginResult, LongOp, MissingPool, Overview, Performance, Pool, PoolHistoryEntry, PushAlertTipo, PushPreference, PushQuietHours, PushSubscriptionJSON,
   Recommendation, ReplicationJob, ReplicationSSHKey, ReplicationTestResult, SessionUser, Settings, SeriesResp,
-  SnapshotGroup, SystemTimer, SystemTimersResp, TwoFARecovery, TwoFASetup, TwoFAStatus, UpdateJobReq, UpdateReplicationReq, UpdateStatus, UserInfo, VersionInfo,
+  SnapshotGroup, SystemTimer, SystemTimersResp, TwoFARecovery, TwoFASetup, TwoFAStatus, UpdateJobReq, UpdateReplicationReq, UpdateStatus, AutoUpdate, UserInfo, VersionInfo,
 } from './types';
 
 const BASE = apiBase();
@@ -78,6 +78,7 @@ export class HttpProvider implements DataProvider {
   getUpdatePlan = () => get<{canApply: boolean; checks: {id:string;status:string;title:string;summary:string}[]}>('/update/plan');
   applyUpdate = async () => { await post<UpdateStatus>('/update/apply'); };
   rollbackUpdate = async () => { await post<UpdateStatus>('/update/rollback'); };
+  setAutoUpdate = (enabled: boolean) => put<AutoUpdate>('/update/auto', { enabled });
   getSettings = () => get<Settings>('/settings');
   putSettings = (s: Settings) => put<void>('/settings', s);
   getAlerts = () => get<Alert[]>('/alerts');

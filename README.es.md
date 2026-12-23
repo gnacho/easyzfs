@@ -188,10 +188,12 @@ arranque. Soporta `--binary`, `--source`, `--port`, `--yes`
 (no interactivo), `--no-auto-update` (no instala el timer de auto-update
 semanal, útil si otra herramienta gestiona las actualizaciones),
 `--uninstall` y `DRY_RUN=1` para un ensayo sin cambios. Sin `--auto-update` ni
-`--no-auto-update`, una instalación nueva pregunta si se activa el auto-update
-semanal (con `--yes` queda activado) y una reinstalación conserva la elección
-que ya tenga el host, así que el instalador puede lanzarse de nuevo desde otra
-herramienta sin cambiarla.
+`--no-auto-update`, una instalación nueva deja activo el auto-update semanal y
+una reinstalación conserva lo que ya tenga el host, así que el instalador puede
+lanzarse de nuevo desde otra herramienta sin cambiarlo. Se desactiva en
+*Ajustes → Actualizaciones*. Tras cada actualización el servicio tiene que
+volver a arrancar con la versión nueva; si no lo hace, se reinstala sola la
+anterior y esa versión se salta hasta que salga otra.
 [Léelo antes de ejecutarlo](deploy/install.sh): es shell plano.
 
 ```bash

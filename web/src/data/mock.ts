@@ -4,7 +4,7 @@ import type { DataProvider } from './provider';
 import { emitEvent } from './events';
 import { ApiError } from './types';
 import { computeRecommendations } from './recs';
-import type {
+import type { AutoUpdate,
   Alert, BackupFile, BackupStatus, ChannelName, ChannelPatch, ChannelsStatus, CreateDatasetReq, CreateJobReq, CreatePoolReq, CreateSnapshotReq, CreateUserReq,
   Dataset, DatasetProp, DatasetPropsResp, Disk, DiskSmartLogResp, DiskSmartResp, Job, JobHistoryItem, Lang, LoginResult, LongOp, Overview, Performance, Pool, PoolHistoryEntry, PushAlertTipo, SeriesPoint, SeriesResp, SessionUser, Settings, Snapshot, SmartSelftest,
   SnapshotGroup, SystemTimer, SystemTimersResp, TwoFARecovery, TwoFASetup, TwoFAStatus, UpdateJobReq, UserInfo, VersionInfo,
@@ -266,7 +266,14 @@ export class MockProvider implements DataProvider {
   getVersion = async () => { await delay(); return { ...this.version }; };
   // rollbackVersion: la demo enseña la fila "volver a la versión anterior"
   // igual que enseña el resto de acciones, con la llamada como no-op.
-  getUpdateStatus = async () => { await delay(); return { current: this.version.version, latest: this.version.version, available: false, restartConfigured: true, rollbackVersion: '2.9.36' }; };
+  getUpdateStatus = async () => { await delay(); return { current: this.version.version, latest: this.version.version, available: false, restartConfigured: true, rollbackVersion: '2.9.36', autoUpdate: { ...this.autoUpdate } }; };
+  // Auto-update (#434): el interruptor funciona en memoria; la última pasada
+  // es una comprobación de hace tres días que encontró la versión al día.
+  private autoUpdate: AutoUpdate = {
+    enabled: true, installed: true,
+    last: { at: new Date(Date.now() - 3 * 86400e3).toISOString(), result: 'uptodate', version: this.version.version },
+  };
+  setAutoUpdate = async (enabled: boolean) => { await delay(); this.autoUpdate = { ...this.autoUpdate, enabled }; return { ...this.autoUpdate }; };
   checkUpdate = async () => { await delay(); return { current: this.version.version, latest: this.version.version, available: false, restartConfigured: true }; };
   getUpdatePlan = async () => { await delay(); return { canApply: true, checks: [{id:'disk_space',status:'pass',title:'Disk space',summary:'Enough space available.'}] }; };
   applyUpdate = async () => { await delay(); }; // demo: no-op

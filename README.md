@@ -183,9 +183,12 @@ startup. Supports `--binary`, `--source`, `--port`, `--yes`
 (non-interactive), `--no-auto-update` (skip the weekly auto-update timer,
 useful when another tool manages upgrades), `--uninstall` and `DRY_RUN=1` for
 a no-changes rehearsal. Without `--auto-update` or `--no-auto-update`, a new
-install asks whether to enable the weekly auto-update (`--yes` keeps it on) and
-a reinstall keeps the choice already on the host, so the installer can run
-again from another tool without changing it. [Read it before
+install turns the weekly auto-update on, and a reinstall keeps whatever the
+host already has, so the installer can run again from another tool without
+changing it. You can switch it off in *Settings → Updates*. After each update
+the service has to come back up on the new version, and if it doesn't, the
+previous binary is put back automatically and that release is skipped until a
+newer one is published. [Read it before
 running](deploy/install.sh): it's plain shell.
 
 ```bash

@@ -12,9 +12,24 @@ import (
 	"testing"
 )
 
-// fakeSystemctl registra los reinicios en vez de tocar el host.
+// fakeSystemctl registra los reinicios en vez de tocar el host, y hace de
+// servicio que arranca (#434): tras un restart, el binario instalado "escucha"
+// y deja su versión en .alive, como hace la app real. Las versiones de
+// EZ_BROKEN no llegan a escuchar y el servicio no queda activo.
 const fakeSystemctlLog = `#!/usr/bin/env bash
 printf '%s\n' "$*" >> "${SYSTEMCTL_LOG:?}"
+roto() { case " ${EZ_BROKEN:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+case "$1" in
+  restart)
+    v="$("${EZ_BIN:?}" -version 2>/dev/null)" || true
+    roto "$v" || printf '%s\n' "$v" > "${EZ_UPD:?}/.alive"
+    ;;
+  is-active)
+    v="$("${EZ_BIN:?}" -version 2>/dev/null)" || true
+    roto "$v" && exit 3
+    ;;
+esac
+exit 0
 `
 
 // applyEnv prepara un host de mentira: directorio de actualización, binario
@@ -27,6 +42,7 @@ type applyEnv struct {
 	bin     string
 	sysLog  string
 	pathDir string
+	broken  string // versiones que no arrancan, separadas por espacios (#434)
 }
 
 func newApplyEnv(t *testing.T, installedVersion string) *applyEnv {
@@ -74,11 +90,19 @@ func (e *applyEnv) touch(name string) {
 func (e *applyEnv) run() (string, error) {
 	e.t.Helper()
 	cmd := exec.Command("./easyzfs-apply.sh", e.updDir, e.bin)
-	cmd.Env = append(os.Environ(),
-		"PATH="+e.pathDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"SYSTEMCTL_LOG="+e.sysLog)
+	cmd.Env = e.scriptEnv()
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// scriptEnv - entorno del script: systemctl falso delante en el PATH y
+// esperas de arranque cortas para que un failback no tarde minutos.
+func (e *applyEnv) scriptEnv() []string {
+	return append(os.Environ(),
+		"PATH="+e.pathDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"SYSTEMCTL_LOG="+e.sysLog,
+		"EZ_BIN="+e.bin, "EZ_UPD="+e.updDir, "EZ_BROKEN="+e.broken,
+		"EASYZFS_APPLY_HEALTH_TIMEOUT=2", "EASYZFS_APPLY_HEALTH_SETTLE=0")
 }
 
 // installedVersion ejecuta el binario "instalado" y devuelve lo que dice ser.
@@ -279,5 +303,86 @@ func TestApplyScriptIsExecutable(t *testing.T) {
 	if st.Mode()&0o111 == 0 {
 		t.Fatalf("deploy/easyzfs-apply.sh no es ejecutable (%v). Arréglalo con:\n"+
 			"  git update-index --chmod=+x deploy/easyzfs-apply.sh", st.Mode())
+	}
+}
+
+// #434: si la versión nueva no llega a escuchar, apply.sh vuelve a poner la
+// copia, reinicia y apunta la versión que falló. Sin esto, el servicio se
+// quedaba caído y la interfaz con él.
+func TestApplyFailbackWhenNewVersionDoesNotStart(t *testing.T) {
+	e := newApplyEnv(t, "2.9.37")
+	e.broken = "2.10.0"
+	e.writeExe(e.path("easyzfs.new"), "2.10.0")
+	e.touch(".restart-me")
+
+	out, err := e.run()
+	if err == nil {
+		t.Fatalf("un failback tiene que acabar con error\n%s", out)
+	}
+	if got := e.installedVersion(); got != "2.9.37" {
+		t.Fatalf("tras el failback el binario dice %q, esperaba 2.9.37\n%s", got, out)
+	}
+	b, err := os.ReadFile(e.path(".update-failed"))
+	if err != nil {
+		t.Fatalf("no quedó constancia del fallo: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(b), "version=2.10.0\n") || !strings.Contains(string(b), "from=2.9.37\n") {
+		t.Fatalf(".update-failed = %q", b)
+	}
+	if e.exists("easyzfs.prev") || e.exists("easyzfs.prev.version") {
+		t.Error("la copia sigue ahí: se ofrecería un rollback a la versión que ya corre")
+	}
+	log, _ := os.ReadFile(e.sysLog)
+	if n := strings.Count(string(log), "restart easyzfs.service"); n != 2 {
+		t.Errorf("reinicios = %d, esperaba 2 (versión nueva y vuelta atrás)\n%s", n, log)
+	}
+	if !strings.Contains(out, "de vuelta en 2.9.37") {
+		t.Errorf("no se comprobó que la versión anterior volviera a arrancar\n%s", out)
+	}
+}
+
+// #434: una actualización que arranca bien borra el fallo de una anterior.
+func TestApplySuccessClearsPreviousFailure(t *testing.T) {
+	e := newApplyEnv(t, "2.9.37")
+	if err := os.WriteFile(e.path(".update-failed"), []byte("version=2.10.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.writeExe(e.path("easyzfs.new"), "2.10.1")
+	e.touch(".restart-me")
+	if out, err := e.run(); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out)
+	}
+	if e.exists(".update-failed") {
+		t.Error("la versión nueva arrancó y sigue el aviso de fallo")
+	}
+	if e.installedVersion() != "2.10.1" {
+		t.Error("no se instaló la versión nueva")
+	}
+}
+
+// #434: la copia que se reinstala es la de ESTA pasada. Si no se pudo hacer,
+// no se pone una vieja que hubiera quedado de antes.
+func TestApplyNoFailbackToStaleCopy(t *testing.T) {
+	e := newApplyEnv(t, "2.9.37")
+	e.broken = "2.10.0"
+	e.writeExe(e.path("easyzfs.new"), "2.10.0")
+	e.writeExe(e.path("easyzfs.prev"), "2.9.30")
+	e.touch(".restart-me")
+	// El binario instalado no se puede leer: la copia de esta pasada falla.
+	if err := os.Chmod(e.bin, 0o111); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("como root el chmod no impide la copia")
+	}
+	out, err := e.run()
+	if err == nil {
+		t.Fatalf("esperaba error\n%s", out)
+	}
+	if got := e.installedVersion(); got == "2.9.30" {
+		t.Fatalf("se reinstaló una copia vieja\n%s", out)
+	}
+	if !e.exists(".update-failed") {
+		t.Error("sin constancia del fallo")
 	}
 }

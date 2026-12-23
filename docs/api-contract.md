@@ -46,10 +46,13 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
   - El proceso sale con **código distinto de 0 a propósito**: la unidad instalada es `Restart=on-failure`, así que una salida limpia la dejaría **parada** y EasyZFS no volvería justo después de restaurar una copia (#312). No se arregla cambiando la unidad porque un host ya instalado conserva la suya (#290); lo que se actualiza solo es el binario.
 
 ## Actualizaciones (solo admin; `internal/updater`)
-- `GET /api/update/status` → `{current, latest, available, inProgress?, progress?, releaseNotes?, releaseUrl?, restartConfigured, devBuild?, rollbackVersion?}`
+- `GET /api/update/status` → `{current, latest, available, inProgress?, progress?, releaseNotes?, releaseUrl?, restartConfigured, devBuild?, rollbackVersion?, autoUpdate?, updateFailed?}`
   - Local y cacheado (el sondeo a GitHub lo hace `Check()` una vez al día): se puede consultar al montar la vista sin salir a la red.
   - `devBuild` — el binario en ejecución no es una release (prerelease semver o versión no semver): la UI dice "build de desarrollo" en vez de "estás al día" (#155).
   - `rollbackVersion` — versión a la que volvería `POST /api/update/rollback`; **ausente mientras no haya copia del binario anterior**, que es el estado normal hasta que la unit aplica su primera actualización, y también en hosts cuyas units son anteriores a la copia (hay que reinstalar). La UI no debe ofrecer el rollback sin este campo (#229). Vale `"unknown"` si la copia existe pero el binario al que sustituyó no sabía decir su versión (anterior a la opción `-version`): el rollback es válido, pero los textos no pueden llevar número.
+  - `autoUpdate` — `{enabled, installed, last?:{at, result, version?, detail?}}` (#434). `enabled` es el interruptor de Ajustes (marca `$DATA_DIR/update/.auto-update-off`); `installed` dice si el timer semanal existe en el host (sin él el interruptor no tiene efecto); `last` es la última pasada del script semanal (`auto-update.status`), con `result` ∈ `uptodate`, `updated`, `failed`, `disabled`, `skipped`, `error`. Ausente sin `DATA_DIR`.
+  - `updateFailed` — `{version, from?, at?}`: última versión que `easyzfs-apply.sh` instaló, no llegó a escuchar (no escribió `.alive`) y retiró reinstalando la anterior (failback, #434). El script semanal no la reintenta hasta que salga otra. Ausente si no hay fallo o si la versión en marcha es justo esa.
+- `PUT /api/update/auto` (admin, auditado `update.auto`) `{enabled}` → 200 con el objeto `autoUpdate`. Solo escribe o borra la marca; 400 `bad_request` sin `enabled`, 500 `update_auto_failed` si no puede escribir.
 - `POST /api/update/check` → mismo objeto, forzando el sondeo a GitHub.
 - `GET /api/update/plan` → `{canApply, checks:[{id, status:"pass"|"warn"|"fail", title, summary}]}`
   - Checks: `disk_space`, `write_perms`, `no_concurrent`, `restart_ready` y `helpers`. Solo `fail` pone `canApply:false`.

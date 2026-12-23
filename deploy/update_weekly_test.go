@@ -67,6 +67,8 @@ exit 0
 // apply falso: registra sus argumentos y, si se le pide, falla.
 const applyFalso = `#!/bin/sh
 printf '%s\n' "$*" >> "${APPLY_LOG:?}"
+# Failback (#434): instaló, la versión no arrancó y volvió atrás.
+if [ "${APPLY_FAILBACK:-0}" = "1" ]; then printf 'version=9.9.9\nfrom=1.0.0\n' > "$1/.update-failed"; exit 1; fi
 [ "${APPLY_FALLA:-0}" = "1" ] && exit 1
 exit 0
 `
@@ -91,6 +93,9 @@ type opcionesWeekly struct {
 	execStart    string   // línea ExecStart de la unidad de apply
 	argumentos   []string // los que recibe el script
 	sinSystemctl bool     // systemctl no responde a 'cat'
+	apagado      bool     // desactivado desde la interfaz (#434)
+	fallida      string   // versión en .update-failed (#434)
+	failback     bool     // el apply vuelve atrás (#434)
 }
 
 func ejecutaWeekly(t *testing.T, o opcionesWeekly) entornoWeekly {
@@ -134,6 +139,16 @@ func ejecutaWeekly(t *testing.T, o opcionesWeekly) entornoWeekly {
 			t.Fatal(err)
 		}
 	}
+	if o.apagado {
+		if err := os.WriteFile(filepath.Join(e.updDir, ".auto-update-off"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if o.fallida != "" {
+		if err := os.WriteFile(filepath.Join(e.updDir, ".update-failed"), []byte("version="+o.fallida+"\nfrom=1.0.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if o.rollback {
 		if err := os.WriteFile(filepath.Join(e.updDir, ".rollback-me"), nil, 0o644); err != nil {
 			t.Fatal(err)
@@ -166,6 +181,9 @@ func ejecutaWeekly(t *testing.T, o opcionesWeekly) entornoWeekly {
 	}
 	if o.shaMalo {
 		env = append(env, "SHA_MALO=1")
+	}
+	if o.failback {
+		env = append(env, "APPLY_FAILBACK=1")
 	}
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
@@ -406,6 +424,81 @@ func TestElScriptSemanalNoInstalaPorSuCuenta(t *testing.T) {
 		}
 		if strings.HasPrefix(l, "systemctl restart") {
 			t.Errorf("vuelve a reiniciar por su cuenta en vez de dejárselo al apply: %s", l)
+		}
+	}
+}
+
+// estado - lo que deja el script para la interfaz (#434).
+func (e entornoWeekly) estado(t *testing.T) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.updDir, "auto-update.status"))
+	if err != nil {
+		t.Fatalf("no hay auto-update.status: %v\nsalida:\n%s", err, e.salida)
+	}
+	kv := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok {
+			kv[k] = v
+		}
+	}
+	if kv["at"] == "" {
+		t.Errorf("estado sin fecha: %q", b)
+	}
+	return kv
+}
+
+// #434: desactivado desde la interfaz, no sale ni a la red.
+func TestDesactivadoDesdeLaInterfazNoHaceNada(t *testing.T) {
+	e := ejecutaWeekly(t, opcionesWeekly{conApply: true, apagado: true})
+	if e.code != 0 {
+		t.Fatalf("salió con %d\n%s", e.code, e.salida)
+	}
+	if strings.Contains(e.salida, "STEP:detect") || e.leeLog(t, e.applyLog) != "" {
+		t.Fatalf("desactivado y aun así comprobó o instaló\n%s", e.salida)
+	}
+	if r := e.estado(t)["result"]; r != "disabled" {
+		t.Errorf("result = %q, want disabled", r)
+	}
+}
+
+// #434: una versión que ya falló no se reintenta cada semana; otra sí.
+func TestUnaVersionQueNoArrancoNoSeReintenta(t *testing.T) {
+	e := ejecutaWeekly(t, opcionesWeekly{conApply: true, fallida: "9.9.9"})
+	if e.code != 0 || e.leeLog(t, e.applyLog) != "" {
+		t.Fatalf("reintentó la versión fallida (code %d)\n%s", e.code, e.salida)
+	}
+	if st := e.estado(t); st["result"] != "skipped" || st["version"] != "9.9.9" {
+		t.Errorf("estado = %v", st)
+	}
+	e = ejecutaWeekly(t, opcionesWeekly{conApply: true, fallida: "9.9.8"})
+	if e.code != 0 || e.leeLog(t, e.applyLog) == "" {
+		t.Fatalf("una versión distinta de la fallida no se aplicó (code %d)\n%s", e.code, e.salida)
+	}
+}
+
+// #434: el resultado de cada pasada queda para la interfaz.
+func TestElSemanalDejaElResultado(t *testing.T) {
+	casos := []struct {
+		nombre string
+		o      opcionesWeekly
+		result string
+		detail string
+	}{
+		{"actualizado", opcionesWeekly{conApply: true}, "updated", ""},
+		{"al día", opcionesWeekly{conApply: true, marcador: "9.9.9"}, "uptodate", ""},
+		{"sha", opcionesWeekly{conApply: true, shaMalo: true}, "error", "SHA256"},
+		{"failback", opcionesWeekly{conApply: true, failback: true}, "failed", "no arrancó"},
+		{"apply roto", opcionesWeekly{conApply: true, applyFalla: true}, "error", "no pudo instalar"},
+		{"sin apply", opcionesWeekly{}, "error", "reinstala"},
+	}
+	for _, c := range casos {
+		e := ejecutaWeekly(t, c.o)
+		st := e.estado(t)
+		if st["result"] != c.result || !strings.Contains(st["detail"], c.detail) {
+			t.Errorf("%s: estado = %v, want result=%s detail~%q", c.nombre, st, c.result, c.detail)
+		}
+		if c.result != "updated" && c.result != "uptodate" && e.code == 0 {
+			t.Errorf("%s: salió con 0", c.nombre)
 		}
 	}
 }
