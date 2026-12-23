@@ -38,6 +38,8 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
+	// Solo el nombre: la clave en claro no sale de esta respuesta.
+	s.audit(r, "apikey.create", body.Name, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"name": body.Name, "key": key})
 }
 
