@@ -183,3 +183,179 @@ func TestCronToTimerRechazaRangoInvertido(t *testing.T) {
 		t.Fatalf("aceptó un rango invertido:\n%s", out)
 	}
 }
+
+// diasDe — los días del mes en los que dispara una expresión.
+func diasDe(t *testing.T, expr string, iteraciones string) map[int]bool {
+	t.Helper()
+	out := map[int]bool{}
+	for _, f := range disparos(t, expr, iteraciones) {
+		out[f.Day()] = true
+	}
+	return out
+}
+
+// migrarUna — migra la línea 1 de un /etc/cron.d de una sola línea y devuelve
+// las expresiones OnCalendar del timer.
+func migrarUna(t *testing.T, linea string) []string {
+	t.Helper()
+	raiz := sysdFixture(t, "uno", linea+"\n")
+	if out, err := sysd(t, raiz, "cron-to-timer", "/etc/cron.d/uno", "1", "uno"); err != nil {
+		t.Fatalf("cron-to-timer %q: %v\n%s", linea, err, out)
+	}
+	return onCalendarDe(t, raiz, "easyzfs-uno.timer")
+}
+
+// Minuto y hora empiezan en 0, día del mes y mes empiezan en 1. Traducir `*/n`
+// contando desde 0 en un campo que empieza en 1 da una expresión que systemd
+// rechaza, así que estas entradas no se podían migrar (#294).
+func TestCronToTimerPasoEnCamposQueEmpiezanEnUno(t *testing.T) {
+	// cron: */2 en día del mes = 1,3,5,…,31
+	exprs := migrarUna(t, "0 0 */2 * * root /usr/local/bin/cada-dos-dias.sh")
+	if len(exprs) != 1 {
+		t.Fatalf("%d expresiones: %v", len(exprs), exprs)
+	}
+	dias := diasDe(t, exprs[0], "8")
+	for d := range dias {
+		if d%2 == 0 {
+			t.Errorf("dispara el día %d, que es par: %v", d, exprs)
+		}
+	}
+	if !dias[1] {
+		t.Errorf("no dispara el día 1, que es donde empieza el ciclo en cron: %v", exprs)
+	}
+
+	// cron: */3 en mes = enero, abril, julio, octubre
+	exprs = migrarUna(t, "0 3 1 */3 * root /usr/local/bin/trimestral.sh")
+	meses := map[time.Month]bool{}
+	for _, f := range disparos(t, exprs[0], "4") {
+		meses[f.Month()] = true
+		if f.Day() != 1 {
+			t.Errorf("dispara el día %d, quería el 1: %v", f.Day(), exprs)
+		}
+	}
+	for m := range meses {
+		if (int(m)-1)%3 != 0 {
+			t.Errorf("dispara en %v, que no es trimestre desde enero: %v", m, exprs)
+		}
+	}
+}
+
+// Un campo es una LISTA. Tratándolo como un solo elemento, `1-5,10-15` salía
+// como `1-5,10..5,10-15` y no se podía migrar (#294).
+func TestCronToTimerListaDeVariosRangos(t *testing.T) {
+	exprs := migrarUna(t, "0 3 1-5,10-15 * * root /usr/local/bin/dos-rangos.sh")
+	dias := diasDe(t, exprs[0], "12")
+	var tramo1, tramo2 bool
+	for d := range dias {
+		switch {
+		case d >= 1 && d <= 5:
+			tramo1 = true
+		case d >= 10 && d <= 15:
+			tramo2 = true
+		default:
+			t.Errorf("dispara el día %d, fuera de 1-5 y 10-15: %v", d, exprs)
+		}
+	}
+	if !tramo1 || !tramo2 {
+		t.Errorf("falta un tramo (1-5: %v, 10-15: %v): %v", tramo1, tramo2, exprs)
+	}
+}
+
+// Rango con paso: cron 1-5/2 son los días 1, 3 y 5.
+func TestCronToTimerRangoConPaso(t *testing.T) {
+	exprs := migrarUna(t, "0 2 1-5/2 * * root /usr/local/bin/rango-paso.sh")
+	for d := range diasDe(t, exprs[0], "6") {
+		if d != 1 && d != 3 && d != 5 {
+			t.Errorf("dispara el día %d, quería 1, 3 o 5: %v", d, exprs)
+		}
+	}
+}
+
+// La semana de cron empieza en domingo y la de systemd en lunes, así que
+// traducir @weekly por el atajo homónimo movía el trabajo un día entero.
+func TestCronToTimerSemanalEsDomingo(t *testing.T) {
+	exprs := migrarUna(t, "@weekly root /usr/local/bin/semanal.sh")
+	if len(exprs) != 1 {
+		t.Fatalf("%d expresiones: %v", len(exprs), exprs)
+	}
+	for _, f := range disparos(t, exprs[0], "3") {
+		if f.Weekday() != time.Sunday {
+			t.Errorf("@weekly dispara en %v, quería domingo: %v", f.Weekday(), exprs)
+		}
+		if f.Hour() != 0 || f.Minute() != 0 {
+			t.Errorf("@weekly dispara a las %02d:%02d, quería 00:00: %v", f.Hour(), f.Minute(), exprs)
+		}
+	}
+}
+
+// Los otros cuatro atajos sí coinciden entre cron y systemd, y tienen que
+// seguir coincidiendo.
+func TestCronToTimerRestoDeAtajos(t *testing.T) {
+	casos := map[string]func(*testing.T, time.Time, []string){
+		"@daily": func(t *testing.T, f time.Time, e []string) {
+			if f.Hour() != 0 || f.Minute() != 0 {
+				t.Errorf("@daily a las %02d:%02d: %v", f.Hour(), f.Minute(), e)
+			}
+		},
+		"@monthly": func(t *testing.T, f time.Time, e []string) {
+			if f.Day() != 1 || f.Hour() != 0 {
+				t.Errorf("@monthly el día %d a las %02d: %v", f.Day(), f.Hour(), e)
+			}
+		},
+		"@yearly": func(t *testing.T, f time.Time, e []string) {
+			if f.Month() != time.January || f.Day() != 1 || f.Hour() != 0 {
+				t.Errorf("@yearly el %v %d a las %02d: %v", f.Month(), f.Day(), f.Hour(), e)
+			}
+		},
+		"@hourly": func(t *testing.T, f time.Time, e []string) {
+			if f.Minute() != 0 {
+				t.Errorf("@hourly en el minuto %d: %v", f.Minute(), e)
+			}
+		},
+	}
+	for atajo, comprueba := range casos {
+		t.Run(atajo, func(t *testing.T) {
+			exprs := migrarUna(t, atajo+" root /usr/local/bin/x.sh")
+			if len(exprs) != 1 {
+				t.Fatalf("%d expresiones: %v", len(exprs), exprs)
+			}
+			for _, f := range disparos(t, exprs[0], "3") {
+				comprueba(t, f, exprs)
+			}
+		})
+	}
+}
+
+// Minuto y hora sí empiezan en 0: `*/15` son los minutos 0, 15, 30 y 45, y
+// contar desde 1 los correría a 1, 16, 31 y 46.
+func TestCronToTimerPasoEnMinutos(t *testing.T) {
+	exprs := migrarUna(t, "*/15 * * * * root /usr/local/bin/cada-cuarto.sh")
+	if len(exprs) != 1 {
+		t.Fatalf("%d expresiones: %v", len(exprs), exprs)
+	}
+	vistos := map[int]bool{}
+	for _, f := range disparos(t, exprs[0], "8") {
+		if f.Minute()%15 != 0 {
+			t.Errorf("dispara en el minuto %d, quería múltiplos de 15 desde 0: %v", f.Minute(), exprs)
+		}
+		vistos[f.Minute()] = true
+	}
+	if !vistos[0] {
+		t.Errorf("no dispara en el minuto 0: %v", exprs)
+	}
+}
+
+// Lo mismo en horas: `0 */6 * * *` son las 0, 6, 12 y 18.
+func TestCronToTimerPasoEnHoras(t *testing.T) {
+	exprs := migrarUna(t, "0 */6 * * * root /usr/local/bin/cada-seis-horas.sh")
+	vistos := map[int]bool{}
+	for _, f := range disparos(t, exprs[0], "5") {
+		if f.Hour()%6 != 0 || f.Minute() != 0 {
+			t.Errorf("dispara a las %02d:%02d: %v", f.Hour(), f.Minute(), exprs)
+		}
+		vistos[f.Hour()] = true
+	}
+	if len(vistos) < 2 {
+		t.Errorf("solo dispara a una hora distinta en 5 iteraciones: %v", exprs)
+	}
+}

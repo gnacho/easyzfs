@@ -110,11 +110,23 @@ backup_file() {
   cp -a "$f" "$dest"
 }
 
-atomic_write() { # atomic_write <dest> (lee stdin)
+# atomic_write <dest> (lee stdin) — reemplazo atómico conservando los permisos
+# del destino. Fijar 0644 es lo correcto para las unidades que se crean de cero,
+# pero esta misma función reescribe /etc/crontab y /etc/cron.d/*, donde el modo
+# ya existe y no lo decide este helper: un fichero a 0600 salía a 0644, o sea
+# legible por todo el sistema, y un crontab puede llevar en la línea o en sus
+# VAR=valor algo que no debería (#295).
+atomic_write() {
   local dest="$1"
   local tmp; tmp="$(mktemp "${dest}.XXXXXX")"
   cat > "$tmp"
-  chmod 0644 "$tmp"
+  if [ -e "$dest" ]; then
+    chmod --reference="$dest" "$tmp"
+    # El reemplazo lo crea root; sin esto se perdería el propietario original.
+    chown --reference="$dest" "$tmp" 2>/dev/null || true
+  else
+    chmod 0644 "$tmp"
+  fi
   mv "$tmp" "$dest"
 }
 
@@ -165,13 +177,31 @@ dow_to_names() {
   echo "$out"
 }
 
-step_conv() { # */n → 0/n; a-b → a..b (resto pasa tal cual)
-  local v="$1"
-  case "$v" in
-    \*/*) echo "0/${v#*/}" ;;
-    *-*) echo "${v%-*}..${v#*-}" ;;
-    *) echo "$v" ;;
-  esac
+# step_conv <campo> <base> — un campo de cron a sintaxis de calendario.
+#
+# base es el primer valor válido del campo: 0 para minuto y hora, 1 para día del
+# mes y mes. Importa porque `*/n` se traduce contando desde ahí, y poner 0 en un
+# campo que empieza en 1 da una expresión que systemd RECHAZA (#294): un
+# `0 0 */2 * *` no se podía migrar, moría con "OnCalendar inválido: '*-*-0/2'".
+#
+# El campo es una LISTA: `1-5,10-15` son dos rangos, y tratándolo como un solo
+# elemento salía `1-5,10..5,10-15`, otra expresión que systemd rechaza. Se
+# convierte elemento a elemento.
+step_conv() {
+  local campo="$1" base="$2" out="" part conv
+  IFS=',' read -ra parts <<< "$campo"
+  for part in "${parts[@]}"; do
+    case "$part" in
+      \*) conv="*" ;;
+      \*/*) conv="${base}/${part#*/}" ;;
+      # a-b y a-b/n caen los dos aquí: el paso viaja pegado al extremo del
+      # rango y en calendario va igual de pegado (1-5/2 → 1..5/2).
+      *-*) conv="${part%-*}..${part#*-}" ;;
+      *) conv="$part" ;;
+    esac
+    out="${out:+$out,}$conv"
+  done
+  echo "$out"
 }
 
 # cron_to_oncalendar — 5 campos de cron → una expresión OnCalendar POR LÍNEA,
@@ -193,8 +223,8 @@ cron_to_oncalendar() {
   if [ "$dow" != "*" ]; then
     names="$(dow_to_names "$dow")" || die "día de semana no soportado para migrar: '$dow'"
   fi
-  local hhmm="$(step_conv "$hour"):$(step_conv "$min"):00"
-  local fecha="*-$(step_conv "$mon")-$(step_conv "$dom")"
+  local hhmm="$(step_conv "$hour" 0):$(step_conv "$min" 0):00"
+  local fecha="*-$(step_conv "$mon" 1)-$(step_conv "$dom" 1)"
   local cals=()
   if [ "$names" = "*" ]; then
     cals=("$fecha $hhmm")
@@ -202,7 +232,7 @@ cron_to_oncalendar() {
     cals=("$names $fecha $hhmm")
   else
     # Los dos restringidos: la unión, una línea cada mitad.
-    cals=("$names *-$(step_conv "$mon")-* $hhmm" "$fecha $hhmm")
+    cals=("$names *-$(step_conv "$mon" 1)-* $hhmm" "$fecha $hhmm")
   fi
   local cal
   for cal in "${cals[@]}"; do
@@ -211,13 +241,23 @@ cron_to_oncalendar() {
   done
 }
 
+# special_to_oncalendar — atajos de cron a OnCalendar, escritos a mano.
+#
+# NO se usan los atajos homónimos de systemd: `weekly` NO es lo mismo que
+# `@weekly`. La semana de cron empieza en domingo y la de systemd en lunes, así
+# que traducir por el nombre movía el trabajo un día entero sin avisar, porque
+# `weekly` es una expresión perfectamente válida. Fuentes:
+#   man 5 crontab:           @weekly : Run once a week, ie. "0 0 * * 0".
+#   systemd-analyze calendar weekly → Normalized form: Mon *-*-* 00:00:00
+# Los otros cuatro sí coinciden, pero se escriben igual de explícitos para que
+# la unidad generada diga lo que hace sin conocer las dos convenciones.
 special_to_oncalendar() {
   case "$1" in
-    @yearly|@annually) echo "yearly" ;;
-    @monthly) echo "monthly" ;;
-    @weekly) echo "weekly" ;;
-    @daily|@midnight) echo "daily" ;;
-    @hourly) echo "hourly" ;;
+    @yearly|@annually) echo "*-01-01 00:00:00" ;;   # 0 0 1 1 *
+    @monthly) echo "*-*-01 00:00:00" ;;             # 0 0 1 * *
+    @weekly) echo "Sun *-*-* 00:00:00" ;;           # 0 0 * * 0 (domingo, no lunes)
+    @daily|@midnight) echo "*-*-* 00:00:00" ;;      # 0 0 * * *
+    @hourly) echo "*-*-* *:00:00" ;;                # 0 * * * *
     *) die "atajo no migrable: $1" ;;
   esac
 }
