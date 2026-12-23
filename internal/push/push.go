@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"math/rand"
 	"net/http"
@@ -247,7 +248,7 @@ func (s *Sender) sendTo(ctx context.Context, sub subscription, a Alert) {
 				backoff *= 2
 				continue
 			}
-			log.Printf("push: envío a sub %s falló %d veces: %v", fp(sub.endpoint), intento, err)
+			log.Printf("push: envío a sub %s falló %d veces: %v", fp(sub.endpoint), intento, redactEndpoint(err, sub.endpoint))
 			return
 		}
 		status := resp.StatusCode
@@ -315,6 +316,15 @@ func parseRetryAfter(h string) time.Duration {
 }
 
 // fp — huella corta del endpoint para logs (el endpoint completo es secreto).
+// redactEndpoint — el *url.Error de net/http lleva el endpoint entero, que es
+// justo lo que fp() deja fuera del log (#393): se cambia por su huella.
+func redactEndpoint(err error, endpoint string) error {
+	if err == nil || endpoint == "" {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), endpoint, "sub:"+fp(endpoint)))
+}
+
 func fp(endpoint string) string {
 	sum := sha256.Sum256([]byte(endpoint))
 	return hex.EncodeToString(sum[:])[:12]
