@@ -28,11 +28,67 @@ const perfInterval = 60 * time.Second
 type PerfCollector struct {
 	mu   sync.RWMutex
 	perf model.Performance
+
+	// arc — convierte los contadores acumulados del ARC en la tasa del
+	// intervalo. Lleva estado (la lectura anterior) y por eso vive aquí, que
+	// es lo único que muestrea periódicamente: el handler HTTP no puede
+	// calcular un delta porque no sabe cuándo fue la petición anterior (#336).
+	arc muestreadorARC
 }
 
 // NewPerfCollector crea el colector de rendimiento.
 func NewPerfCollector() *PerfCollector {
 	return &PerfCollector{perf: model.Performance{Pools: []model.PoolPerf{}}}
+}
+
+// muestreadorARC — hit ratio del ARC como DELTA entre dos lecturas.
+//
+// MEDIDO en citadel-01 (5 semanas de uptime): el acumulado marcaba 97,77% y el
+// intervalo de 30 s, 97,24%. La diferencia entre los dos números NO es el
+// problema; el problema es que con 12.100 millones de aciertos ya
+// contabilizados, mover el porcentaje UN punto exige 128,3 millones de fallos
+// más: 28,8 días al ritmo de allí, y 19,1 horas aunque el ARC empezara a fallar
+// en el 100% de los accesos. Un indicador que no puede reaccionar a lo que mide
+// está contando el mes que tuviste, no el sistema que tienes. Por eso arcstat y
+// el resto de herramientas de ZFS lo dan como delta.
+//
+// No lleva mutex: solo lo toca collect(), que es secuencial dentro del bucle de
+// Run. El valor ya publicado se protege con c.mu como el resto de perf.
+type muestreadorARC struct {
+	hits, misses uint64
+	hay          bool
+	ultimo       float64
+	valido       bool
+}
+
+// aplicar sustituye el acumulado de st por la tasa del intervalo, cuando se
+// puede. Si no, lo deja como está y lo marca con HitSinceBoot.
+func (m *muestreadorARC) aplicar(st *model.ArcStats) {
+	if !m.hay {
+		m.hits, m.misses, m.hay = st.Hits, st.Misses, true
+		return
+	}
+	// Los contadores solo retroceden si se recargó el módulo: restar la
+	// muestra vieja desbordaría uint64 y daría un número inventado, así que se
+	// vuelve a empezar desde esta lectura.
+	if st.Hits < m.hits || st.Misses < m.misses {
+		m.hits, m.misses = st.Hits, st.Misses
+		m.valido = false
+		return
+	}
+	dh := st.Hits - m.hits
+	dm := st.Misses - m.misses
+	m.hits, m.misses = st.Hits, st.Misses
+	if dh+dm > 0 {
+		m.ultimo = float64(dh) * 100 / float64(dh+dm)
+		m.valido = true
+	}
+	// Con dh+dm == 0 nadie ha tocado el ARC en todo el intervalo: no hay tasa
+	// que calcular y se mantiene la última conocida. Poner 0% se leería como
+	// "el ARC no acierta nada", que es lo contrario de lo que pasa.
+	if m.valido {
+		st.HitPct, st.HitSinceBoot = m.ultimo, false
+	}
 }
 
 // Name implementa Collector.
@@ -68,7 +124,7 @@ func (c *PerfCollector) Performance() model.Performance {
 
 // collect — una pasada: ARC + iostat. Los fallos degradan (no matan el tick).
 func (c *PerfCollector) collect(ctx context.Context) {
-	arc := readARC(ctx)
+	arc := c.readARC(ctx)
 	pools := c.iostat(ctx)
 	c.mu.Lock()
 	c.perf = model.Performance{Arc: arc, Pools: pools}
@@ -107,11 +163,16 @@ func parseIostat(out string) []model.PoolPerf {
 
 // --- ARC ---
 
+// arcstatsPath — variable, no constante, para poder apuntarla a un árbol de
+// prueba (mismo motivo que sysClassHwmon en sensors.go).
+var arcstatsPath = "/proc/spl/kstat/zfs/arcstats"
+
 // readARC — tamaño y hit % del ARC: /proc primero, texto de (z)arc_summary
 // como respaldo. nil = sin fuente disponible en este sistema.
-func readARC(ctx context.Context) *model.ArcStats {
-	if b, err := os.ReadFile("/proc/spl/kstat/zfs/arcstats"); err == nil {
+func (c *PerfCollector) readARC(ctx context.Context) *model.ArcStats {
+	if b, err := os.ReadFile(arcstatsPath); err == nil {
 		if st, ok := parseArcstats(string(b)); ok {
+			c.arc.aplicar(st)
 			return st
 		}
 	}
@@ -154,11 +215,16 @@ func parseArcstats(content string) (*model.ArcStats, bool) {
 	if !seenSize || !seenHits || !seenMisses {
 		return nil, false
 	}
-	hitPct := 0.0
+	// El ratio NO se calcula aquí: hits y misses son acumulados desde que se
+	// cargó el módulo, y el cociente de dos contadores de meses no se puede
+	// mover (#336). Lo convierte en tasa muestreadorARC, que es quien recuerda
+	// la lectura anterior. El acumulado viaja aparte para el primer intervalo.
+	st := &model.ArcStats{SizeBytes: size, Hits: hits, Misses: misses}
 	if total := hits + misses; total > 0 {
-		hitPct = float64(hits) * 100 / float64(total)
+		st.HitPct = float64(hits) * 100 / float64(total)
+		st.HitSinceBoot = true
 	}
-	return &model.ArcStats{SizeBytes: size, HitPct: hitPct}, true
+	return st, true
 }
 
 // arcSizeRe / arcHitRe — campos del texto de arc_summary/zarcsummary:
@@ -185,6 +251,11 @@ func parseArcSummary(out string) (*model.ArcStats, bool) {
 	}
 	if hm != nil {
 		st.HitPct, _ = strconv.ParseFloat(hm[1], 64)
+		// arc_summary/zarcsummary dan el porcentaje ya calculado sobre los
+		// contadores acumulados y no publican los contadores: aquí no se puede
+		// restar nada, así que este camino es acumulado SIEMPRE y se dice
+		// (#336). Por eso readARC tampoco lo pasa por el muestreador.
+		st.HitSinceBoot = true
 	}
 	return st, true
 }

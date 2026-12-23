@@ -80,6 +80,7 @@ export interface VersionInfo {
   mem_avail_bytes?: number;
   arc_hit_pct?: number;
   arc_size_bytes?: number;
+  arc_hit_since_boot?: boolean;
 }
 
 // Estado de actualización (GET /api/update/status). El apply lo ejecuta el
@@ -292,7 +293,10 @@ export interface PoolHistoryEntry {
 // GET /api/performance
 export interface ArcStats {
   size_bytes: number;
+  /** Aciertos del último intervalo de muestreo (60 s), no la media desde el arranque. */
   hit_pct: number;
+  /** true mientras hit_pct siga siendo la media acumulada por no haber dos muestras. */
+  hit_since_boot?: boolean;
 }
 export interface PoolPerf {
   name: string;

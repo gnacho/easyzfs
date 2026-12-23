@@ -183,7 +183,11 @@ export default function Dashboard() {
             <DashCard className="dash-span6" title={t('perf_title')}>
               <div className="poolmeta" style={{ padding: 0, marginBottom: 10 }}>
                 <span>{t('perf_arc')}{' '}· {t('perf_arc_size')} <b>{fmtBytes(perf.data.arc.size_bytes)}</b></span>
-                <span>{t('perf_arc_hit')} <b>{fmtPct(perf.data.arc.hit_pct)}</b></span>
+                <span>{t('perf_arc_hit')} <b>{fmtPct(perf.data.arc.hit_pct)}</b>
+                  {perf.data.arc.hit_since_boot && (
+                    <abbr title={t('perf_arc_hit_boot')} style={{ textDecoration: 'none', opacity: 0.6 }}> *</abbr>
+                  )}
+                </span>
               </div>
               <div className="tblwrap">
                 <table className="data">

@@ -60,8 +60,17 @@ func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) {
 	if total, avail, ok := memInfo(); ok {
 		out["mem_total_bytes"], out["mem_avail_bytes"] = total, avail
 	}
-	if hit, size, ok := arcStats(); ok {
-		out["arc_hit_pct"], out["arc_size_bytes"] = hit, size
+	// ARC: se toma del colector de perf, que es quien muestrea y por tanto el
+	// único que puede dar la tasa del intervalo en vez del acumulado desde que
+	// se cargó el módulo. Antes se releía /proc aquí con su propio cálculo, y
+	// eran dos sitios decidiendo lo mismo (#336).
+	if s.perf != nil {
+		if arc := s.perf.Performance().Arc; arc != nil {
+			out["arc_hit_pct"], out["arc_size_bytes"] = arc.HitPct, arc.SizeBytes
+			if arc.HitSinceBoot {
+				out["arc_hit_since_boot"] = true
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -108,39 +117,6 @@ func memInfo() (total, avail uint64, ok bool) {
 		}
 	}
 	return total, avail, total > 0
-}
-
-// arcStats calcula el hit ratio del ARC de ZFS a partir de
-// /proc/spl/kstat/zfs/arcstats (hits/(hits+misses)). Devuelve también el
-// tamaño actual del ARC en bytes.
-func arcStats() (hitPct float64, sizeBytes uint64, ok bool) {
-	b, err := os.ReadFile("/proc/spl/kstat/zfs/arcstats")
-	if err != nil {
-		return 0, 0, false
-	}
-	var hits, misses, size uint64
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 3 {
-			continue
-		}
-		v, err := strconv.ParseUint(f[2], 10, 64)
-		if err != nil {
-			continue
-		}
-		switch f[0] {
-		case "hits":
-			hits = v
-		case "misses":
-			misses = v
-		case "size":
-			size = v
-		}
-	}
-	if hits+misses == 0 {
-		return 0, size, false
-	}
-	return float64(hits) / float64(hits+misses) * 100, size, true
 }
 
 // getSettings — GET /api/settings.
