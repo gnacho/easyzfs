@@ -25,7 +25,6 @@ import (
 	"log"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
 	"easyzfs/internal/executil"
@@ -154,7 +153,7 @@ func (m *Manager) watch(op *Op, cmd *exec.Cmd, stdout io.Reader) {
 	if errScan := <-scanDone; errScan != nil {
 		log.Printf("longops %s: lectura interrumpida (%v); se mata el proceso", op.ID, errScan)
 		m.appendLine(op, "easyzfs: salida ilegible ("+errScan.Error()+"); operación abortada")
-		_ = syscall.Kill(-op.PID, syscall.SIGKILL)
+		_ = executil.KillGroup(op.PID)
 	}
 	err := cmd.Wait()
 	ended := time.Now().UTC()
@@ -162,8 +161,8 @@ func (m *Manager) watch(op *Op, cmd *exec.Cmd, stdout io.Reader) {
 	op.Ended = &ended
 	switch {
 	case op.canceledReq:
-		// La cancelación mata con SIGKILL ("signal: killed"), no con un error
-		// de contexto: el estado lo decide la petición de cancelación.
+		// La cancelación mata con una señal ("signal: terminated"), no con un
+		// error de contexto: el estado lo decide la petición de cancelación.
 		op.Status = StatusCanceled
 	case err != nil:
 		op.Status = StatusError
@@ -271,11 +270,11 @@ func (m *Manager) Cancel(id string) error {
 	if cancel == nil {
 		return ErrNotRunning
 	}
-	// Matar el grupo de procesos completo (auditoría 7-Ago-2026):
-	// cancel() solo mata el líder (bash/sudo); con Setpgid=true en
-	// executil.NewCommand, Kill(-pgid) alcanza a todos los hijos del
-	// pipeline (zfs send, ssh, etc.). Ignoramos ESRCH (ya murió solo).
-	_ = syscall.Kill(-op.PID, syscall.SIGKILL)
+	// cancel() dispara el cmd.Cancel de executil, que termina el grupo de
+	// procesos entero (bash/sudo y todos los hijos del pipeline: zfs send,
+	// ssh...) con SIGTERM y escalado a SIGKILL (#419). Aquí no se mata nada
+	// más: un SIGKILL a sudo antes de que reenvíe el SIGTERM dejaría vivo al
+	// comando root.
 	cancel()
 	return nil
 }

@@ -17,7 +17,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"easyzfs/internal/model"
@@ -385,12 +384,13 @@ func (c *EventsCollector) follow(ctx context.Context) error {
 
 // matarGrupo mata el proceso y su grupo. executil.NewCommand pone Setpgid, así
 // que matar solo al líder dejaría vivos a los hijos que heredaron la tubería -
-// y mientras alguno la tenga abierta, Wait() no vuelve.
+// y mientras alguno la tenga abierta, Wait() no vuelve. KillGroup empieza por
+// SIGTERM porque un SIGKILL no alcanza al zpool root detrás de sudo (#419).
 func matarGrupo(cmd *exec.Cmd) {
 	if cmd.Process == nil {
 		return
 	}
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+	if err := executil.KillGroup(cmd.Process.Pid); err != nil {
 		_ = cmd.Process.Kill() // sin grupo (o ya muerto): al menos el líder
 	}
 }
