@@ -502,7 +502,11 @@ func (s *Server) expandPool(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	if err := s.act.PoolExpand(r.Context(), actor(r), name, body.Vdev, base, true); err != nil {
+	// Ruta by-id estable si el disco la tiene, como crear/añadir/sustituir
+	// (#107): con el nombre del kernel el vdev ampliado quedaba con un
+	// miembro en una ruta que cambia tras reiniciar o mover de bahía (#470).
+	target, _, _ := s.resolveNewDev(base)
+	if err := s.act.PoolExpand(r.Context(), actor(r), name, body.Vdev, target, true); err != nil {
 		actionErr(w, err)
 		return
 	}
