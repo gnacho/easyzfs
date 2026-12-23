@@ -23,7 +23,7 @@ var catalogo = map[string]map[string]textos{
 		"disk_temp":     {"Disco caliente", "El disco {dev} está a {temp} °C (umbral {threshold} °C)."},
 		"smart_status":  {"Aviso SMART", "{dev}: {detail}."},
 		"vdev_errors":   {"Errores nuevos en un disco", "{dev} del pool {pool}: lectura +{read}, escritura +{write}, checksum +{cksum}."},
-		// Eventos ZFS en tiempo real (colector events, source "zed.<class>")
+		// Eventos ZFS en tiempo real (colector events, source "zed.<class>.<pool>[.<disk>]")
 		"zfs_io_error":       {"Errores de E/S", "{vdev}: errores de E/S en el pool {pool}."},
 		"zfs_checksum_error": {"Errores de checksum", "{vdev}: errores de checksum en el pool {pool}."},
 		"zfs_data_error":     {"Errores de datos", "{vdev}: errores de datos en el pool {pool}."},
@@ -43,7 +43,7 @@ var catalogo = map[string]map[string]textos{
 		"disk_temp":     {"Hot disk", "Disk {dev} is at {temp} °C (threshold {threshold} °C)."},
 		"smart_status":  {"SMART warning", "{dev}: {detail}."},
 		"vdev_errors":   {"New disk errors", "{dev} on pool {pool}: read +{read}, write +{write}, checksum +{cksum}."},
-		// Real-time ZFS events (events collector, source "zed.<class>")
+		// Real-time ZFS events (events collector, source "zed.<class>.<pool>[.<disk>]")
 		"zfs_io_error":       {"I/O errors", "{vdev}: I/O errors on pool {pool}."},
 		"zfs_checksum_error": {"Checksum errors", "{vdev}: checksum errors on pool {pool}."},
 		"zfs_data_error":     {"Data errors", "{vdev}: data errors on pool {pool}."},
