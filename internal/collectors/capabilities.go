@@ -62,13 +62,44 @@ func capsFromVersion(maj, min, pat int, version string) model.Capabilities {
 	}
 }
 
-// CapabilitiesFromOutput — pura, testeable: de la salida de 'zfs version'.
+// CapabilitiesFromOutput — pura, testeable: de la salida de 'zfs version'
+// ('zfs-X.Y.Z-…' del userland y 'zfs-kmod-X.Y.Z-…' del módulo cargado).
+//
+// Lo que ejecuta el kernel (expansión de RAID-Z, rewrite, scrub por rango)
+// exige las DOS versiones: con las herramientas actualizadas y el módulo
+// viejo aún cargado (sin reiniciar), la UI ofrecía operaciones que el módulo
+// rechaza (#468). Lo que es solo del userland (JSON, scrub -a, nombres zarc)
+// sigue la versión de las herramientas, que es también la que se muestra.
+// Sin línea kmod (módulo no cargado, salida de 'zpool --version' recortada)
+// se usa el userland para todo, como antes.
 func CapabilitiesFromOutput(out string) model.Capabilities {
-	if maj, min, pat, ok := parseVersion(out); ok {
-		ver := mjoin(maj, min, pat)
-		return capsFromVersion(maj, min, pat, ver)
+	user, kmod := "", ""
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "zfs-kmod-"):
+			if kmod == "" {
+				kmod = line
+			}
+		case user == "" && versionRe.MatchString(line):
+			user = line
+		}
 	}
-	return model.Capabilities{Version: "desconocida"}
+	if user == "" {
+		user = kmod
+	}
+	maj, min, pat, ok := parseVersion(user)
+	if !ok {
+		return model.Capabilities{Version: "desconocida"}
+	}
+	caps := capsFromVersion(maj, min, pat, mjoin(maj, min, pat))
+	if km, kn, kp, ok := parseVersion(kmod); ok {
+		k := capsFromVersion(km, kn, kp, "")
+		caps.RaidzExpansion = caps.RaidzExpansion && k.RaidzExpansion
+		caps.Rewrite = caps.Rewrite && k.Rewrite
+		caps.ScrubRange = caps.ScrubRange && k.ScrubRange
+	}
+	return caps
 }
 
 // mjoin formatea "2.3.4".

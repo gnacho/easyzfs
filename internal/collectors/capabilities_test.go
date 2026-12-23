@@ -40,6 +40,18 @@ func TestCapabilitiesFromOutput(t *testing.T) {
 				ScrubRange: true, ZarcNames: true, JSONOutput: true, Version: "2.4.0"},
 		},
 		{
+			// Herramientas actualizadas sin reiniciar (#468): el módulo
+			// cargado sigue en 2.2 y no sabe expandir RAID-Z ni rewrite.
+			name: "userland 2.4 con módulo 2.2: solo lo que no depende del kernel",
+			out:  "zfs-2.4.0-1\nzfs-kmod-2.2.7-pve1",
+			want: model.Capabilities{ScrubAll: true, ZarcNames: true, JSONOutput: true, Version: "2.4.0"},
+		},
+		{
+			name: "zpool --version sin línea kmod (módulo no cargado): solo userland",
+			out:  "zfs-2.3.4-1",
+			want: model.Capabilities{Rewrite: true, RaidzExpansion: true, JSONOutput: true, Version: "2.3.4"},
+		},
+		{
 			name: "salida sin versión reconocible",
 			out:  "no zfs here",
 			want: model.Capabilities{Version: "desconocida"},
