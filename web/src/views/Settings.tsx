@@ -6,7 +6,7 @@
 //   Acerca de: ancho completo (4 tiles + fila PWA/check-updates admin + sistema)
 // "Comprobar actualizaciones": botón manual (admin) + check pasivo semanal
 // (ver ui/releasecheck.ts); el ribbon superior lo muestra App.tsx.
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { getProvider } from '../data';
 import { errorMessage, useApp } from '../ui/store';
 import { fmtBytes, timeAgo } from '../ui/format';
@@ -489,20 +489,33 @@ function PushPrefs() {
   const [quiet, setQuiet] = useState<{ enabled: boolean; start: number; end: number } | null>(null);
   const [err, setErr] = useState('');
 
-  useEffect(() => {
-    let alive = true;
+  const alive = useRef(true);
+  const loadPrefs = useCallback(() => {
     getProvider().getPushPreferences()
-      .then((r) => alive && setPrefs(r.preferences)).catch(() => {});
-    getProvider().getPushQuietHours()
-      .then((q) => alive && setQuiet({ enabled: q.enabled, start: q.start ?? 22, end: q.end ?? 8 }))
-      .catch(() => {});
-    return () => { alive = false; };
+      .then((r) => alive.current && setPrefs(r.preferences)).catch(() => {});
   }, []);
+  const loadQuiet = useCallback(() => {
+    getProvider().getPushQuietHours()
+      .then((q) => alive.current && setQuiet({ enabled: q.enabled, start: q.start ?? 22, end: q.end ?? 8 }))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    alive.current = true;
+    loadPrefs();
+    loadQuiet();
+    return () => { alive.current = false; };
+  }, [loadPrefs, loadQuiet]);
+
+  // Los cambios se pintan antes de guardarse. Si el servidor los rechaza se
+  // relee lo que tiene de verdad: antes el interruptor seguía mostrando el
+  // valor rechazado y el usuario creía silenciado un aviso que no lo estaba
+  // (#495).
+  const failPrefs = (e: unknown) => { setErr(errorMessage(e, t)); loadPrefs(); };
 
   const toggleTipo = (tipo: PushAlertTipo, enabled: boolean) => {
     setPrefs((cur) => cur?.map((p) => (p.tipo === tipo ? { ...p, enabled } : p)) ?? cur);
     setErr('');
-    getProvider().putPushPreference(tipo, enabled).catch((e) => setErr(errorMessage(e, t)));
+    getProvider().putPushPreference(tipo, enabled).catch(failPrefs);
   };
 
   // Aplica un preset: un PUT por cada tipo que cambie (optimista).
@@ -518,7 +531,7 @@ function PushPrefs() {
     setPrefs(next);
     next.forEach((p, i) => {
       if (p.enabled !== prefs[i].enabled) {
-        getProvider().putPushPreference(p.tipo, p.enabled).catch((e) => setErr(errorMessage(e, t)));
+        getProvider().putPushPreference(p.tipo, p.enabled).catch(failPrefs);
       }
     });
   };
@@ -530,7 +543,7 @@ function PushPrefs() {
       setErr(t('s_quiet_err')); // el servidor también lo valida (400 invalid_hours)
       return;
     }
-    getProvider().putPushQuietHours(next).catch((e) => setErr(errorMessage(e, t)));
+    getProvider().putPushQuietHours(next).catch((e) => { setErr(errorMessage(e, t)); loadQuiet(); });
   };
 
   if (!prefs && !quiet) return null;
