@@ -59,9 +59,10 @@ func TestRutasDelCatalogoCoincidenConInstall(t *testing.T) {
 	}
 	// Las variables locales (las de un $(...) o un local dentro de una función)
 	// no se resuelven y quedan en blanco: install.sh instala cosas que este
-	// catálogo no lleva empotradas a propósito, como el script del timer
-	// semanal, y no es asunto de este test. Lo que sí se exige es que las rutas
-	// de los helpers del catálogo se puedan resolver (abajo).
+	// catálogo no lleva empotradas a propósito, como easyzfs.sudoers, y no es
+	// asunto de este test. Lo que sí se exige es que las rutas de los helpers
+	// del catálogo se puedan resolver (abajo), que es justo lo que hizo subir
+	// la del auto-update semanal a una global (#316).
 	expandir := func(s string) string {
 		s = strings.Trim(s, `"`)
 		if v, ok := strings.CutPrefix(s, "$"); ok {

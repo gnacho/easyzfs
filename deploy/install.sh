@@ -35,6 +35,10 @@ set -euo pipefail
 readonly APP="easyzfs"
 readonly SCRIPT_VERSION="1.0.0"
 readonly INSTALL_BIN="/usr/local/bin/easyzfs"
+# Ruta del script del auto-update semanal. Es global y no local de la
+# función porque el binario lo lleva empotrado (#316) y el test que compara
+# el catálogo con el instalador necesita poder resolverla.
+readonly WEEKLY_SCRIPT="/opt/easyzfs/easyzfs-update-weekly.sh"
 readonly SYSD_HELPER="/usr/local/libexec/easyzfs-sysd"
 readonly HOSTNS_HELPER="/usr/local/libexec/easyzfs-hostns"
 readonly UNIT_PATH="/etc/systemd/system/easyzfs.service"
@@ -1301,15 +1305,14 @@ EOF
     # estables una vez por semana y aplica automáticamente con checksums.
     local upd_weekly_svc="/etc/systemd/system/easyzfs-update-weekly.service"
     local upd_weekly_timer="/etc/systemd/system/easyzfs-update-weekly.timer"
-    local upd_script="/opt/easyzfs/easyzfs-update-weekly.sh"
     if [ "$want_weekly" = "0" ]; then
       info "Auto-update semanal desactivado (${weekly_reason})."
       run "${SUDO[@]}" systemctl disable --now easyzfs-update-weekly.timer 2>/dev/null || true
-      run "${SUDO[@]}" rm -f "$upd_weekly_timer" "$upd_weekly_svc" "$upd_script" /opt/easyzfs/.release-id
+      run "${SUDO[@]}" rm -f "$upd_weekly_timer" "$upd_weekly_svc" "$WEEKLY_SCRIPT" /opt/easyzfs/.release-id
       run "${SUDO[@]}" systemctl daemon-reload || true
     else
       "${SUDO[@]}" mkdir -p /opt/easyzfs
-      install_deploy_file easyzfs-update-weekly.sh "$upd_script" 0755
+      install_deploy_file easyzfs-update-weekly.sh "$WEEKLY_SCRIPT" 0755
       # Marcador de la release instalada: solo si se conoce. Sin él, la primera
       # comprobación semanal instala la última estable y lo escribe.
       if [ -n "$INSTALLED_RELEASE" ]; then
@@ -1325,7 +1328,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/opt/easyzfs/easyzfs-update-weekly.sh
+ExecStart=/opt/easyzfs/easyzfs-update-weekly.sh ${upd_dir} ${INSTALL_BIN}
 User=root
 StandardOutput=journal
 StandardError=journal
