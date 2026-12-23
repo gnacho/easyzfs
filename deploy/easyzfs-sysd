@@ -45,6 +45,15 @@ norm_file() {
 
 # --- validaciones ---
 
+# no_ctrl — rechaza caracteres de control (#380). Los validadores de abajo usan
+# 'echo | grep -qE ^…$', y grep va línea a línea: con un salto de línea bastaba
+# con que UNA línea casara para aprobar el valor entero.
+no_ctrl() {
+  case "$1" in
+    *[[:cntrl:]]*) die "$2: caracteres de control no permitidos" ;;
+  esac
+}
+
 valid_cron_file() {
   local f="$1"
   if [ "$f" = "$CRONTAB" ]; then return 0; fi
@@ -66,6 +75,7 @@ valid_cron_file() {
 # schedule cron: 5 campos ([0-9*,/\-] + letras cortas tipo JAN,MON) o @atajo.
 valid_cron_schedule() {
   local s="$1"
+  no_ctrl "$s" "schedule"
   case "$s" in
     @yearly|@annually|@monthly|@weekly|@daily|@midnight|@hourly) return 0 ;;
   esac
@@ -96,10 +106,12 @@ valid_line_no() {
 
 # valid_unit: nombre de unidad sin rutas.
 valid_unit() {
+  no_ctrl "$1" "unidad"
   echo "$1" | grep -qE '^[A-Za-z0-9_.@:-]+\.timer$' || die "unidad no válida: $1"
 }
 
 valid_name() {
+  no_ctrl "$1" "nombre"
   echo "$1" | grep -qE '^[a-z0-9][a-z0-9-]*$' || die "nombre no válido (a-z 0-9 -): $1"
 }
 
@@ -303,6 +315,7 @@ cmd_cron_set() { # cron-set <fichero> <línea> <schedule>
 cmd_timer_set() { # timer-set <unidad.timer> <OnCalendar>
   local unit="$1" cal="$2"
   valid_unit "$unit"
+  no_ctrl "$cal" "OnCalendar"
   systemd-analyze calendar "$cal" >/dev/null 2>&1 || die "OnCalendar inválido: '$cal'"
   mkdir -p "$SYSTEMD_DIR/${unit}.d"
   atomic_write "$SYSTEMD_DIR/${unit}.d/10-easyzfs-schedule.conf" <<EOF
