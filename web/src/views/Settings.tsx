@@ -140,6 +140,15 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
       try {
         setRbVersion((await getProvider().getUpdateStatus()).rollbackVersion);
       } catch { /* sin updater (sin DATA_DIR) o sin permiso: nada que ofrecer */ }
+      // El plan trae también los avisos de despliegue (helpers root que no son
+      // los de esta versión, #290). Se piden al montar y no solo al pulsar
+      // "comprobar actualizaciones": el caso que importa es justo el host que
+      // ya está al día, donde nadie vuelve a pulsar nunca. Es local y no sale
+      // a la red. Solo lo pide esta instancia de la fila (la del rollback)
+      // para no duplicar la petición.
+      try {
+        setPlan(await getProvider().getUpdatePlan());
+      } catch { /* sin updater o sin permiso: nada que avisar */ }
     })();
   }, [showRollback]);
   const rbv = showRollback ? (status?.rollbackVersion ?? rbVersion) : undefined;
@@ -175,6 +184,12 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
     }
   };
 
+  // Lo que se pinta del plan: todo si hay versión nueva, y si no, solo lo que
+  // no está en orden.
+  const mostrados = state === 'available'
+    ? (plan?.checks ?? [])
+    : (plan?.checks ?? []).filter((c) => c.status !== 'pass');
+
   return (
     <div className="upd-widget">
       <div className="upd-line">
@@ -200,9 +215,14 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
           </button>
         </span>
       </div>
-      {plan?.checks && plan.checks.length > 0 && state === 'available' && (
+      {/* Con versión nueva se enseña el plan entero (es la antesala de
+          actualizar); el resto del tiempo, solo lo que chirría. Un host al día
+          con un helper root de hace meses tiene algo que contar, y antes esto
+          se escondía detrás de un `state === 'available'` que no llegaba
+          nunca. */}
+      {mostrados.length > 0 && state !== 'checking' && (
         <div style={{ marginTop: 6 }}>
-          {plan.checks.map((c) => (
+          {mostrados.map((c) => (
             <div key={c.id} className="d" style={{ fontSize: 12, opacity: c.status === 'pass' ? .7 : 1, color: c.status === 'fail' ? 'var(--err)' : c.status === 'warn' ? 'var(--warn)' : 'inherit' }}>
               {c.status === 'fail' ? <IconError size={12} /> : c.status === 'warn' ? <IconWarn size={12} /> : <IconCheck size={12} />}{' '}{c.summary}
             </div>
