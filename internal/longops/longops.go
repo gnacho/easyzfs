@@ -119,6 +119,7 @@ func (m *Manager) start(elevate bool, typ, target, name string, args []string) (
 		Started: time.Now().UTC(), Status: StatusRunning,
 		Lines: []string{}, cancel: cancel,
 	}
+	m.purgeLocked()
 	m.ops = append([]*Op{op}, m.ops...)
 	m.mu.Unlock()
 	m.publish(op)
@@ -202,15 +203,7 @@ func (m *Manager) publish(op *Op) {
 func (m *Manager) List() []Op {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cutoff := time.Now().Add(-doneTTL)
-	keep := m.ops[:0]
-	for _, op := range m.ops {
-		if op.Ended != nil && op.Ended.Before(cutoff) {
-			continue
-		}
-		keep = append(keep, op)
-	}
-	m.ops = keep
+	m.purgeLocked()
 	out := make([]Op, 0, len(m.ops))
 	for _, op := range m.ops {
 		cp := *op
@@ -219,6 +212,23 @@ func (m *Manager) List() []Op {
 		out = append(out, cp)
 	}
 	return out
+}
+
+// purgeLocked quita las ops terminadas hace más de doneTTL. Se llama al listar
+// y al lanzar: si solo purgase List(), que solo pide la UI, un host
+// desatendido con replicación programada acumularía ops sin fin. Requiere mu.
+func (m *Manager) purgeLocked() {
+	cutoff := time.Now().Add(-doneTTL)
+	keep := m.ops[:0]
+	for _, op := range m.ops {
+		if op.Ended != nil && op.Ended.Before(cutoff) {
+			continue
+		}
+		keep = append(keep, op)
+	}
+	// Sin referencias colgando en la cola del array reutilizado.
+	clear(m.ops[len(keep):])
+	m.ops = keep
 }
 
 // Get devuelve una copia de la op por id (para seguir su ciclo de vida desde
