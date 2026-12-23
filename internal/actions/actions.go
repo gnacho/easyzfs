@@ -394,6 +394,12 @@ func (s *Service) SysTaskSetSchedule(ctx context.Context, actor string, task mod
 		if !strings.HasSuffix(task.Name, ".timer") {
 			return ErrInvalidName
 		}
+		// El helper valida la sintaxis con systemd-analyze, pero el vacío
+		// merece un error de la app: significa que el formulario se envió
+		// sin horario, no que el usuario escribiera un OnCalendar raro.
+		if strings.TrimSpace(schedule) == "" {
+			return ErrInvalidInput
+		}
 		if _, err := executil.Run(ctx, 30*time.Second, sysdHelper, "timer-set", task.Name, schedule); err != nil {
 			return fmt.Errorf("cambiar timer: %w", err)
 		}

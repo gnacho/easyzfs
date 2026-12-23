@@ -92,25 +92,82 @@ func (c *SchedSysCollector) collectOnce(ctx context.Context) {
 		}
 	}
 	// OnCalendar solo de las tareas ZFS (pocas): 'systemctl show' por unidad.
-	for i := range out {
-		if out[i].Source == "systemd" && out[i].Schedule == "" {
-			out[i].Schedule = timerOnCalendar(ctx, out[i].Name)
-		}
-	}
+	fillCalendars(out, func(unit string) string { return timerOnCalendar(ctx, unit) })
 	c.mu.Lock()
 	c.timers = out
 	c.systemd = SystemdAvailable()
 	c.mu.Unlock()
 }
 
-// timerOnCalendar — OnCalendar actual de un timer ('systemctl show -p OnCalendar').
+// fillCalendars — completa el OnCalendar de los timers de systemd y decide
+// cuáles se pueden editar. Recibe el lector como parámetro para poder probar
+// la regla sin systemd delante.
+//
+// Sin spec de calendario el timer es monotónico (OnUnitActiveSec, OnBootSec) y
+// el editor solo sabe escribir OnCalendar: añadir uno NO sustituye al
+// disparador monotónico, suma un segundo y la unidad dispararía por los dos.
+// Esos se muestran, pero no se ofrece editarlos.
+func fillCalendars(timers []model.SysTimer, calendar func(unit string) string) {
+	for i := range timers {
+		if timers[i].Source != "systemd" {
+			continue
+		}
+		if timers[i].Schedule == "" {
+			timers[i].Schedule = calendar(timers[i].Name)
+		}
+		if timers[i].Schedule == "" {
+			timers[i].Editable = false
+		}
+	}
+}
+
+// timerCalendarArgs — invocación que lee el calendario de un timer. Va aparte
+// para fijarla en un test: 'systemctl show' de una propiedad que no existe
+// responde cadena vacía con estado 0, así que equivocar el nombre no se nota.
+func timerCalendarArgs(unit string) []string {
+	return []string{"show", "-p", "TimersCalendar", "--value", unit}
+}
+
+// timerOnCalendar — OnCalendar actual de un timer.
+//
+// La propiedad es TimersCalendar, NO OnCalendar: "OnCalendar" es el nombre de
+// la directiva del fichero de unidad y 'systemctl show -p OnCalendar' responde
+// cadena vacía con estado 0, así que el fallo es mudo (medido en systemd 257 y
+// 262; nunca ha funcionado en ninguna versión). Forma real:
+//
+//	{ OnCalendar=Mon *-*-* 00:00:00 ; next_elapse=Mon 2026-12-28 00:00:00 CET }
+//
+// El spec lleva espacios dentro, el separador es " ; next_elapse=" y una
+// unidad con varias directivas OnCalendar imprime una línea por entrada.
+// Vacío = timer monotónico (OnUnitActiveSec/OnBootSec) o sin disparador de
+// calendario; eso lo decide TimersMonotonic, que esta app no sabe editar.
 func timerOnCalendar(ctx context.Context, unit string) string {
-	out, err := executil.RunDirect(ctx, 5*time.Second,
-		"systemctl", "show", "-p", "OnCalendar", "--value", unit)
+	out, err := executil.RunDirect(ctx, 5*time.Second, "systemctl", timerCalendarArgs(unit)...)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return parseTimersCalendar(string(out))
+}
+
+// parseTimersCalendar — specs OnCalendar de la propiedad TimersCalendar, en
+// una cadena separada por comas si hay varios (igual que acepta el editor).
+func parseTimersCalendar(out string) string {
+	specs := []string{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		_, rest, ok := strings.Cut(line, "OnCalendar=")
+		if !ok {
+			continue
+		}
+		// Hasta el " ; next_elapse=…" o, si no estuviera, hasta el cierre.
+		if i := strings.Index(rest, " ; "); i >= 0 {
+			rest = rest[:i]
+		}
+		if spec := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "}")); spec != "" {
+			specs = append(specs, spec)
+		}
+	}
+	return strings.Join(specs, ", ")
 }
 
 // zfsTaskRe — una tarea del sistema "es ZFS" si su unidad, comando u origen
