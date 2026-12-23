@@ -99,7 +99,15 @@ export default function Dashboard() {
 
   return (
     <div className="view">
-      {!o && <Spinner label={t('loading')} />}
+      {/* Sin datos y con error: el SSE solo trae "overview" cuando cambia un
+          pool, así que sin esto el spinner no se iba nunca (#440). */}
+      {!o && !ov.error && <Spinner label={t('loading')} />}
+      {!o && !!ov.error && (
+        <div className="card pad" role="alert">
+          <p className="form-err" style={{ marginBottom: 10 }}>{errorMessage(ov.error, t)}</p>
+          <button className="btn sm" onClick={() => ov.reload()} disabled={ov.loading}>{t('retry')}</button>
+        </div>
+      )}
       {o && (<>
         <div className="card dash-kpis">
           <div className="dash-kpi">
