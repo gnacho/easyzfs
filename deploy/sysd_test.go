@@ -192,3 +192,45 @@ func TestCronSetRechazaAsignacionDeEntorno(t *testing.T) {
 		t.Fatalf("aceptó reescribir PATH=:\n%s", out)
 	}
 }
+
+// El modo del fichero editado no lo decide este helper. Fijaba 0644 en todo lo
+// que escribía, que es lo correcto para las unidades que crea de cero pero no
+// para un /etc/cron.d que alguien dejó a 0600 a propósito (#295).
+func TestCronSetConservaElModoDelFichero(t *testing.T) {
+	for nombre, modo := range map[string]os.FileMode{"0600": 0o600, "0640": 0o640, "0644": 0o644} {
+		t.Run(nombre, func(t *testing.T) {
+			raiz := sysdFixture(t, "modo", cronD)
+			f := filepath.Join(raiz, "etc/cron.d", "modo")
+			if err := os.Chmod(f, modo); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := sysd(t, raiz, "cron-set", "/etc/cron.d/modo", "2", "0 5 15 * *"); err != nil {
+				t.Fatalf("cron-set: %v\n%s", err, out)
+			}
+			st, err := os.Stat(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := st.Mode().Perm(); got != modo {
+				t.Errorf("modo %04o tras editar, quería %04o", got, modo)
+			}
+		})
+	}
+}
+
+// Una unidad nueva no tiene modo que conservar: 0644, como cualquier unit.
+func TestCronToTimerCreaLaUnidadA0644(t *testing.T) {
+	raiz := sysdFixture(t, "nueva", "0 3 1 * * root /usr/sbin/zpool scrub tank\n")
+	if out, err := sysd(t, raiz, "cron-to-timer", "/etc/cron.d/nueva", "1", "nueva"); err != nil {
+		t.Fatalf("cron-to-timer: %v\n%s", err, out)
+	}
+	for _, u := range []string{"easyzfs-nueva.timer", "easyzfs-nueva.service"} {
+		st, err := os.Stat(filepath.Join(raiz, "etc/systemd/system", u))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode().Perm(); got != 0o644 {
+			t.Errorf("%s con modo %04o, quería 0644", u, got)
+		}
+	}
+}
