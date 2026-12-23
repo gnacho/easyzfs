@@ -33,6 +33,7 @@ var (
 	procMountinfo = "/proc/self/mountinfo"
 	procSwaps     = "/proc/swaps"
 	sysClassBlock = "/sys/class/block"
+	sysFsBtrfs    = "/sys/fs/btrfs"
 )
 
 // maxSlaveDepth — tope de la bajada por slaves/. Una pila real (LUKS sobre LVM
@@ -64,6 +65,23 @@ func mountedDiskSet() (map[string]bool, error) {
 			out[d] = true
 		}
 	}
+	// Btrfs (#391) no pone su dispositivo en el major:minor sino uno anónimo
+	// (0:NN), así que por ahí no se ve el disco. Sí sale en la fuente del
+	// montaje, y para los miembros de un btrfs multidispositivo, que no salen
+	// en ningún sitio de mountinfo, está /sys/fs/btrfs/<uuid>/devices (existe
+	// solo mientras el sistema de ficheros está montado).
+	for _, src := range mountinfoSources(string(mi)) {
+		for _, d := range disksBehind(idx.resolveDevPath(src), 0) {
+			out[d] = true
+		}
+	}
+	if members, err := filepath.Glob(filepath.Join(sysFsBtrfs, "*", "devices", "*")); err == nil {
+		for _, m := range members {
+			for _, d := range disksBehind(idx.resolve(filepath.Base(m)), 0) {
+				out[d] = true
+			}
+		}
+	}
 	// El swap no está montado, así que no sale en mountinfo. Un fichero de
 	// swap sí: vive en un sistema de ficheros que ya está en la lista.
 	if b, err := os.ReadFile(procSwaps); err == nil {
@@ -93,6 +111,19 @@ func (i blockDevIndex) resolve(name string) string {
 		return name
 	}
 	return i.byDMName[name]
+}
+
+// resolveDevPath — como resolve, para una ruta /dev/... de mountinfo. Si el
+// nombre no es un nodo conocido (p. ej. /dev/disk/by-id/...), se sigue el
+// enlace.
+func (i blockDevIndex) resolveDevPath(p string) string {
+	if n := i.resolve(filepath.Base(p)); n != "" {
+		return n
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return i.resolve(filepath.Base(real))
+	}
+	return ""
 }
 
 func blockIndex() (blockDevIndex, error) {
@@ -162,6 +193,23 @@ func mountinfoMajMin(content string) []string {
 			continue
 		}
 		out = append(out, f[2])
+	}
+	return out
+}
+
+// mountinfoSources — fuentes de montaje que son rutas de /dev. Van detrás del
+// separador ' - ': tipo de sistema de ficheros y luego la fuente.
+func mountinfoSources(content string) []string {
+	var out []string
+	for _, line := range strings.Split(content, "\n") {
+		_, rest, ok := strings.Cut(line, " - ")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(rest)
+		if len(f) >= 2 && strings.HasPrefix(f[1], "/dev/") {
+			out = append(out, f[1])
+		}
 	}
 	return out
 }
