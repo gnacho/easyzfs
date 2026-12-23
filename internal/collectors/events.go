@@ -24,10 +24,7 @@ import (
 	"easyzfs/internal/executil"
 )
 
-// Ritmo de reconexión. Son variables, y no constantes, solo para que los tests
-// puedan bajarlas a milisegundos: un test que compruebe el ritmo real tardaría
-// minutos. Nadie las toca en producción.
-var (
+const (
 	eventsMinBackoff = 5 * time.Second
 	eventsMaxBackoff = 2 * time.Minute
 	// Si el proceso muere antes de este tiempo de vida se considera fallo de
@@ -36,6 +33,59 @@ var (
 	// Fallos de arranque seguidos tras los que se pasa al ritmo más lento.
 	eventsBadStarts = 2
 )
+
+// ritmo — la máquina de estados de la reconexión, aparte del bucle y sin
+// relojes: decide cuánto se espera hasta el siguiente intento a partir de lo
+// que vivió el anterior. Va separada para poder comprobarla sin lanzar
+// procesos ni medir tiempos de pared, que es lo que hacía falso un test
+// (y además metía una carrera de datos sobre variables globales).
+type ritmo struct {
+	min, max  time.Duration
+	minAlive  time.Duration
+	badStarts int
+	espera    time.Duration
+	avisado   bool
+}
+
+// Dos velocidades y nada entre medias: 'min' mientras el fallo pueda ser un
+// corte puntual, 'max' en cuanto se repite.
+
+func nuevoRitmo(minB, maxB, minAlive time.Duration) *ritmo {
+	return &ritmo{min: minB, max: maxB, minAlive: minAlive, espera: minB}
+}
+
+// tras registra un intento que estuvo vivo 'vivio' y devuelve cuánto esperar
+// y si toca avisar en el journal (solo la primera vez que se da por no
+// disponible, para no repetir la misma línea cada dos minutos).
+func (r *ritmo) tras(vivio time.Duration) (time.Duration, bool) {
+	if vivio < r.minAlive {
+		r.badStarts++
+	} else {
+		// Ha estado vivo de verdad: lo anterior fue un corte puntual, así que
+		// el ritmo vuelve a empezar. Sin esto el backoff solo subía, y un
+		// proceso que llevaba meses en pie heredaba la espera de la última
+		// reconexión.
+		r.badStarts = 0
+		r.avisado = false
+		r.espera = r.min
+		return r.espera, false
+	}
+	if r.badStarts >= eventsBadStarts {
+		// No se abandona: se pasa al ritmo más lento y se sigue intentando.
+		r.espera = r.max
+		if !r.avisado {
+			r.avisado = true
+			return r.espera, true
+		}
+		return r.espera, false
+	}
+	// Un fallo aislado espera lo mínimo: son solo dos velocidades. Aquí hubo
+	// un backoff exponencial (min(2*espera, max)) que no servía de nada,
+	// porque con el ritmo reiniciándose en cada arranque sano y el salto al
+	// máximo al segundo fallo seguido, nunca podía dar más de un paso. Lo dijo
+	// un gate que no cazaba al quitarle la cota: la cota era inalcanzable.
+	return r.min, false
+}
 
 // kvRe — líneas 'clave = "valor"' o 'clave = 0x…' de los bloques de eventos.
 // El valor sin comillas admite varios tokens porque los arrays nvlist se
@@ -156,6 +206,10 @@ type EventsCollector struct {
 	// reconexión descarta el tramo del búfer ya procesado sin depender del
 	// reloj.
 	lastEID uint64
+	// ritmo — nil en producción (se construye con los valores por defecto).
+	// Los tests lo fijan ANTES de arrancar la goroutine para poder medir el
+	// comportamiento en milisegundos sin tocar nada global.
+	ritmo *ritmo
 }
 
 // NewEventsCollector crea el colector de eventos ZFS.
@@ -195,42 +249,27 @@ func (c *EventsCollector) Name() string { return "events" }
 // la pérdida permanente de las alertas por eventos de ZFS, sin más rastro que
 // una línea en el journal y sin nada que volviera a intentarlo.
 func (c *EventsCollector) Run(ctx context.Context) {
-	backoff := eventsMinBackoff
-	badStarts := 0
-	avisado := false
+	r := c.ritmo
+	if r == nil {
+		r = nuevoRitmo(eventsMinBackoff, eventsMaxBackoff, eventsMinAlive)
+	}
 	for {
 		started := time.Now()
 		err := c.follow(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(started) < eventsMinAlive {
-			badStarts++
-		} else {
-			// Ha estado vivo de verdad: lo anterior fue un corte puntual, así
-			// que el ritmo vuelve a empezar. Sin esto, el backoff solo subía y
-			// un proceso que llevaba meses en pie heredaba la espera de la
-			// última reconexión.
-			badStarts = 0
-			avisado = false
-			backoff = eventsMinBackoff
-		}
-		if badStarts >= eventsBadStarts {
-			backoff = eventsMaxBackoff
-			if !avisado {
-				log.Printf("events: 'zpool events' no responde (%v); se sigue intentando cada %s", err, backoff)
-				avisado = true
-			}
-		} else {
-			log.Printf("events: proceso terminado (%v); reconexión en %s", err, backoff)
+		espera, avisar := r.tras(time.Since(started))
+		switch {
+		case avisar:
+			log.Printf("events: 'zpool events' no responde (%v); se sigue intentando cada %s", err, espera)
+		case !r.avisado:
+			log.Printf("events: proceso terminado (%v); reconexión en %s", err, espera)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
-		}
-		if badStarts < eventsBadStarts {
-			backoff = min(2*backoff, eventsMaxBackoff)
+		case <-time.After(espera):
 		}
 	}
 }
