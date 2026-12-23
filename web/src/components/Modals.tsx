@@ -105,16 +105,21 @@ function SnapshotModal({ preset, onClose }: { preset?: string; onClose: () => vo
   const { t, refresh, notify } = useApp();
   const datasets = useLoad(() => getProvider().getDatasets());
   const pools = useLoad(() => getProvider().getPools());
-  const [target, setTarget] = useState(preset ?? '');
+  // La recursión va en el valor de la opción ('r:<pool>' frente a
+  // 'd:<dataset>'): zfs list incluye el dataset raíz del pool con el mismo
+  // nombre que el pool, y deducirla del nombre hacía recursivo cualquier
+  // snapshot de la raíz, también el elegido por defecto (#482).
+  const [sel, setSel] = useState(preset ? `d:${preset}` : '');
   const [name, setName] = useState(`manual-${todayStamp()}`);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    if (!target && datasets?.length) setTarget(datasets[0].name);
-  }, [datasets, target]);
+    if (!sel && datasets?.length) setSel(`d:${datasets[0].name}`);
+  }, [datasets, sel]);
 
-  const isPoolTarget = pools?.some((pl) => pl.name === target) ?? false;
+  const isPoolTarget = sel.startsWith('r:');
+  const target = sel.slice(2);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,9 +137,9 @@ function SnapshotModal({ preset, onClose }: { preset?: string; onClose: () => vo
         <h3>{t('nsn_title')}</h3>
         <p className="desc">{t('nsn_desc')}</p>
         <label htmlFor="sn-target">{t('nsn_dataset')}</label>
-        <select id="sn-target" value={target} onChange={(e) => setTarget(e.target.value)}>
-          {(datasets ?? []).map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
-          {(pools ?? []).map((pl) => <option key={pl.name} value={pl.name}>{pl.name} {t('nsn_recursive')}</option>)}
+        <select id="sn-target" value={sel} onChange={(e) => setSel(e.target.value)}>
+          {(datasets ?? []).map((d) => <option key={`d:${d.name}`} value={`d:${d.name}`}>{d.name}</option>)}
+          {(pools ?? []).map((pl) => <option key={`r:${pl.name}`} value={`r:${pl.name}`}>{pl.name} {t('nsn_recursive')}</option>)}
         </select>
         <label htmlFor="sn-name">{t('nsn_name')}</label>
         <input id="sn-name" value={name} onChange={(e) => setName(e.target.value)} required />

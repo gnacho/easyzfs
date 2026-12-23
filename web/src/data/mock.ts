@@ -121,6 +121,8 @@ export class MockProvider implements DataProvider {
   ];
 
   private datasets: Dataset[] = [
+    // zfs list incluye el dataset raíz de cada pool (#482)
+    { name: 'tank', type: 'fs', compression: 'lz4', used_bytes: Math.round(4.9 * TiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: 0, mountpoint: '/tank', encryption: 'off', keystatus: '-' },
     { name: 'tank/documentos', type: 'fs', compression: 'lz4', used_bytes: Math.round(1.2 * TiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: 0, mountpoint: '/tank/documentos', encryption: 'off', keystatus: '-' },
     { name: 'tank/fotos', type: 'fs', compression: 'lz4', used_bytes: Math.round(2.8 * TiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: Math.round(4 * TiB), mountpoint: '/tank/fotos', encryption: 'off', keystatus: '-' },
     { name: 'tank/backups', type: 'fs', compression: 'zstd', used_bytes: Math.round(0.9 * TiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: Math.round(1 * TiB), mountpoint: '/tank/backups', encryption: 'off', keystatus: '-' },
@@ -128,6 +130,7 @@ export class MockProvider implements DataProvider {
     { name: 'tank/secretos', type: 'fs', compression: 'zstd', used_bytes: Math.round(42 * GiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: 0, mountpoint: '/tank/secretos', encryption: 'aes-256-gcm', keystatus: 'available' },
     // Cifrado nativo bloqueado (sin clave: no montado; se abre con Desbloquear)
     { name: 'tank/boveda', type: 'fs', compression: 'zstd', used_bytes: Math.round(512 * GiB), avail_bytes: Math.round(2.3 * TiB), quota_bytes: 0, mountpoint: '—', encryption: 'aes-256-gcm', keystatus: 'unavailable' },
+    { name: 'ssd', type: 'fs', compression: 'lz4', used_bytes: Math.round(222 * GiB), avail_bytes: Math.round(640 * GiB), quota_bytes: 0, mountpoint: '/ssd', encryption: 'off', keystatus: '-' },
     { name: 'ssd/vm-docker', type: 'volume', compression: 'lz4', used_bytes: Math.round(180 * GiB), avail_bytes: Math.round(640 * GiB), quota_bytes: 0, mountpoint: '—', encryption: 'off', keystatus: '-' },
     { name: 'ssd/lxc-cache', type: 'fs', compression: 'lz4', used_bytes: Math.round(42 * GiB), avail_bytes: Math.round(640 * GiB), quota_bytes: 0, mountpoint: '/ssd/lxc-cache', encryption: 'off', keystatus: '-' },
   ];
