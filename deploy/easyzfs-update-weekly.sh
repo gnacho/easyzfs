@@ -108,6 +108,10 @@ if [ -e "${UPD_DIR}/.rollback-me" ]; then
   log "hay un rollback pendiente; esta semana no se actualiza"
   exit 0
 fi
+# Las rutas quedan dichas en el journal: son las de ESTE host (argumentos,
+# unidad o valores por defecto) y hasta ahora no había forma de saber con cuáles
+# había trabajado una actualización que salió mal.
+log "aplicando ${VER_NO_V} en ${UPD_DIR} sobre ${INSTALL_BIN} (vía ${APPLY})"
 mkdir -p "$UPD_DIR"
 install -m 0755 "$TMP_DIR/$APP" "${UPD_DIR}/easyzfs.new"
 # El directorio es del usuario del servicio: la copia se le deja a él para que

@@ -77,6 +77,7 @@ type entornoWeekly struct {
 	installBin string
 	applyLog   string
 	systemdLog string
+	loggerLog  string
 	salida     string
 	code       int
 }
@@ -101,6 +102,7 @@ func ejecutaWeekly(t *testing.T, o opcionesWeekly) entornoWeekly {
 		installBin: filepath.Join(dir, "bin-instalado", "easyzfs"),
 		applyLog:   filepath.Join(dir, "apply.log"),
 		systemdLog: filepath.Join(dir, "systemctl.log"),
+		loggerLog:  filepath.Join(dir, "logger.log"),
 	}
 	binDir := filepath.Join(dir, "stubs")
 	for _, d := range []string{e.prefix, e.updDir, binDir, filepath.Dir(e.installBin)} {
@@ -115,7 +117,7 @@ func ejecutaWeekly(t *testing.T, o opcionesWeekly) entornoWeekly {
 	stubs := map[string]string{
 		"curl":      curlRelease,
 		"systemctl": systemctlFalso,
-		"logger":    "#!/bin/sh\nexit 0\n",
+		"logger":    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"${LOGGER_LOG:?}\"\nexit 0\n",
 	}
 	for n, cuerpo := range stubs {
 		if err := os.WriteFile(filepath.Join(binDir, n), []byte(cuerpo), 0o755); err != nil {
@@ -156,6 +158,7 @@ func ejecutaWeekly(t *testing.T, o opcionesWeekly) entornoWeekly {
 		"CONTENIDO="+contenidoBinario,
 		"APPLY_LOG="+e.applyLog,
 		"SYSTEMCTL_LOG="+e.systemdLog,
+		"LOGGER_LOG="+e.loggerLog,
 		"UNIT_EXECSTART="+execStart,
 	)
 	if o.applyFalla {
@@ -315,22 +318,16 @@ func TestLasRutasDeLosArgumentosGananSobreLaUnidad(t *testing.T) {
 // que install.sh ha usado siempre.
 func TestSinArgumentosNiUnidadSeUsanLasRutasPorDefecto(t *testing.T) {
 	e := ejecutaWeekly(t, opcionesWeekly{conApply: true, sinSystemctl: true})
-	// Las rutas por defecto son del sistema y en un test no se puede escribir
-	// ahí, así que valen dos desenlaces y solo dos: o el apply recibió esas
-	// rutas (el test corre como root), o el script murió intentando usarlas y
-	// lo dice. Cualquier otra cosa significa que no las resolvió.
-	const porDefecto = "/var/lib/easyzfs/update /usr/local/bin/easyzfs"
-	llamada := strings.TrimSpace(e.leeLog(t, e.applyLog))
-	switch {
-	case llamada == porDefecto:
-		// Resueltas y usadas.
-	case llamada == "" && strings.Contains(e.salida, "/var/lib/easyzfs"):
-		// No pudo crear el directorio del sistema, pero el que intentó es el
-		// bueno: la resolución es lo que se mide aquí. (mkdir -p nombra el
-		// primer componente que no puede crear, así que el mensaje dice
-		// /var/lib/easyzfs y no .../update.)
-	default:
-		t.Errorf("no resolvió las rutas por defecto.\napply recibió: %q\nsalida:\n%s", llamada, e.salida)
+	// En un test no se puede escribir en las rutas del sistema, así que lo que
+	// se mide es lo que el script dice haber resuelto, no si llegó a usarlas.
+	// (Antes esto miraba el mensaje de error de mkdir, y el mensaje cambia de un
+	// sistema a otro: aquí nombra la ruta y en el runner del CI dice solo
+	// "mkdir: Permission denied".)
+	dicho := e.leeLog(t, e.loggerLog)
+	for _, quiero := range []string{"/var/lib/easyzfs/update", "/usr/local/bin/easyzfs"} {
+		if !strings.Contains(dicho, quiero) {
+			t.Errorf("no resolvió %s.\nregistrado: %s\nsalida:\n%s", quiero, dicho, e.salida)
+		}
 	}
 	// Y nunca le pasa rutas vacías, que es con lo que el apply aborta diciendo
 	// que le falta un argumento.
