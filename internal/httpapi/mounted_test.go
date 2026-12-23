@@ -95,11 +95,12 @@ func enlaza(t *testing.T, class, name, destino string) {
 // que las restaura.
 func apunta(t *testing.T, raiz string) func() {
 	t.Helper()
-	oc, om, os_ := sysClassBlock, procMountinfo, procSwaps
+	oc, om, os_, ob := sysClassBlock, procMountinfo, procSwaps, sysFsBtrfs
 	sysClassBlock = filepath.Join(raiz, "class", "block")
 	procMountinfo = filepath.Join(raiz, "mountinfo")
 	procSwaps = filepath.Join(raiz, "swaps")
-	return func() { sysClassBlock, procMountinfo, procSwaps = oc, om, os_ }
+	sysFsBtrfs = filepath.Join(raiz, "fs", "btrfs")
+	return func() { sysClassBlock, procMountinfo, procSwaps, sysFsBtrfs = oc, om, os_, ob }
 }
 
 func pon(t *testing.T, mountinfo, swaps string) {
@@ -274,5 +275,64 @@ func TestMountinfoMajMin(t *testing.T) {
 	got := mountinfoMajMin(mi)
 	if len(got) != 2 || got[0] != "252:0" || got[1] != "8:2" {
 		t.Errorf("%v, esperaba [252:0 8:2]", got)
+	}
+}
+
+// #391: btrfs pone un dispositivo anónimo (0:NN) en el major:minor. El disco
+// solo sale en la fuente del montaje. Caso: Proxmox instalado sobre btrfs, con
+// el ESP sin montar, así que sda no tiene ninguna otra marca.
+func TestMountedDiskSetBtrfsPorLaFuente(t *testing.T) {
+	sysfsFalso(t)
+	pon(t, "26 1 0:37 /@ / rw,relatime shared:1 - btrfs /dev/sda3 rw,subvol=/@\n"+
+		"27 26 0:37 /@home /home rw,relatime shared:2 - btrfs /dev/sda3 rw\n"+
+		"44 40 0:28 / /dev/shm rw,nosuid shared:3 - tmpfs tmpfs rw\n", cabeceraSwaps)
+	m, err := mountedDiskSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m["sda"] {
+		t.Errorf("%v: sda tiene la raíz en btrfs y sale libre", m)
+	}
+	if m["sdb"] || m["sdc"] {
+		t.Errorf("discos libres marcados en uso: %v", m)
+	}
+}
+
+// RAID1 de btrfs sobre sdb y sdc: mountinfo solo nombra uno de los dos. El
+// otro está en /sys/fs/btrfs/<uuid>/devices.
+func TestMountedDiskSetBtrfsMultidispositivo(t *testing.T) {
+	raiz := sysfsFalso(t)
+	devs := filepath.Join(raiz, "fs", "btrfs", "0b7c1a2e-uuid", "devices")
+	if err := os.MkdirAll(devs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"sdb", "sdc"} {
+		if err := os.Symlink(filepath.Join(raiz, "devices", "block", d), filepath.Join(devs, d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pon(t, "30 1 0:40 / /datos rw,relatime shared:9 - btrfs /dev/sdb rw\n", cabeceraSwaps)
+	m, err := mountedDiskSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m["sdb"] || !m["sdc"] {
+		t.Errorf("%v: esperaba sdb y sdc (los dos miembros del RAID1)", m)
+	}
+	if m["sda"] {
+		t.Errorf("sda marcado sin estar montado: %v", m)
+	}
+}
+
+// La fuente por nombre de device-mapper también llega al disco.
+func TestMountedDiskSetFuenteMapper(t *testing.T) {
+	sysfsFalso(t)
+	pon(t, "26 1 0:37 / / rw shared:1 - btrfs /dev/mapper/cryptdata rw\n", cabeceraSwaps)
+	m, err := mountedDiskSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m["sda"] || len(m) != 1 {
+		t.Errorf("%v, esperaba solo sda (LUKS sobre LV sobre sda3)", m)
 	}
 }
