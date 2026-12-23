@@ -1219,8 +1219,16 @@ var (
 	scrubDoneRe = regexp.MustCompile(`scrub .* with (\d+) errors on (.+)$`)
 	scrubPctRe  = regexp.MustCompile(`(\d+(?:\.\d+)?)%\s+done`)
 	scrubEtaRe  = regexp.MustCompile(`(\d+):(\d{2}):(\d{2}) to go`)
-	trimDoneRe  = regexp.MustCompile(`trimmed .* with (\d+) errors on (.+)$`)
-	trimAmtRe   = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+trimmed`)
+	// reTrimVdev — estado de TRIM en la columna de un vdev HOJA de
+	// 'zpool status -t'. Lo imprime print_status_trim() como
+	// "  (%d%% trimmed%s)", donde el sufijo es ", started at <ctime>",
+	// ", suspended, started at <ctime>" o ", completed at <ctime>".
+	//
+	// Sustituye a trimDoneRe y trimAmtRe, que buscaban 'trimmed ... with N
+	// errors on ...' y '<tamaño> trimmed' en una línea 'scan:' que zpool no
+	// imprime en ninguna versión (#278).
+	reTrimVdev = regexp.MustCompile(
+		`\((\d+)% trimmed(?:, (suspended, started at|started at|completed at) ([^)]*))?\)`)
 
 	// Progreso de un scan. OpenZFS cambió la forma de estas líneas en 2.2 y
 	// hay que distinguirlas, porque la cifra pegada a la palabra significa
@@ -1408,55 +1416,73 @@ func (c *ZpoolCollector) fillTrim(ctx context.Context, p *model.Pool, now time.T
 	c.lastPropsAt[key] = now
 }
 
-// parseTrimStatus — líneas 'scan:' de 'zpool status -t':
+// trimFromStatus — estado de TRIM del pool a partir de 'zpool status -t'.
 //
-//	scan: trim in progress since Wed Aug 13 02:00:00 2025
-//	        1.23T trimmed at 100M/s, 45.2% done, 0:30:15 to go
-//	scan: trimmed 2.34T in 0 days 00:30:15 with 0 errors on Wed ...
-func (c *ZpoolCollector) parseTrimStatus(out string, p *model.Pool) {
-	trimRunning := false
+// El trim NO es un scan: pool_scan_func_t solo tiene NONE, SCRUB, RESILVER y
+// ERRORSCRUB, y el estado del trim va POR DISPOSITIVO HOJA, en el bloque de
+// config, impreso por print_status_trim() de cmd/zpool/zpool_main.c:
+//
+//	(45% trimmed, started at Wed Aug 13 02:00:00 2025)
+//	(45% trimmed, suspended, started at Wed Aug 13 02:00:00 2025)
+//	(100% trimmed, completed at Sun Jul  5 00:24:56 2026)
+//	(trim unsupported)   (untrimmed)   (trimming)   <- la última, sin -t
+//
+// Esas son TODAS las cadenas con "trim" del fichero, en 2.1, 2.2, 2.3 y master.
+// Antes se buscaba 'scan: trim in progress' y 'scan: trimmed ... with N errors',
+// que no las imprime ninguna versión, así que el trim no se veía nunca (#278).
+//
+// Como el trim va por dispositivo y los discos acaban en momentos distintos, el
+// porcentaje del pool es el MÍNIMO de las hojas que siguen trimando: es la
+// respuesta honesta para una barra de progreso, porque el pool no ha terminado
+// hasta que termina el último.
+//
+// Esta salida no trae ni bytes ni estimación, así que BytesDone y EtaSec se
+// quedan a cero en vez de inventarse. Tampoco trae errores: los "errores" de un
+// trim no son errores de datos y alerts.go ya excluye kind "trim".
+func trimFromStatus(out string) (model.ScrubInfo, bool) {
+	minPct := -1.0
+	activos := 0
 	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "scan:") {
-			trimRunning = false
-			switch {
-			case strings.Contains(line, "trim in progress"):
-				if p.Scrub.State == "running" {
-					continue // hay scrub/resilver en curso: manda
-				}
-				p.Scrub = model.ScrubInfo{State: "running", Kind: "trim", Ts: time.Now().UTC()}
-				trimRunning = true
-			case strings.Contains(line, "trimmed"):
-				if p.Scrub.State == "running" {
-					continue
-				}
-				// Sin Ts: si el regex no trae fecha, es desconocida, no "ahora".
-				st := model.ScrubInfo{State: "done", Kind: "trim", Pct: 100}
-				if m := trimDoneRe.FindStringSubmatch(line); m != nil {
-					st.Errors, _ = strconv.ParseInt(m[1], 10, 64)
-					st.Ts = parseZfsTime(m[2])
-				}
-				p.Scrub = st
-			}
+		m := reTrimVdev.FindStringSubmatch(line)
+		if m == nil {
 			continue
 		}
-		if !trimRunning {
+		// Un trim TERMINADO no se publica: ScrubInfo es el estado del scan del
+		// pool, y un (100% trimmed, completed at Jul 5) taparía para siempre el
+		// último scrub, que es de diciembre. Mientras el trim no tenga campo
+		// propio, solo ocupa ese hueco MIENTRAS corre.
+		if strings.HasPrefix(m[2], "completed") {
 			continue
 		}
-		if m := trimAmtRe.FindStringSubmatch(line); m != nil {
-			if n, ok := parseHumanSize(m[1]); ok {
-				p.Scrub.BytesDone = n
-			}
+		pct, err := strconv.ParseFloat(m[1], 64)
+		if err != nil {
+			continue
 		}
-		if m := scrubPctRe.FindStringSubmatch(line); m != nil {
-			p.Scrub.Pct, _ = strconv.ParseFloat(m[1], 64)
-		}
-		if m := scrubEtaRe.FindStringSubmatch(line); m != nil {
-			h, _ := strconv.Atoi(m[1])
-			mi, _ := strconv.Atoi(m[2])
-			se, _ := strconv.Atoi(m[3])
-			p.Scrub.EtaSec = int64(h*3600 + mi*60 + se)
+		// 'suspended, started at' cuenta como en curso, igual que un scrub en
+		// pausa (#276): un trim a medias que desaparece de la vista es peor que
+		// uno parado que se ve parado.
+		activos++
+		if minPct < 0 || pct < minPct {
+			minPct = pct
 		}
 	}
+	if activos == 0 {
+		return model.ScrubInfo{}, false
+	}
+	return model.ScrubInfo{
+		State: "running", Kind: "trim", Pct: minPct, Ts: time.Now().UTC(),
+	}, true
+}
+
+// parseTrimStatus — vuelca en p.Scrub el trim en curso, si lo hay. Un
+// scrub/resilver en marcha manda: en la representación unificada el scan de
+// datos es más importante que el trim.
+func (c *ZpoolCollector) parseTrimStatus(out string, p *model.Pool) {
+	st, ok := trimFromStatus(out)
+	if !ok || p.Scrub.State == "running" {
+		return
+	}
+	p.Scrub = st
 }
 
 // parseScanLine interpreta la línea 'scan:' del estado.

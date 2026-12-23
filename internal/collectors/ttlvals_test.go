@@ -13,6 +13,11 @@ import (
 
 // fakePoolProps — zpool/zfs falsos con autotrim=on, ratio 1.50x y un TRIM
 // en curso; anotan cada llamada en logFile.
+//
+// El TRIM va en la columna del vdev, que es donde lo pone zpool de verdad
+// (print_status_trim). Antes este fake imprimía 'scan: trim in progress',
+// una línea que no existe en ninguna versión, y por eso el test pasaba
+// contra un parser que tampoco funcionaba (#278).
 func fakePoolProps(t *testing.T) (logFile string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -21,7 +26,7 @@ func fakePoolProps(t *testing.T) (logFile string) {
 echo "$@" >> ` + logFile + `
 case "$1" in
 get) printf 'autotrim\ton\n' ;;
-status) printf '  pool: tank\n  scan: trim in progress since Thu Dec 17 10:00:00 2026\n' ;;
+status) printf '  pool: tank\n state: ONLINE\nconfig:\n\n\tNAME\tSTATE\tREAD WRITE CKSUM\n\ttank\tONLINE\t0 0 0\n\t  sda\tONLINE\t0 0 0  (45%% trimmed, started at Thu Dec 17 10:00:00 2026)\n' ;;
 esac
 exit 0
 `
