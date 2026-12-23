@@ -847,6 +847,35 @@ install_sysd_helper() {
   install_deploy_file easyzfs-sysd "$SYSD_HELPER" 0755
   install_deploy_file easyzfs-hostns "$HOSTNS_HELPER" 0755
   ok "Helpers instalados en ${SYSD_HELPER} y ${HOSTNS_HELPER}"
+  migrate_legacy_cron_backups /etc/cron.d "${DATA_DIR}/cron-backups"
+}
+
+# migrate_legacy_cron_backups <cron.d> <destino> — antes de #291, editar el
+# horario de una tarea dejaba el respaldo en <cron.d>/<fichero>.easyzfs-bak.
+# cronie (Fedora, RHEL, Arch, openSUSE) lo ejecuta con los horarios viejos, y en
+# Debian, aunque no corre, la vista Tareas lo listaba duplicado (#430). Desde
+# #291 los respaldos van a <destino>, así que aquí se mueven allí los antiguos.
+# Solo el instalador puede hacerlo: el actualizador integrado cambia el binario
+# y el usuario del servicio no escribe en /etc/cron.d.
+migrate_legacy_cron_backups() {
+  local crond="$1" dest="$2" f base target n
+  for f in "$crond"/*.easyzfs-bak; do
+    [ -f "$f" ] || continue
+    if [ ! -d "$dest" ]; then
+      run "${SUDO[@]}" mkdir -p "$dest" || { warn "No se pudo crear ${dest}"; return 0; }
+      run "${SUDO[@]}" chmod 0700 "$dest" || true
+    fi
+    base="$(basename "$f" .easyzfs-bak)"
+    target="${dest}/${base}.pre-291"
+    n=1
+    while [ -e "$target" ]; do target="${dest}/${base}.pre-291.$n"; n=$((n + 1)); done
+    if run "${SUDO[@]}" mv "$f" "$target"; then
+      ok "Respaldo antiguo fuera de cron.d: ${f} -> ${target}"
+    else
+      warn "No se pudo mover ${f}: cron puede seguir ejecutándolo"
+    fi
+  done
+  return 0
 }
 
 # =============================================================================
