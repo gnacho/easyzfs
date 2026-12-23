@@ -443,11 +443,24 @@ next_free_port() {
 # =============================================================================
 
 deps_debian() {
-  info "Instalando paquetes con apt…"
-  run "${SUDO[@]}" apt-get update -qq
-  run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-      zfsutils-linux smartmontools util-linux curl ca-certificates \
-    || die "apt-get falló instalando zfsutils-linux / smartmontools."
+  # Solo lo que falta, y con --no-upgrade: 'apt-get install' sobre un paquete
+  # ya instalado lo ACTUALIZA si hay versión nueva, y una reinstalación podía
+  # subir zfsutils-linux por su cuenta, por delante del módulo del kernel en
+  # marcha (#511). Las actualizaciones del sistema son cosa del administrador.
+  local p missing=()
+  for p in zfsutils-linux smartmontools util-linux curl ca-certificates; do
+    dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' \
+      || missing+=("$p")
+  done
+  if [ "${#missing[@]}" -eq 0 ]; then
+    info "Paquetes ya instalados; no se toca apt."
+  else
+    info "Instalando paquetes con apt: ${missing[*]}"
+    run "${SUDO[@]}" apt-get update -qq
+    run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-upgrade \
+        "${missing[@]}" \
+      || die "apt-get falló instalando ${missing[*]}."
+  fi
   # Cabeceras del kernel para DKMS, solo si el kernel no trae ya ZFS. En Proxmox
   # ZFS va dentro del propio kernel, así que no hay DKMS que compilar y las
   # cabeceras solo suman: en PVE 9 el nombre linux-headers-$(uname -r) ni existe
@@ -460,7 +473,7 @@ deps_debian() {
     return 0
   fi
   # Headers del kernel para DKMS (puede no aplicar en LXC/contenedores: solo aviso)
-  if ! run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  if ! run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-upgrade \
       "linux-headers-$(uname -r)"; then
     warn "No se pudieron instalar los headers del kernel ($(uname -r)); normal en LXC/contenedores."
     warn "Si el módulo ZFS no carga, instala los headers correctos y ejecuta: dkms autoinstall"
@@ -571,8 +584,24 @@ EOF
   fi
 }
 
+# deps_present - ¿están ya las herramientas que usa EasyZFS? En una
+# reinstalación lo normal es que sí, y entonces no hay nada que pedirle al
+# gestor de paquetes: pedírselo puede actualizar ZFS fuera del ciclo de
+# actualizaciones del host (#511).
+deps_present() {
+  local c
+  for c in zpool zfs smartctl lsblk curl; do
+    command -v "$c" >/dev/null 2>&1 || return 1
+  done
+}
+
 install_dependencies() {
   step "Dependencias del sistema (${DISTRO_FAMILY})"
+  if deps_present; then
+    ok "ZFS, smartmontools, util-linux y curl ya están; no se toca el gestor de paquetes."
+    verify_zfs_stack
+    return 0
+  fi
   case "$DISTRO_FAMILY" in
     debian) deps_debian ;;
     arch)   deps_arch ;;
