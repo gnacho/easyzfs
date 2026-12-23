@@ -4,6 +4,7 @@ package collectors
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"easyzfs/internal/model"
 )
@@ -54,29 +55,67 @@ config:
 errors: No known data errors
 `
 
-// 'zpool status -t' con trim en curso (OpenZFS 2.2/2.3).
+// 'zpool status -t' con trim en curso. El estado del trim va en la COLUMNA
+// DEL VDEV HOJA, no en la línea 'scan:': lo imprime print_status_trim() de
+// cmd/zpool/zpool_main.c como "  (%d%% trimmed%s)". No hay columna TRIM, ni
+// recuento de bytes, ni estimación. Los dos discos van por distinto sitio a
+// propósito: el pool no ha terminado hasta que termina el último (#278).
 const statusTrimRunning = `  pool: ssd
  state: ONLINE
-  scan: trim in progress since Tue Aug 12 03:00:00 2025
-	452G trimmed at 90M/s, 61.5% done, 00:06:40 to go
+  scan: scrub repaired 0B in 00:12:03 with 0 errors on Sun Dec 13 00:24:34 2026
 config:
 
-	NAME        STATE     READ WRITE CKSUM  TRIM
-	ssd         ONLINE       0     0     0  trimming
-	  nvme0n1   ONLINE       0     0     0  trimming
+	NAME          STATE     READ WRITE CKSUM
+	ssd           ONLINE       0     0     0
+	  mirror-0    ONLINE       0     0     0
+	    nvme0n1   ONLINE       0     0     0  (45% trimmed, started at Tue Aug 12 03:00:00 2025)
+	    nvme1n1   ONLINE       0     0     0  (61% trimmed, started at Tue Aug 12 03:00:00 2025)
 
 errors: No known data errors
 `
 
-// Trim completado sin errores.
-const statusTrimDone = `  pool: ssd
+// Trim en pausa: 'zpool trim -s' lo suspende y zpool intercala ", suspended"
+// antes del "started at". Cuenta como en curso, igual que un scrub en pausa
+// (#276): un trim a medias que desaparece de la vista es peor que uno parado.
+const statusTrimSuspended = `  pool: ssd
  state: ONLINE
-  scan: trimmed 850G in 0 days 00:15:20 with 0 errors on Tue Aug 12 03:15:20 2025
+  scan: scrub repaired 0B in 00:12:03 with 0 errors on Sun Dec 13 00:24:34 2026
 config:
 
-	NAME        STATE     READ WRITE CKSUM  TRIM
-	ssd         ONLINE       0     0     0  un trimmed
-	  nvme0n1   ONLINE       0     0     0  trimmed
+	NAME          STATE     READ WRITE CKSUM
+	ssd           ONLINE       0     0     0
+	    nvme0n1   ONLINE       0     0     0  (45% trimmed, suspended, started at Tue Aug 12 03:00:00 2025)
+
+errors: No known data errors
+`
+
+// Trim terminado. Salida REAL de producción (zfs-2.4.4-pve1, 'zpool status -t
+// rpool'): el estado COMPLETE se queda pegado en la columna del vdev para
+// siempre, así que publicarlo taparía el scrub de la línea 'scan:'.
+const statusTrimDone = `  pool: rpool
+ state: ONLINE
+  scan: scrub repaired 0B in 00:00:31 with 0 errors on Sun Dec 13 00:24:34 2026
+config:
+
+	NAME                               STATE     READ WRITE CKSUM
+	rpool                              ONLINE       0     0     0
+	  nvme-eui.0025385691b18648-part3  ONLINE       0     0     0  (100% trimmed, completed at Sun Jul  5 00:24:56 2026)
+
+errors: No known data errors
+`
+
+// Discos giratorios: no soportan trim. Salida real del pool de datos de la
+// misma máquina.
+const statusTrimUnsupported = `  pool: TheZBox
+ state: ONLINE
+  scan: scrub repaired 0B in 08:21:05 with 0 errors on Sun Dec 13 08:45:12 2026
+config:
+
+	NAME                              STATE     READ WRITE CKSUM
+	TheZBox                           ONLINE       0     0     0
+	  raidz1-0                        ONLINE       0     0     0
+	    ata-ST12000NM0127_ZJV28A7R    ONLINE       0     0     0  (trim unsupported)
+	    wwn-0x5000c500b543f1f8-part1  ONLINE       0     0     0  (trim unsupported)
 
 errors: No known data errors
 `
@@ -128,48 +167,85 @@ func TestParseStatusTextResilver12(t *testing.T) {
 	}
 }
 
-func TestParseTrimStatusRunning(t *testing.T) {
-	c := &ZpoolCollector{}
-	p := &model.Pool{Name: "ssd"}
-	c.parseTrimStatus(statusTrimRunning, p)
-	s := p.Scrub
+// El porcentaje del pool es el MÍNIMO de las hojas que siguen trimando: con
+// 45% y 61% el pool va por 45, porque no acaba hasta que acaba la más lenta.
+func TestTrimFromStatusRunning(t *testing.T) {
+	s, ok := trimFromStatus(statusTrimRunning)
+	if !ok {
+		t.Fatal("ok=false, esperaba un trim en curso")
+	}
 	if s.State != "running" || s.Kind != "trim" {
 		t.Fatalf("state=%q kind=%q, esperaba running/trim", s.State, s.Kind)
 	}
-	if s.Pct < 61.4 || s.Pct > 61.6 {
-		t.Errorf("pct=%v, esperaba ~61.5", s.Pct)
+	if s.Pct != 45 {
+		t.Errorf("pct=%v, esperaba 45 (el mínimo de 45 y 61)", s.Pct)
 	}
-	if s.EtaSec != 6*60+40 {
-		t.Errorf("eta=%d, esperaba %d", s.EtaSec, 6*60+40)
-	}
-	if s.BytesDone == 0 {
-		t.Errorf("bytes_done=0, esperaba ~452G (trimmed)")
+	// Esta salida no trae ni bytes ni ETA: cero es honesto, inventarlos no.
+	if s.BytesDone != 0 || s.BytesTotal != 0 || s.EtaSec != 0 {
+		t.Errorf("bytes=%d/%d eta=%d, esperaba 0: zpool no los da en esta salida",
+			s.BytesDone, s.BytesTotal, s.EtaSec)
 	}
 }
 
-func TestParseTrimStatusDone(t *testing.T) {
+func TestTrimFromStatusSuspended(t *testing.T) {
+	s, ok := trimFromStatus(statusTrimSuspended)
+	if !ok {
+		t.Fatal("ok=false: un trim suspendido sigue siendo un trim a medias")
+	}
+	if s.State != "running" || s.Kind != "trim" || s.Pct != 45 {
+		t.Errorf("state=%q kind=%q pct=%v, esperaba running/trim/45", s.State, s.Kind, s.Pct)
+	}
+}
+
+// Un trim COMPLETADO no se publica: el '(100% trimmed, completed at Jul 5)'
+// se queda en la columna del vdev para siempre y ocuparía el hueco de
+// ScrubInfo, tapando el scrub de diciembre que sí dice la línea 'scan:'.
+func TestTrimFromStatusDoneNoSePublica(t *testing.T) {
+	if _, ok := trimFromStatus(statusTrimDone); ok {
+		t.Error("ok=true para un trim terminado: taparía el último scrub")
+	}
 	c := &ZpoolCollector{}
-	p := &model.Pool{Name: "ssd"}
+	p := &model.Pool{Name: "rpool", Scrub: model.ScrubInfo{
+		State: "done", Kind: "scrub", Ts: time.Date(2026, 12, 13, 0, 24, 34, 0, time.UTC)}}
 	c.parseTrimStatus(statusTrimDone, p)
-	s := p.Scrub
-	if s.State != "done" || s.Kind != "trim" || s.Pct != 100 {
-		t.Fatalf("state=%q kind=%q pct=%v, esperaba done/trim/100", s.State, s.Kind, s.Pct)
-	}
-	if s.Errors != 0 {
-		t.Errorf("errors=%d, esperaba 0", s.Errors)
-	}
-	if got := s.Ts.Format("2006-01-02"); got != "2025-08-12" {
-		t.Errorf("ts=%q, esperaba 2025-08-12", got)
+	if p.Scrub.Kind != "scrub" || p.Scrub.Ts.Format("2006-01-02") != "2026-12-13" {
+		t.Errorf("kind=%q ts=%q: el trim de julio pisó el scrub de diciembre",
+			p.Scrub.Kind, p.Scrub.Ts.Format("2006-01-02"))
 	}
 }
 
-// Un scrub/resilver en curso no se pisa con el trim simultáneo.
+// Discos que no soportan trim, y un pool sin nada de trim en la salida.
+func TestTrimFromStatusSinTrimActivo(t *testing.T) {
+	for nombre, out := range map[string]string{
+		"unsupported": statusTrimUnsupported,
+		"scrub":       statusScrub45,
+		"vacio":       "",
+	} {
+		if s, ok := trimFromStatus(out); ok {
+			t.Errorf("%s: ok=true (pct=%v), esperaba ningún trim en curso", nombre, s.Pct)
+		}
+	}
+}
+
+// Un scrub/resilver en curso no se pisa con el trim simultáneo: los dos pueden
+// correr a la vez y en la representación unificada manda el scan de datos.
 func TestParseTrimNoPisaScrub(t *testing.T) {
 	c := &ZpoolCollector{}
 	p := &model.Pool{Name: "ssd", Scrub: model.ScrubInfo{State: "running", Kind: "scrub", Pct: 30}}
 	c.parseTrimStatus(statusTrimRunning, p)
 	if p.Scrub.Kind != "scrub" || p.Scrub.Pct != 30 {
 		t.Errorf("kind=%q pct=%v: el trim pisó el scrub en curso", p.Scrub.Kind, p.Scrub.Pct)
+	}
+}
+
+// Y al revés: sin scan de datos en curso, el trim sí ocupa el hueco.
+func TestParseTrimRellenaSinScrub(t *testing.T) {
+	c := &ZpoolCollector{}
+	p := &model.Pool{Name: "ssd", Scrub: model.ScrubInfo{State: "done", Kind: "scrub", Pct: 100}}
+	c.parseTrimStatus(statusTrimRunning, p)
+	if p.Scrub.Kind != "trim" || p.Scrub.State != "running" || p.Scrub.Pct != 45 {
+		t.Errorf("kind=%q state=%q pct=%v, esperaba trim/running/45",
+			p.Scrub.Kind, p.Scrub.State, p.Scrub.Pct)
 	}
 }
 
