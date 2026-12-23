@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -137,6 +138,7 @@ func (s *Server) deleteReplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.act.AuditOnly(r.Context(), actor(r), "replication.delete", replication.Target(j), map[string]any{"id": id})
+	s.forgetJobFailed(r, fmt.Sprintf("repl:%d", id))
 	w.WriteHeader(http.StatusNoContent)
 }
 

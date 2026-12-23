@@ -208,6 +208,7 @@ type Scheduler struct {
 	h       *hub.Hub
 	disks   func() []model.Disk   // caché de discos para smart_* con target 'all'
 	refresh func(context.Context) // refresca la caché de pools (nil: sin refresco)
+	alerter JobAlerter            // aviso de job fallido (nil: sin avisos)
 
 	// inFlight — jobs en ejecución ahora mismo. Sin esto el mismo job corría
 	// dos veces a la vez (#349): un doble clic en "Ejecutar ahora", o el tick
@@ -246,6 +247,44 @@ const refreshTimeout = 10 * time.Second
 // listas al recibir el evento y así ya ve los snapshots que creó o purgó el
 // job. Se fija antes de arrancar Run.
 func (s *Scheduler) SetRefresher(f func(context.Context)) { s.refresh = f }
+
+// JobAlerter — lo que necesitan scheduler y replicación del alerter para
+// avisar de un job fallido (#472). Interfaz para no importar alerts aquí.
+type JobAlerter interface {
+	RaiseKind(ctx context.Context, level, source, target, message, kind string, params map[string]any)
+	ClearKind(ctx context.Context, source, kind string)
+}
+
+// SetAlerter — activa el aviso job_failed.
+func (s *Scheduler) SetAlerter(a JobAlerter) { s.alerter = a }
+
+// JobFailedKind — kind de la alerta de job fallido (tipo de preferencia propio).
+const JobFailedKind = "job_failed"
+
+// maxErrAlert — el error de zfs/ssh puede ser largo; en la alerta basta el
+// principio (el detalle completo queda en el historial de la tarea).
+const maxErrAlert = 300
+
+// ReportJob — avisa de un job fallido o despeja su aviso si ha ido bien
+// (#472). Hasta ahora un fallo solo quedaba en last_result y el historial:
+// un snapshot o una replicación podía dejar de funcionar para siempre (p. ej.
+// tras renombrar el dataset) sin que nadie se enterase. source identifica el
+// job ("job:<id>", "repl:<id>": las dos tablas tienen ids propios).
+func ReportJob(ctx context.Context, a JobAlerter, source, task string, ok bool, detail string) {
+	if a == nil {
+		return
+	}
+	if ok {
+		a.ClearKind(ctx, source, JobFailedKind)
+		return
+	}
+	if r := []rune(detail); len(r) > maxErrAlert {
+		detail = string(r[:maxErrAlert]) + "…"
+	}
+	a.RaiseKind(ctx, "warn", source, "tasks",
+		fmt.Sprintf("La tarea %s ha fallado: %s", task, detail),
+		JobFailedKind, map[string]any{"task": task, "error": detail})
+}
 
 // New crea el scheduler.
 func New(st *Store, act *actions.Service, h *hub.Hub, disks func() []model.Disk) *Scheduler {
@@ -341,6 +380,7 @@ func (s *Scheduler) runJob(ctx context.Context, j Job) {
 	if err := s.store.RecordHistory(ctx, j.ID, j.Tipo, j.Target, ok, detail); err != nil {
 		log.Printf("scheduler: history: %v", err)
 	}
+	ReportJob(ctx, s.alerter, fmt.Sprintf("job:%d", j.ID), j.Tipo+" "+j.Target, ok, detail)
 	// Los SMART no cambian nada de la caché de pools; sin nadie con la UI
 	// abierta no hay quien relea, y el job no espera.
 	if s.refresh != nil && s.h.SubscriberCount() > 0 &&
