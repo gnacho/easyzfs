@@ -161,8 +161,12 @@ func TestPreferencesEndpoints(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("GET preferences: body no JSON: %v", err)
 	}
-	if len(resp.Preferences) != 6 {
-		t.Fatalf("tipos = %d, esperado 6", len(resp.Preferences))
+	// Anclado al catálogo, no a un número: el endpoint promete una
+	// preferencia por tipo de push.Tipos, así que un tipo nuevo no debe
+	// obligar a venir aquí a cambiar una constante.
+	if len(resp.Preferences) != len(push.Tipos) {
+		t.Fatalf("tipos = %d, esperado %d (uno por entrada de push.Tipos)",
+			len(resp.Preferences), len(push.Tipos))
 	}
 	for _, p := range resp.Preferences {
 		if !p.Enabled {

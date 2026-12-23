@@ -52,6 +52,9 @@ type ZpoolCollector struct {
 	prevStatus map[string]string
 	prevPct    map[string]int
 	lastSeries map[string]time.Time
+	// prevVdevErrs — contadores READ/WRITE/CKSUM de la pasada anterior, por
+	// pool y dispositivo. Ver applyVdevErrDeltas.
+	prevVdevErrs map[string]vdevErrs
 
 	// Intervalos dinamicos segun presencia de UI (#126).
 	activeInterval time.Duration // full collect con UI abierta
@@ -119,6 +122,7 @@ func NewZpoolCollector(d *sql.DB, h *hub.Hub, al *alerts.Alerter,
 		presenceFn:     presenceFn,
 		prevStatus:     map[string]string{},
 		prevPct:        map[string]int{},
+		prevVdevErrs:   map[string]vdevErrs{},
 		lastSeries:     map[string]time.Time{},
 		lastPropsAt:    map[string]time.Time{},
 		history:        map[string][]model.HistoryEntry{},
@@ -410,6 +414,8 @@ func (c *ZpoolCollector) fullCollect(ctx context.Context) error {
 		return err
 	}
 
+	c.applyVdevErrDeltas(pools)
+
 	c.mu.Lock()
 	c.pools = pools
 	c.datasets = datasets
@@ -443,6 +449,7 @@ func (c *ZpoolCollector) lightCollect(ctx context.Context) error {
 		c.resolveVdevPaths(ctx, &pools[i])
 		c.applyTTLVals(&pools[i])
 	}
+	c.applyVdevErrDeltas(pools)
 
 	c.mu.Lock()
 	c.pools = pools
@@ -705,6 +712,65 @@ type jsonVdev struct {
 
 // errCount — contador de error de zpool, abreviado o no ("0", "37", "1.02K").
 // Devuelve 0 si no se reconoce: aquí un cero de más es preferible a inventar.
+// vdevErrs — los tres contadores de error de un dispositivo.
+type vdevErrs struct{ read, write, cksum uint64 }
+
+// applyVdevErrDeltas — rellena el crecimiento de READ/WRITE/CKSUM de cada
+// dispositivo respecto a la recolecta anterior (#254, paso 3).
+//
+// Por qué el delta y no el valor absoluto: los contadores son acumulativos
+// desde el último 'zpool clear', así que un umbral sobre el absoluto deja una
+// alerta encendida para siempre por un incidente de hace dos años. Lo que
+// importa es si los errores están ocurriendo AHORA. Mismo criterio que el CRC
+// de SMART (#250).
+//
+// Granularidad: sin '-p', zpool pasa los contadores por zfs_nicenum_format en
+// base 1024, que imprime el entero EXACTO por debajo de 1024 y redondea a tres
+// cifras por encima ('1.02K'). El delta es por tanto exacto justo en la banda
+// que interesa, la del aviso temprano; pasados los mil errores el dispositivo
+// ya está degradado y lo cuenta pool_status. Añadir '-p' no es gratis: cambia
+// 18 campos del JSON, incluidas las fechas de scan_stats, que pasan a epoch.
+//
+// La identidad es el GUID del pool, no su nombre: un pool destruido y recreado
+// con el mismo nombre (issue #197) no debe heredar los contadores del anterior
+// y aparecer con un delta inventado.
+func (c *ZpoolCollector) applyVdevErrDeltas(pools []model.Pool) {
+	seen := make(map[string]bool)
+	for pi := range pools {
+		id := pools[pi].GUID
+		if id == "" {
+			id = "name:" + pools[pi].Name
+		}
+		for vi := range pools[pi].Vdevs {
+			v := &pools[pi].Vdevs[vi]
+			key := id + "/" + v.Dev
+			cur := vdevErrs{v.ReadErrors, v.WriteErrors, v.CksumErrors}
+			if prev, ok := c.prevVdevErrs[key]; ok {
+				v.ReadRecent = errGrowth(cur.read, prev.read)
+				v.WriteRecent = errGrowth(cur.write, prev.write)
+				v.CksumRecent = errGrowth(cur.cksum, prev.cksum)
+			}
+			c.prevVdevErrs[key] = cur
+			seen[key] = true
+		}
+	}
+	// Podar dispositivos y pools que ya no están.
+	for key := range c.prevVdevErrs {
+		if !seen[key] {
+			delete(c.prevVdevErrs, key)
+		}
+	}
+}
+
+// errGrowth — cuánto ha subido un contador. Un 'zpool clear' lo pone a cero,
+// y eso no es un error nuevo: bajar no cuenta.
+func errGrowth(cur, prev uint64) uint64 {
+	if cur > prev {
+		return cur - prev
+	}
+	return 0
+}
+
 func errCount(s string) uint64 {
 	n, _ := parseHumanSize(s)
 	return n

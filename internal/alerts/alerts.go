@@ -317,6 +317,25 @@ func (a *Alerter) EvaluatePools(ctx context.Context, pools []model.Pool) {
 			a.RaiseKind(ctx, lvl, "pool."+p.Name, "pools:"+p.Name, "Pool "+p.Name+" "+p.Status,
 				"pool_status", map[string]any{"pool": p.Name, "status": p.Status})
 		}
+		// Errores NUEVOS por dispositivo (#254). ZFS solo degrada un disco
+		// cuando los contadores superan su umbral interno, así que por debajo
+		// de eso sigue ONLINE sumando errores, y esa banda es justo el aviso
+		// temprano: un cable que se va, una controladora que pierde
+		// escrituras, un disco que empieza a devolver basura que la
+		// redundancia aún repara. Se alerta del crecimiento, no del
+		// acumulado, que arrastra incidentes ya resueltos.
+		for _, v := range p.Vdevs {
+			if v.ReadRecent+v.WriteRecent+v.CksumRecent == 0 {
+				continue
+			}
+			a.RaiseKind(ctx, "warn", "vdeverr."+p.Name+"."+v.Dev, "pools:"+p.Name,
+				fmt.Sprintf("Errores nuevos en %s del pool %s (lectura +%d, escritura +%d, checksum +%d)",
+					v.Dev, p.Name, v.ReadRecent, v.WriteRecent, v.CksumRecent),
+				"vdev_errors", map[string]any{
+					"pool": p.Name, "dev": v.Dev,
+					"read": v.ReadRecent, "write": v.WriteRecent, "cksum": v.CksumRecent,
+				})
+		}
 		// kind "trim" no aplica: sus "errores" no son errores de datos.
 		if st.NotifyScrubErrors && p.Scrub.State == "done" && p.Scrub.Errors > 0 && p.Scrub.Kind != "trim" {
 			a.RaiseKind(ctx, "warn", "scrub."+p.Name, "pools:"+p.Name,

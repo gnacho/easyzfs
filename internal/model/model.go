@@ -38,6 +38,13 @@ type Vdev struct {
 	ReadErrors  uint64 `json:"read_errors,omitempty"`
 	WriteErrors uint64 `json:"write_errors,omitempty"`
 	CksumErrors uint64 `json:"cksum_errors,omitempty"`
+	// Crecimiento de cada contador respecto a la recolecta anterior. Es lo
+	// accionable: el acumulado sigue ahí desde el último 'zpool clear', así
+	// que alertar sobre su valor absoluto dejaría una alerta perpetua por un
+	// incidente de hace dos años (#254).
+	ReadRecent  uint64 `json:"read_recent,omitempty"`
+	WriteRecent uint64 `json:"write_recent,omitempty"`
+	CksumRecent uint64 `json:"cksum_recent,omitempty"`
 }
 
 // Pool — contrato GET /api/pools.
