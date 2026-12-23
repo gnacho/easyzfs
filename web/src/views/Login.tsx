@@ -61,8 +61,11 @@ export default function Login() {
       }
       storeCredential(user.trim(), pass);
     } catch (ex) {
-      // 401 → credenciales incorrectas; cualquier otro fallo (red, 5xx…) → sin conexión
-      setErr(ex instanceof ApiError && ex.status === 401 ? t('login_error') : t('login_no_conn'));
+      // 401 → credenciales incorrectas; 429 → demasiados intentos (#442);
+      // cualquier otro fallo (red, 5xx…) → sin conexión
+      setErr(ex instanceof ApiError && ex.status === 401 ? t('login_error')
+        : ex instanceof ApiError && ex.status === 429 ? t('login_rate_limited')
+        : t('login_no_conn'));
       setBusy(false);
     }
   };
@@ -75,7 +78,17 @@ export default function Login() {
       await login2FA(pending, code.trim());
       storeCredential(user.trim(), pass);
     } catch (ex) {
-      setErr(ex instanceof ApiError && ex.status === 401 ? t('login_code_error') : t('login_no_conn'));
+      // El paso del código caducó: ningún código va a valer ya, así que se
+      // vuelve a pedir la contraseña en vez de decir "código no válido" (#442).
+      if (ex instanceof ApiError && ex.code === 'pending_expired') {
+        setPending(null); setCode(''); setRecovery(false);
+        setErr(t('login_pending_expired'));
+        setBusy(false);
+        return;
+      }
+      setErr(ex instanceof ApiError && ex.status === 401 ? t('login_code_error')
+        : ex instanceof ApiError && ex.status === 429 ? t('login_rate_limited')
+        : t('login_no_conn'));
       setBusy(false);
     }
   };
