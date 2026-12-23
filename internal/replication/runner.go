@@ -66,7 +66,11 @@ type Runner struct {
 
 	inFlight   map[int64]struct{}
 	inFlightMu sync.Mutex
-	testGate   chan struct{} // solo tests de concurrencia: execute bloquea aquí si != nil
+	// keyMu serializa EnsureSSHKey: dos primeras llamadas a la vez generaban
+	// dos pares por el mismo .tmp y dejaban la .pub de uno junto a la privada
+	// del otro, para siempre (#386).
+	keyMu    sync.Mutex
+	testGate chan struct{} // solo tests de concurrencia: execute bloquea aquí si != nil
 
 	refresh func(context.Context) // refresca la caché de pools (nil: sin refresco)
 }

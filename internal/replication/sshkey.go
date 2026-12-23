@@ -89,6 +89,8 @@ func derivePub(privPath string) (ed25519.PublicKey, error) {
 // quedarse colgado para siempre pidiendo un fichero que nadie va a volver a
 // escribir.
 func (r *Runner) EnsureSSHKey() (string, error) {
+	r.keyMu.Lock()
+	defer r.keyMu.Unlock()
 	dir := r.sshDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
