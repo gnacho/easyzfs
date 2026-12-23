@@ -83,7 +83,7 @@ func newCrcCollector(t *testing.T) *SmartCollector {
 		t.Fatal(err)
 	}
 	h := hub.NewHub()
-	return NewSmartCollector(d, h, alerts.New(d, h, st), NewSensorsCollector(h))
+	return NewSmartCollector(d, h, alerts.New(d, h, st), NewSensorsCollector(h, 0))
 }
 
 // Dos discos con el MISMO serial (puentes USB-SATA genéricos: citadel-01

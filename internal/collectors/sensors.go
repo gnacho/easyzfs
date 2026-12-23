@@ -17,11 +17,26 @@ import (
 	"easyzfs/internal/model"
 )
 
+// sensorsInterval — ritmo por defecto. Configurable porque en un NAS con
+// spindown el precio de leerlo no es CPU, es que los discos no duerman:
+// drivetemp lo dice en la documentación del kernel ("Reading the drive
+// temperature may reset the spin down timer on some drives... A known
+// workaround is to read the drive temperature at intervals larger than twice
+// the spin-down time. Otherwise affected drives will never spin down"), y 30
+// segundos está dos órdenes de magnitud por debajo de cualquier timeout de
+// spindown, así que no lo retrasa: lo hace imposible (#328).
 const sensorsInterval = 30 * time.Second
+
+// sysClassHwmon — raíz de los sensores. Es variable, y no constante, para
+// poder apuntarla a un árbol de prueba: igual que procMountinfo en
+// internal/httpapi, sin esto el colector solo se podría comprobar en la máquina
+// que lo ejecuta, y justo lo que hay que comprobar es el RITMO al que lee.
+var sysClassHwmon = "/sys/class/hwmon"
 
 // SensorsCollector — mapa dev → °C leído de hwmon.
 type SensorsCollector struct {
-	h *hub.Hub
+	h        *hub.Hub
+	interval time.Duration
 
 	mu      sync.RWMutex
 	temps   map[string]float64
@@ -29,12 +44,18 @@ type SensorsCollector struct {
 	fails   int
 }
 
-// NewSensorsCollector crea el colector de sensores.
-func NewSensorsCollector(h *hub.Hub) *SensorsCollector {
+// NewSensorsCollector crea el colector de sensores. Un intervalo no positivo
+// cae al valor por defecto: 'nunca' no es un ritmo, y time.NewTicker revienta
+// el proceso con un cero (#329).
+func NewSensorsCollector(h *hub.Hub, interval time.Duration) *SensorsCollector {
+	if interval <= 0 {
+		interval = sensorsInterval
+	}
 	return &SensorsCollector{
-		h:       h,
-		temps:   map[string]float64{},
-		lastPub: map[string]int{},
+		h:        h,
+		interval: interval,
+		temps:    map[string]float64{},
+		lastPub:  map[string]int{},
 	}
 }
 
@@ -43,7 +64,7 @@ func (c *SensorsCollector) Name() string { return "sensors" }
 
 // Run — bucle con ticker; un fallo de lectura degrada, no tumba.
 func (c *SensorsCollector) Run(ctx context.Context) {
-	t := time.NewTicker(sensorsInterval)
+	t := time.NewTicker(c.interval)
 	defer t.Stop()
 	c.collectOnce()
 	for {
@@ -81,7 +102,7 @@ func (c *SensorsCollector) Temp(dev string) (float64, bool) {
 
 // collectOnce recorre /sys/class/hwmon buscando sensores de disco.
 func (c *SensorsCollector) collectOnce() {
-	entries, err := os.ReadDir("/sys/class/hwmon")
+	entries, err := os.ReadDir(sysClassHwmon)
 	if err != nil {
 		c.fails++
 		if c.fails == 3 {
@@ -92,7 +113,7 @@ func (c *SensorsCollector) collectOnce() {
 	c.fails = 0
 	temps := map[string]float64{}
 	for _, e := range entries {
-		dir := filepath.Join("/sys/class/hwmon", e.Name())
+		dir := filepath.Join(sysClassHwmon, e.Name())
 		nameRaw, err := os.ReadFile(filepath.Join(dir, "name"))
 		if err != nil {
 			continue
