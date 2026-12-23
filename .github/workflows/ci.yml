@@ -46,5 +46,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npx tsc --noEmit
+      # tsconfig.json es solo de referencias (files: []): sin -p no comprueba nada.
+      - run: npx tsc --noEmit -p tsconfig.app.json
+      - run: npx tsc --noEmit -p tsconfig.node.json
       - run: npm run build
