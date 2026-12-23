@@ -12,6 +12,7 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 - `POST /api/logout` → 204. Invalida la sesión.
 - Rutas sin sesión (públicas): `POST /api/login`, `GET /api/public/demo` (→ `{demo_enabled, demo_server}`, lo consulta el login) y `GET /api/public/version` (→ `{name:"EasyZFS", version}`). Esta última la consultan paneles externos (p. ej. ProxMenux) para mostrar la versión instalada aunque la app se actualice sola, y devuelve solo esos dos campos: el resto de datos de `/api/version` (rutas, carga, memoria, build) sigue pidiendo sesión.
 - `GET /api/me` → `{user, role}` o 401.
+- Mutaciones (todo lo que no es GET/HEAD) con `Sec-Fetch-Site: same-site` o `cross-site` → **403** `csrf` (#388). `SameSite=Lax` no frena otro origen del mismo sitio (otro puerto, otro subdominio). La UI manda `same-origin`; los clientes sin esa cabecera (curl, scripts) no se ven afectados. No se aplica en modo integrado. `CSRF_CHECK=1` añade además la comparación Origin/Referer con Host, que solo mira el hostname.
 - `POST /api/me/password` `{current, new}` → 204. Cierra el resto de sesiones del usuario.
 
 ## Usuarios (solo admin)
