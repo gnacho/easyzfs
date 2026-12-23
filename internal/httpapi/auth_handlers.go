@@ -482,14 +482,26 @@ func (s *Server) changeMyPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := auth.UserFromContext(r.Context())
+	// Limitado como el login (#382): con una sesión se podía probar la
+	// contraseña actual sin freno, y cada intento ocupa el semáforo argon2 que
+	// también usa el login. Clave aparte para no bloquear el login del usuario.
+	key := "pw|" + loginKey(r, user)
+	now := time.Now()
+	if ok, retry := s.loginLimiter.allow(key, now); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", "demasiados intentos; inténtalo más tarde")
+		return
+	}
 	// Mismo semáforo argon2 que en login: acota la memoria en verificaciones.
 	argonSem <- struct{}{}
 	_, err := s.users.Verify(r.Context(), user, body.Current)
 	<-argonSem
 	if err != nil {
+		s.loginLimiter.failure(key, now)
 		writeErr(w, http.StatusUnauthorized, "bad_credentials", "la contraseña actual no es correcta")
 		return
 	}
+	s.loginLimiter.success(key)
 	if err := s.users.SetPassword(r.Context(), user, body.New); err != nil {
 		if errors.Is(err, users.ErrWeakPassword) {
 			writeErr(w, http.StatusBadRequest, "weak_password", err.Error())
@@ -509,6 +521,7 @@ func (s *Server) changeMyPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
+	s.audit(r, "user.password", user, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
