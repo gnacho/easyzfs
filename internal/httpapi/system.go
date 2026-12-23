@@ -119,14 +119,40 @@ func memInfo() (total, avail uint64, ok bool) {
 	return total, avail, total > 0
 }
 
-// getSettings — GET /api/settings.
+// settingsOut — lo que sale por GET /api/settings. Es un tipo aparte y no
+// settings.Settings a secas porque ese struct hace DOS trabajos: es el contrato
+// de la API y es el formato con el que el store persiste la fila (json.Marshal
+// sobre la columna `json`). Poner `json:"-"` en el webhook para ocultarlo de la
+// respuesta lo habría borrado de la base de datos en el siguiente guardado.
+//
+// La URL del webhook NO sale: es una credencial de portador, igual que los
+// tokens de los demás canales, que GET /api/channels ya redacta a `*_set`.
+// Se vacía el campo del struct embebido en vez de taparlo con otro campo del
+// mismo nombre. MEDIDO: un shadow con `json:"-"` NO oculta el del embebido,
+// porque encoding/json descarta el campo marcado y se queda con el de más
+// profundidad, así que publica el secreto:
+//
+//	shadow json:"-"        -> {"lang":"es","webhook":"https://hooks.slack.com/SECRETO",...}
+//	shadow omitempty       -> {"lang":"es","webhook_set":true}
+//	sin shadow, base vacio -> {"lang":"es","webhook":"","webhook_set":true}
+//
+// El campo sigue en la respuesta como cadena vacía, que es lo que ven los
+// clientes antiguos, y webhook_set dice si hay uno configurado.
+type settingsOut struct {
+	settings.Settings
+	WebhookSet bool `json:"webhook_set"`
+}
+
+// getSettings — GET /api/settings (admin).
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	st, err := s.settings.Load(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, st)
+	out := settingsOut{Settings: st, WebhookSet: st.Webhook != ""}
+	out.Settings.Webhook = ""
+	writeJSON(w, http.StatusOK, out)
 }
 
 // publicDemo — GET /api/public/demo (sin auth): el login lo consulta para
@@ -176,7 +202,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	cur.DiskTempSSDCrit = st.DiskTempSSDCrit
 	cur.DiskTempNVMeWarn = st.DiskTempNVMeWarn
 	cur.DiskTempNVMeCrit = st.DiskTempNVMeCrit
-	cur.Webhook = st.Webhook
+	// El webhook NO se toca aquí: se gestiona en PUT /api/channels/webhook y la
+	// respuesta del GET ya no lo trae, así que copiarlo del cuerpo lo borraría
+	// en cuanto alguien guardase los umbrales desde la vista de Ajustes.
 	cur.NotifyScrubErrors = st.NotifyScrubErrors
 	cur.NotifySmartChange = st.NotifySmartChange
 	cur.DemoEnabled = st.DemoEnabled
@@ -209,7 +237,6 @@ type settingsBody struct {
 	DiskTempSSDCrit     int    `json:"disk_temp_ssd_crit"`
 	DiskTempNVMeWarn    int    `json:"disk_temp_nvme_warn"`
 	DiskTempNVMeCrit    int    `json:"disk_temp_nvme_crit"`
-	Webhook             string `json:"webhook"`
 	NotifyScrubErrors   bool   `json:"notify_scrub_errors"`
 	NotifySmartChange   bool   `json:"notify_smart_change"`
 	DemoEnabled         bool   `json:"demo_enabled"`

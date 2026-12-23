@@ -127,7 +127,11 @@ export interface Settings {
   disk_temp_ssd_crit: number;
   disk_temp_nvme_warn: number;
   disk_temp_nvme_crit: number;
+  /** Siempre "". La URL del webhook es una credencial y no sale de la API: se
+   *  consulta y se edita por /api/channels/webhook (#341). */
   webhook: string;
+  /** Si hay un webhook configurado, sin decir cuál. */
+  webhook_set?: boolean;
   notify_scrub_errors: boolean;
   notify_smart_change: boolean;
   demo_enabled: boolean;

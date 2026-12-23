@@ -156,7 +156,7 @@ func (s *Server) Handler() http.Handler {
 	a.HandleFunc("DELETE /api/keys/{id}", s.auth.RequireAdmin(s.deleteAPIKey))
 	// sistema
 	a.HandleFunc("GET /api/version", s.getVersion)
-	a.HandleFunc("GET /api/settings", s.getSettings)
+	a.HandleFunc("GET /api/settings", s.auth.RequireAdmin(s.getSettings))
 	a.HandleFunc("PUT /api/settings", s.auth.RequireAdmin(s.putSettings))
 	a.HandleFunc("GET /api/activity", s.listActivity)
 	a.HandleFunc("GET /api/alerts", s.listAlerts)
