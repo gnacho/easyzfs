@@ -12,6 +12,7 @@ import (
 
 	"easyzfs/internal/db"
 	"easyzfs/internal/model"
+	"easyzfs/internal/settings"
 	"easyzfs/internal/updater"
 )
 
@@ -185,10 +186,6 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &st) {
 		return
 	}
-	if msg := validateSettings(st); msg != "" {
-		writeErr(w, http.StatusBadRequest, "invalid_input", msg)
-		return
-	}
 	cur, err := s.settings.Load(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
@@ -210,47 +207,19 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	cur.BackupEnabled = st.BackupEnabled
 	cur.BackupFreqHours = st.BackupFreqHours
 	cur.BackupRetentionDays = st.BackupRetentionDays
+	// Se valida lo que se va a guardar, no el cuerpo suelto: así entra todo lo
+	// que Save normalizaría, incluidos los campos de la copia de seguridad, que
+	// antes no miraba nadie y acababan corregidos en silencio tras un 204 (#318).
+	if msg := settings.Validate(cur); msg != "" {
+		writeErr(w, http.StatusBadRequest, "invalid_input", msg)
+		return
+	}
 	if err := s.settings.Save(r.Context(), cur); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
 	s.act.AuditOnly(r.Context(), actor(r), "settings.update", "settings", st)
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// validateSettings — rangos duros (400 en vez de corrección silenciosa):
-// cap_warn_pct/cap_crit_pct en 1-100, warn < crit, y los umbrales de
-// temperatura por tipo de disco en 20-90 con warn < crit.
-// Devuelve "" si todo es válido o el mensaje de error.
-func validateSettings(st settingsBody) string {
-	if st.CapWarnPct < 1 || st.CapWarnPct > 100 {
-		return "cap_warn_pct debe estar entre 1 y 100"
-	}
-	if st.CapCritPct < 1 || st.CapCritPct > 100 {
-		return "cap_crit_pct debe estar entre 1 y 100"
-	}
-	if st.CapWarnPct >= st.CapCritPct {
-		return "cap_warn_pct debe ser menor que cap_crit_pct"
-	}
-	for _, tc := range []struct {
-		kind       string
-		warn, crit int
-	}{
-		{"hdd", st.DiskTempHDDWarn, st.DiskTempHDDCrit},
-		{"ssd", st.DiskTempSSDWarn, st.DiskTempSSDCrit},
-		{"nvme", st.DiskTempNVMeWarn, st.DiskTempNVMeCrit},
-	} {
-		if tc.warn < 20 || tc.warn > 90 {
-			return "disk_temp_" + tc.kind + "_warn debe estar entre 20 y 90"
-		}
-		if tc.crit < 20 || tc.crit > 90 {
-			return "disk_temp_" + tc.kind + "_crit debe estar entre 20 y 90"
-		}
-		if tc.warn >= tc.crit {
-			return "disk_temp_" + tc.kind + "_warn debe ser menor que disk_temp_" + tc.kind + "_crit"
-		}
-	}
-	return ""
 }
 
 // settingsBody — body de PUT /api/settings (idéntico a settings.Settings).
