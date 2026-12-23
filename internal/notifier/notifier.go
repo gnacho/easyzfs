@@ -14,10 +14,11 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"html/template"
+	htmltemplate "html/template"
 	"log"
 	netmail "net/mail"
 	"strings"
+	texttemplate "text/template"
 	"time"
 
 	"github.com/wneessen/go-mail"
@@ -243,17 +244,35 @@ func render(lang string, a Alert, title, summary string) (html, text string, err
 	if lang == "es" {
 		htmlTmpl, textTmpl = alertESHTML, alertESTxt
 	}
-	if html, err = exec(htmlTmpl, data); err != nil {
+	if html, err = execHTML(htmlTmpl, data); err != nil {
 		return "", "", err
 	}
-	if text, err = exec(textTmpl, data); err != nil {
+	if text, err = execText(textTmpl, data); err != nil {
 		return "", "", err
 	}
 	return html, text, nil
 }
 
-func exec(src string, data any) (string, error) {
-	t, err := template.New("alert").Parse(src)
+// execHTML y execText van separados a propósito (#348). Antes había un solo
+// exec con html/template para las cuatro plantillas, así que la parte
+// text/plain salía escapada como HTML: "cannot open &#39;tank&#39; &amp; ...".
+// Nadie lo veía porque los clientes de correo muestran la parte HTML, y la
+// rota era la alternativa que no mira nadie. El HTML SÍ necesita el escape
+// contextual; el texto plano no tiene contexto que escapar.
+func execHTML(src string, data any) (string, error) {
+	t, err := htmltemplate.New("alert").Parse(src)
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func execText(src string, data any) (string, error) {
+	t, err := texttemplate.New("alert").Parse(src)
 	if err != nil {
 		return "", err
 	}
