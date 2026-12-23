@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { subscribeEvents } from '../data/events';
 import { useData } from '../ui/useData';
 import { useApp } from '../ui/store';
-import { Spinner } from '../components/ui';
+import { LoadError, Spinner } from '../components/ui';
 import { PoolCard } from '../components/PoolCard';
 import { useModal } from '../components/Modal';
 
@@ -12,7 +12,7 @@ type Filter = 'all' | 'ok' | 'warn';
 export default function Pools() {
   const { t, isAdmin } = useApp();
   const { openModal } = useModal();
-  const { data, loading, reload, setData } = useData((p) => p.getPools());
+  const { data, error, loading, reload, setData } = useData((p) => p.getPools());
   const [filter, setFilter] = useState<Filter>('all');
 
   // Tiempo real: progreso de scrub y temperaturas de vdevs sin recargar todo
@@ -44,6 +44,7 @@ export default function Pools() {
         <button className={`chip ${filter === 'warn' ? 'on' : ''}`} onClick={() => setFilter('warn')}>{t('pools_warn')}</button>
       </div>
       {loading && !data && <Spinner label={t('loading')} />}
+      {!data && !!error && <LoadError error={error} loading={loading} onRetry={reload} />}
       <div className="grid pools" style={{ gridTemplateColumns: '1fr' }}>
         {filtered.map((p) => <PoolCard key={p.name} pool={p} onChanged={reload} />)}
       </div>

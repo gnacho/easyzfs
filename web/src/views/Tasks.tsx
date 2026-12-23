@@ -7,7 +7,7 @@ import { ApiError, type Job, type JobType } from '../data/types';
 import { useData } from '../ui/useData';
 import { errorMessage, useApp } from '../ui/store';
 import { timeAgo } from '../ui/format';
-import { Badge, InfoBubble, Spinner, Switch } from '../components/ui';
+import { Badge, InfoBubble, LoadError, Spinner, Switch } from '../components/ui';
 import { useModal } from '../components/Modal';
 import { describeSchedule } from '../components/Modals';
 import { useState } from 'react';
@@ -96,6 +96,7 @@ export default function Tasks() {
   return (
     <div className="view">
       {jobs.loading && !jobs.data && <Spinner label={t('loading')} />}
+      {!jobs.data && !!jobs.error && <LoadError error={jobs.error} loading={jobs.loading} onRetry={jobs.reload} />}
       {err && <p className="form-err" role="alert">{err}</p>}
 
       {/* En pantalla muy ancha (≥1800px): tareas programadas en la columna

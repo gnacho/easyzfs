@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useData } from '../ui/useData';
 import { useApp, errorMessage } from '../ui/store';
 import { fmtBytes } from '../ui/format';
-import { Badge, Spinner } from '../components/ui';
+import { Badge, LoadError, Spinner } from '../components/ui';
 import { IconLock, IconUnlock } from '../components/icons';
 import { useModal } from '../components/Modal';
 import { subscribeEvents } from '../data/events';
@@ -12,7 +12,7 @@ import { getProvider } from '../data';
 export default function Datasets() {
   const { t, isAdmin, caps, notify } = useApp();
   const { openModal } = useModal();
-  const { data, loading, reload } = useData((p) => p.getDatasets());
+  const { data, error, loading, reload } = useData((p) => p.getDatasets());
   const ops = useData((p) => p.getLongOps());
 
   // Operaciones largas en vivo (rewrite…): refresca el indicador por fila
@@ -49,6 +49,7 @@ export default function Datasets() {
   return (
     <div className="view">
       {loading && !data && <Spinner label={t('loading')} />}
+      {!data && !!error && <LoadError error={error} loading={loading} onRetry={reload} />}
       {err && <p className="form-err" role="alert">{err}</p>}
       <div className="card tblwrap">
         <table className="data">
