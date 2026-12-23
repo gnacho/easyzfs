@@ -322,8 +322,8 @@ type SysTimer struct {
 	Source   string `json:"source"`             // "systemd" | "cron"
 	Name     string `json:"name"`               // unidad .timer o nombre derivado del comando
 	Schedule string `json:"schedule"`           // expr. cron ("0 2 * * *", "@daily") o "" si no se conoce
-	NextRun  string `json:"next_run"`           // systemd: NEXT; cron: ""
-	LastRun  string `json:"last_run"`           // systemd: LAST; cron: ""
+	NextRun  string `json:"next_run"`           // systemd: próxima ejecución en RFC3339 UTC; cron y "nunca": ""
+	LastRun  string `json:"last_run"`           // systemd: última ejecución en RFC3339 UTC; cron y "nunca": ""
 	Command  string `json:"command"`            // unidad activada (systemd) o comando (cron)
 	Origin   string `json:"origin"`             // "systemctl list-timers", "crontab", "/etc/crontab", "/etc/cron.d/<f>", "/etc/cron.daily"…
 	Line     int    `json:"line,omitempty"`     // cron: nº de línea (1-based) en el fichero origen

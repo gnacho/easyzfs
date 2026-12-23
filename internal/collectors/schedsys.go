@@ -184,33 +184,41 @@ func isZFSTask(t model.SysTimer) bool {
 }
 
 // sysdTimerJSON — subconjunto tolerante de `systemctl list-timers --output=json`
-// (systemd ≥ 249; encoding/json casa las claves sin distinguir mayúsculas).
-// OJO: systemd nuevo (≥ 256) emite next/left/last/passed como NÚMEROS en µs
-// (epoch para next/last, duración para left/passed) en vez de strings.
+// (encoding/json casa las claves sin distinguir mayúsculas).
+//
+// `next` y `last` son NÚMEROS: µs epoch, o `null` si el timer no tiene próxima
+// ejecución o no se ha disparado nunca. No son strings en ninguna versión: la
+// tabla se rellena con celdas TABLE_TIMESTAMP y el codificador JSON de systemd
+// las emite como entero desde que existe la salida JSON (idéntico en v247,
+// v249, v252, v254, v255 y v256, src/shared/format-table.c).
+//
+// Las otras dos columnas se ignoran A PROPÓSITO, no por olvido: `left` es el
+// MISMO instante que `next` con otro formato de texto, y `passed` es un
+// timestamp MONOTÓNICO (tiempo desde el arranque, TABLE_TIMESTAMP_RELATIVE_MONOTONIC
+// en v256), no la duración que su nombre sugiere. Medido en un host con 35 días
+// de uptime: `passed` daba 3.0e12 µs para un timer disparado hace 15 minutos.
 type sysdTimerJSON struct {
 	Next      json.RawMessage `json:"next"`
-	Left      json.RawMessage `json:"left"`
 	Last      json.RawMessage `json:"last"`
-	Passed    json.RawMessage `json:"passed"`
 	Unit      string          `json:"unit"`
 	Activates string          `json:"activates"`
 }
 
-// sysdText convierte un campo temporal de systemd a string legible: acepta
-// el string de systemd viejo tal cual y los µs epoch de systemd nuevo.
-func sysdText(r json.RawMessage) string {
-	if len(r) == 0 || string(r) == "null" {
+// sysdTime convierte los µs epoch de systemd a RFC3339 en UTC, que es lo que
+// manda el resto del API y lo que el front declara esperar de este campo. Antes
+// salía como "2006-01-02 15:04:05", hora local del servidor y sin offset: el
+// navegador lo reanclaba a SU zona, así que el instante quedaba desplazado por
+// la diferencia entre ambas y un timer pendiente se pintaba como ya ejecutado
+// (#286). La hora que se ve no cambia; lo que se arregla es el instante del que
+// salen "hace N min", "hoy" y "mañana".
+func sysdTime(r json.RawMessage) string {
+	var usec int64
+	if err := json.Unmarshal(r, &usec); err != nil || usec <= 0 {
+		// `null` (nunca disparado, o sin próxima ejecución) entra por aquí, y
+		// es lo que el contrato representa como cadena vacía.
 		return ""
 	}
-	var s string
-	if err := json.Unmarshal(r, &s); err == nil {
-		return s
-	}
-	var usec int64
-	if err := json.Unmarshal(r, &usec); err == nil && usec > 0 {
-		return time.UnixMicro(usec).Format("2006-01-02 15:04:05")
-	}
-	return ""
+	return time.UnixMicro(usec).UTC().Format(time.RFC3339)
 }
 
 // systemdTimers — timers de systemd vía `systemctl list-timers --all
@@ -236,8 +244,8 @@ func (c *SchedSysCollector) systemdTimers(ctx context.Context) []model.SysTimer 
 		timers = append(timers, model.SysTimer{
 			Source:   "systemd",
 			Name:     t.Unit,
-			NextRun:  sysdText(t.Next),
-			LastRun:  sysdText(t.Last),
+			NextRun:  sysdTime(t.Next),
+			LastRun:  sysdTime(t.Last),
 			Command:  t.Activates,
 			Origin:   "systemctl list-timers",
 			Editable: strings.HasSuffix(t.Unit, ".timer"),
