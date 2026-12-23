@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"html/template"
 	"log"
+	netmail "net/mail"
 	"strings"
 	"time"
 
@@ -159,6 +160,17 @@ func (m *Mailer) Send(ctx context.Context, to []string, lang string, a Alert, ti
 	if m == nil {
 		return nil
 	}
+	msg, err := m.compose(to, lang, a, title, summary)
+	if err != nil {
+		return err
+	}
+	return m.client.DialAndSendWithContext(ctx, msg)
+}
+
+// compose arma el mensaje: destinatarios, asunto y los dos cuerpos. Separado de
+// Send para poder comprobar a quién va dirigido sin un servidor SMTP delante,
+// que es justo lo que nadie miraba (#322).
+func (m *Mailer) compose(to []string, lang string, a Alert, title, summary string) (*mail.Msg, error) {
 	dest := to
 	prefix := ""
 	if m.testTo != "" {
@@ -167,21 +179,39 @@ func (m *Mailer) Send(ctx context.Context, to []string, lang string, a Alert, ti
 	}
 	htmlBody, textBody, err := render(lang, a, title, summary)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	msg := mail.NewMsg()
 	if err := msg.From(m.from); err != nil {
-		return err
+		return nil, err
 	}
+	// Se descartan las direcciones que no se pueden analizar, dejando dicho
+	// cuál era, y la lista se fija DE UNA VEZ: Msg.To fija (AddTo es la que
+	// añade), así que llamarla por destinatario dentro de un bucle dejaba solo
+	// el último. Hoy ningún llamante manda más de uno, pero la firma dice lista
+	// y el día que alguien agrupe destinatarios los demás dejarían de recibir
+	// sin un solo error por ninguna parte.
+	validos := make([]string, 0, len(dest))
 	for _, d := range dest {
-		if err := msg.To(d); err != nil {
+		if _, err := netmail.ParseAddress(d); err != nil {
 			log.Printf("notifier: destinatario inválido %q: %v", d, err)
+			continue
 		}
+		validos = append(validos, d)
+	}
+	// Si no queda ninguno se para aquí: antes se conectaba al servidor y le
+	// entregaba un mensaje sin destinatarios, así que el error que subía hablaba
+	// de eso y no de la dirección que estaba mal.
+	if len(validos) == 0 {
+		return nil, fmt.Errorf("ningún destinatario válido en %v", dest)
+	}
+	if err := msg.To(validos...); err != nil {
+		return nil, err
 	}
 	msg.Subject(prefix + title)
 	msg.SetBodyString(mail.TypeTextPlain, textBody)
 	msg.AddAlternativeString(mail.TypeTextHTML, htmlBody)
-	return m.client.DialAndSendWithContext(ctx, msg)
+	return msg, nil
 }
 
 //go:embed templates/alert-es.html
