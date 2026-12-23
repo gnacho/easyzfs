@@ -75,14 +75,24 @@ func (s *Server) powerOff(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Solo discos enteros que conoce el colector (#376). La guarda de montajes
+	// de abajo trabaja con nombres de disco: con 'sda2' o 'dm-0' no encontraba
+	// nada y dejaba pasar, y udisksctl/hdparm sobre una partición apagan el
+	// disco entero.
 	var aliases []string
+	known := false
 	for _, d := range s.disks.Disks() {
-		if d.Dev == dev || d.ByID == dev {
+		if d.Dev == dev {
+			known = true
 			if d.ByID != "" {
 				aliases = append(aliases, d.ByID)
 			}
 			break
 		}
+	}
+	if !known {
+		writeErr(w, http.StatusNotFound, "not_found", "disco no encontrado (se espera el nombre de un disco entero)")
+		return
 	}
 	if p := poolForDisk(names, vdevs, dev, aliases...); p != "" {
 		if !requireConfirm(w, body.Confirm, dev) {
