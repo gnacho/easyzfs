@@ -20,6 +20,9 @@ export default function Login() {
   const [remember, setRemember] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
   const [code, setCode] = useState('');
+  // El mismo campo acepta un código de recuperación (#413): este modo solo
+  // cambia el teclado y los textos para que se pueda encontrar y teclear.
+  const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [demoOk, setDemoOk] = useState(false);
@@ -81,6 +84,13 @@ export default function Login() {
     setPending(null);
     setCode('');
     setErr('');
+    setRecovery(false);
+  };
+
+  const toggleRecovery = () => {
+    setRecovery((r) => !r);
+    setCode('');
+    setErr('');
   };
 
   const demo = async () => {
@@ -129,11 +139,24 @@ export default function Login() {
           ) : (
             <form method="post" onSubmit={submitCode}>
               <h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{t('login_code_title')}</h3>
-              <p className="muted" style={{ margin: '4px 0 12px' }}>{t('login_code_sub', { user })}</p>
-              <label htmlFor="lg-code">{t('login_code')}</label>
-              <input id="lg-code" name="code" inputMode="numeric" autoComplete="one-time-code"
-                autoFocus value={code} onChange={(e) => setCode(e.target.value)}
-                placeholder="000000" required />
+              <p className="muted" style={{ margin: '4px 0 12px' }}>
+                {t(recovery ? 'login_recovery_sub' : 'login_code_sub', { user })}
+              </p>
+              <label htmlFor="lg-code">{t(recovery ? 'login_recovery' : 'login_code')}</label>
+              {recovery ? (
+                <input id="lg-code" key="recovery" name="code" inputMode="text" autoComplete="off"
+                  autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  autoFocus value={code} onChange={(e) => setCode(e.target.value)}
+                  placeholder="abc-def-ghj-kmn" required />
+              ) : (
+                <input id="lg-code" key="totp" name="code" inputMode="numeric" autoComplete="one-time-code"
+                  autoFocus value={code} onChange={(e) => setCode(e.target.value)}
+                  placeholder="000000" required />
+              )}
+              <button type="button" className="link-btn" style={{ marginTop: 6, fontSize: 13 }}
+                onClick={toggleRecovery} disabled={busy}>
+                {t(recovery ? 'login_use_totp' : 'login_use_recovery')}
+              </button>
               {err && <p className="form-err" role="alert">{err}</p>}
               <div className="m-actions" style={{ justifyContent: 'stretch', marginTop: 16 }}>
                 <button type="submit" className="btn primary" style={{ flex: 1, justifyContent: 'center' }}

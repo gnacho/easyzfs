@@ -470,6 +470,8 @@ header.top .sub{font-size:13px;color:var(--text2);margin-top:2px}
 .btn.warn:hover{background:var(--warn-soft)}
 .btn.solid-danger{background:var(--err);color:var(--on-accent);border-color:transparent}
 .btn.sm{padding:6px 11px;font-size:12.5px;border-radius:7px}
+.link-btn{background:none;border:0;padding:2px 0;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px;font:inherit}
+.link-btn:disabled{color:var(--text2);cursor:not-allowed}
 .btn:disabled{opacity:1;color:var(--text2);background:var(--surface2);border-color:var(--border);cursor:not-allowed}
 .btn:disabled:hover{background:var(--surface2);color:var(--text2);border-color:var(--border)}
 

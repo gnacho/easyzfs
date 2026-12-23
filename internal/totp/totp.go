@@ -121,6 +121,26 @@ func RecoveryCode() (string, error) {
 	return sb.String(), nil
 }
 
+// NormalizeRecovery deja un código de recuperación tecleado en la forma en que
+// se generó: minúsculas y 4 bloques de 3 separados por guiones. Un teclado de
+// móvil pone la primera letra en mayúscula y hay quien lo copia sin guiones;
+// sin esto el hash no casaba y el código "no era válido" (#413). Lo que no
+// tiene 12 caracteres tras limpiar se devuelve limpio y simplemente no casará.
+func NormalizeRecovery(code string) string {
+	var sb strings.Builder
+	for _, r := range strings.ToLower(code) {
+		if r == '-' || r == ' ' || r == '\t' {
+			continue
+		}
+		sb.WriteRune(r)
+	}
+	s := sb.String()
+	if len(s) != 12 {
+		return s
+	}
+	return s[0:3] + "-" + s[3:6] + "-" + s[6:9] + "-" + s[9:12]
+}
+
 // RecoveryHash devuelve el hash SHA-256 en hex de un código de recuperación
 // (se almacena hasheado; nunca en claro, como las contraseñas).
 func RecoveryHash(code string) string {

@@ -355,6 +355,36 @@ func TestLoginConRecoveryCode(t *testing.T) {
 	}
 }
 
+// #413: un código de recuperación tecleado como lo deja un móvil (mayúsculas,
+// sin guiones) también entra.
+func TestLoginConRecoveryCodeTecleado(t *testing.T) {
+	h := setup2FAServer(t)
+	cookie := loginOK(t, h)
+	secret := enable2FA(t, h, cookie)
+	rec := do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{"code":"`+codigoSiguiente(t, secret)+`"}`)
+	if rec.Code != 200 {
+		t.Fatalf("recovery status %d (%s)", rec.Code, rec.Body.String())
+	}
+	var m struct {
+		Codes []string `json:"codes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil || len(m.Codes) == 0 {
+		t.Fatalf("codes: %v %s", err, rec.Body.String())
+	}
+	tecleado := " " + strings.ToUpper(strings.ReplaceAll(m.Codes[0], "-", "")) + " "
+	recLogin, _ := loginReal(t, h, `{"user":"admin","password":"password123"}`)
+	var p struct {
+		Pending string `json:"pending"`
+	}
+	if err := json.Unmarshal(recLogin.Body.Bytes(), &p); err != nil || p.Pending == "" {
+		t.Fatalf("login: %d %s", recLogin.Code, recLogin.Body.String())
+	}
+	rec2 := do2FAReq(t, h, nil, "POST", "/api/login/2fa", `{"pending":"`+p.Pending+`","code":"`+tecleado+`"}`)
+	if rec2.Code != 200 {
+		t.Fatalf("status %d, want 200 (%s)", rec2.Code, rec2.Body.String())
+	}
+}
+
 func TestAdminReset2FA(t *testing.T) {
 	h := setup2FAServer(t)
 	cookie := loginOK(t, h)

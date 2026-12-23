@@ -68,6 +68,10 @@ const es = {
   login_code: 'Código',
   login_code_btn: 'Verificar',
   login_code_error: 'El código no es válido',
+  login_use_recovery: 'Usar un código de recuperación',
+  login_use_totp: 'Usar el código del autenticador',
+  login_recovery: 'Código de recuperación',
+  login_recovery_sub: 'Introduce uno de los códigos de recuperación que guardaste al activar la verificación en dos pasos ({user}). Cada uno sirve una sola vez.',
   login_back: 'Volver a la contraseña',
 
   // 2FA (TOTP) — Mi perfil
@@ -774,6 +778,10 @@ const en: Record<I18nKey, string> = {
   login_code: 'Code',
   login_code_btn: 'Verify',
   login_code_error: 'The code is not valid',
+  login_use_recovery: 'Use a recovery code',
+  login_use_totp: 'Use the authenticator code',
+  login_recovery: 'Recovery code',
+  login_recovery_sub: 'Enter one of the recovery codes you saved when you turned on two-step verification ({user}). Each one works only once.',
   login_back: 'Back to password',
 
   // 2FA (TOTP) — My profile
