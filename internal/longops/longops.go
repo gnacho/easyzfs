@@ -135,16 +135,26 @@ func (m *Manager) watch(op *Op, cmd *exec.Cmd, stdout io.Reader) {
 	// runner cargado se vio lines=[] con un printf que escribía y moría ya).
 	// EOF llega solo cuando el proceso cierra su stdout al morir, así que
 	// este orden garantiza capturar TODAS las líneas antes de reapsar.
-	scanDone := make(chan struct{})
+	//
+	// Y si el scanner se RINDE antes que el proceso (una línea mayor que su
+	// búfer, un error de lectura), hay que matarlo en vez de esperarlo: con la
+	// tubería sin drenar se llena, el proceso se queda bloqueado en write() y
+	// Wait() no vuelve jamás, dejando la operación en 'running' para siempre
+	// (#333).
+	scanDone := make(chan error, 1)
 	go func() {
-		defer close(scanDone)
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 64*1024), 1<<20)
 		for sc.Scan() {
 			m.appendLine(op, sc.Text())
 		}
+		scanDone <- sc.Err()
 	}()
-	<-scanDone
+	if errScan := <-scanDone; errScan != nil {
+		log.Printf("longops %s: lectura interrumpida (%v); se mata el proceso", op.ID, errScan)
+		m.appendLine(op, "easyzfs: salida ilegible ("+errScan.Error()+"); operación abortada")
+		_ = syscall.Kill(-op.PID, syscall.SIGKILL)
+	}
 	err := cmd.Wait()
 	ended := time.Now().UTC()
 	m.mu.Lock()
