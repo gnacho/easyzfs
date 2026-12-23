@@ -14,13 +14,31 @@ import type { SysSchedState } from '../ui/syssched';
 import type { Dataset, DatasetProp, Disk, DiskSmartLogResp, DiskSmartResp, Job, Pool, PropGroup, ReplicationJob, SystemTimer, Topo } from '../data/types';
 
 // ---------- utilidades comunes ----------
-function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {  const [data, setData] = useState<T | null>(null);
+// useLoadState — carga con error explícito y reintento. Antes un fallo
+// devolvía null, lo mismo que "cargando": la historia del pool se quedaba
+// cargando para siempre y los selectores parecían vacíos (#480).
+function useLoadState<T>(fn: () => Promise<T>, deps: unknown[] = []) {
+  const { t } = useApp();
+  const [data, setData] = useState<T | null>(null);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let alive = true;
-    fn().then((d) => { if (alive) setData(d); }).catch(() => { if (alive) setData(null); });
+    setErr('');
+    fn().then((d) => { if (alive) setData(d); })
+      .catch((e) => { if (alive) { setData(null); setErr(errorMessage(e, t)); } });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [...deps, tick]);
+  return { data, err, reload: () => setTick((n) => n + 1) };
+}
+
+// useLoad — para los selectores de los formularios: el fallo se avisa con un
+// toast y la lista queda vacía.
+function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
+  const { notify } = useApp();
+  const { data, err } = useLoadState(fn, deps);
+  useEffect(() => { if (err) notify(err, 'err'); }, [err, notify]);
   return data;
 }
 
@@ -151,7 +169,7 @@ function SnapshotModal({ preset, onClose }: { preset?: string; onClose: () => vo
 // ---------- historial del pool ----------
 function HistoryModal({ pool, onClose }: { pool: string; onClose: () => void }) {
   const { t } = useApp();
-  const entries = useLoad(() => getProvider().getPoolHistory(pool), [pool]);
+  const { data: entries, err, reload } = useLoadState(() => getProvider().getPoolHistory(pool), [pool]);
 
   // Duración: <60 s con decimal; si no, fmtDuration ("4 h 12 min")
   const fmtDur = (sec?: number) => {
@@ -168,7 +186,8 @@ function HistoryModal({ pool, onClose }: { pool: string; onClose: () => void }) 
     <ModalBox onClose={onClose} wide label={t('hist_title')}>
       <h3>{t('hist_title')} · {pool}</h3>
       <p className="desc">{t('hist_desc', { pool })}</p>
-      {!entries && <div className="empty" role="status">{t('loading')}</div>}
+      {!entries && !err && <div className="empty" role="status">{t('loading')}</div>}
+      {err && <p className="form-err" role="alert">{err}</p>}
       {entries && entries.length === 0 && <div className="empty">{t('hist_empty')}</div>}
       {entries && entries.length > 0 && (
         <div className="tblwrap" style={{ maxHeight: 'min(55vh, 420px)', overflowY: 'auto' }}>
@@ -189,6 +208,7 @@ function HistoryModal({ pool, onClose }: { pool: string; onClose: () => void }) 
         </div>
       )}
       <div className="m-actions">
+        {err && <button type="button" className="btn" onClick={reload}>{t('retry')}</button>}
         <button type="button" className="btn" onClick={onClose}>{t('close')}</button>
       </div>
     </ModalBox>
