@@ -46,8 +46,9 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 
 ## Tareas del sistema (cron + systemd timers, solo lectura)
 - `GET /api/system-timers` → `{timers:[{source:"systemd"|"cron", name, schedule, next_run, last_run, command, origin}], systemd_available:bool}`
+  - `next_run` y `last_run` van en **RFC3339 UTC** como el resto de timestamps del API, o `""` si no se conocen (los de cron siempre, y los de systemd que nunca se han disparado). Salen de los µs epoch de `systemctl list-timers --output=json`; antes se emitían en hora local del servidor y sin offset, y el navegador los reanclaba a su propia zona (#286).
   - Lo que YA existe en el sistema (colector `schedsys`, refresco 5 min; sin systemd/cron devuelve `[]`, nunca error). `systemd_available` = systemctl en PATH + `/run/systemd/system` (la UI oculta el cambio cron→systemd si es false; `POST /api/system-timers/migrate` responde 400 `systemd_unavailable`).
-  - systemd: `name` = unidad `.timer`, `command` = unidad activada, `next_run`/`last_run` tal como los devuelve `systemctl list-timers`, `schedule` = `""` (list-timers no expone OnCalendar), `origin` = `"systemctl list-timers"`.
+  - systemd: `name` = unidad `.timer`, `command` = unidad activada, `next_run`/`last_run` del JSON de `systemctl list-timers`, convertidos a RFC3339 UTC, `schedule` = `""` (list-timers no expone OnCalendar), `origin` = `"systemctl list-timers"`.
   - cron: `schedule` = expresión cron (`"30 3 * * *"`) o `"@daily"`/`"@hourly"`/… (entradas de `/etc/cron.{hourly,daily,…}`), `command` = comando, `next_run`/`last_run` = `""`, `origin` = `"crontab"`, `"crontab (root)"`, `"/etc/crontab"`, `"/etc/cron.d/<fichero>"`, `"/etc/cron.daily"`…
 
 ## Overview (dashboard)
