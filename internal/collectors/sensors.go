@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,8 +101,8 @@ func (c *SensorsCollector) collectOnce() {
 		if name != "drivetemp" && name != "nvme" {
 			continue
 		}
-		dev := hwmonDevice(dir)
-		if dev == "" {
+		devs := hwmonDevices(dir)
+		if len(devs) == 0 {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, "temp1_input"))
@@ -112,7 +113,9 @@ func (c *SensorsCollector) collectOnce() {
 		if err != nil {
 			continue
 		}
-		temps[dev] = milli / 1000
+		for _, dev := range devs {
+			temps[dev] = milli / 1000
+		}
 	}
 	c.mu.Lock()
 	c.temps = temps
@@ -120,9 +123,57 @@ func (c *SensorsCollector) collectOnce() {
 	c.publish(temps)
 }
 
-// hwmonDevice resuelve el dispositivo de bloque asociado al hwmon
-// (…/hwmonX/device → …/block/sdX o …/nvmeXn1).
-func hwmonDevice(dir string) string {
+// nvmeNsRe — namespace NVMe ('nvme0n1'). Deja fuera el char genérico
+// ('ng0n1') y las rutas de multipath ('nvme0c0n1'), que no son discos.
+var nvmeNsRe = regexp.MustCompile(`^nvme\d+n\d+$`)
+
+// hwmonDevices — dispositivos de bloque asociados a un hwmon.
+//
+// Ningún driver de los dos que interesan registra el hwmon contra el propio
+// bloque, así que el nombre NO sale del enlace 'device', hay que bajar a
+// buscarlo:
+//
+//   - drivetemp lo registra contra el dispositivo SCSI (drivetemp.c:
+//     'hwmon_device_register_with_info(dev->parent, …)', con dev->parent =
+//     sdev->sdev_gendev), cuya ruta es '…/target2:0:0/2:0:0:0' y que lleva el
+//     bloque en 'device/block/sda'.
+//   - nvme lo registra contra el CONTROLADOR ('…/nvme/nvme0'), y los
+//     namespaces son subdirectorios suyos. Un controlador con varios
+//     namespaces expone UNA temperatura compuesta del aparato entero, así que
+//     todos ellos comparten legítimamente el mismo sensor.
+//
+// Devuelve lista porque ese caso NVMe es uno a varios.
+func hwmonDevices(dir string) []string {
+	devDir := filepath.Join(dir, "device")
+	// SCSI/ATA: el bloque cuelga del dispositivo.
+	if ents, err := os.ReadDir(filepath.Join(devDir, "block")); err == nil && len(ents) > 0 {
+		out := make([]string, 0, len(ents))
+		for _, e := range ents {
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	// NVMe: namespaces del controlador.
+	if ents, err := os.ReadDir(devDir); err == nil {
+		out := []string{}
+		for _, e := range ents {
+			if nvmeNsRe.MatchString(e.Name()) {
+				out = append(out, e.Name())
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	// Último recurso: que el propio enlace nombre ya un bloque.
+	if dev := hwmonDeviceFromLink(dir); dev != "" {
+		return []string{dev}
+	}
+	return nil
+}
+
+// hwmonDeviceFromLink — nombre de bloque leído del texto del enlace 'device'.
+func hwmonDeviceFromLink(dir string) string {
 	link, err := os.Readlink(filepath.Join(dir, "device"))
 	if err != nil {
 		return ""
@@ -137,7 +188,7 @@ func hwmonDevice(dir string) string {
 			return p
 		}
 		// nvme: solo namespaces ('nvme0n1'), no controladores ('nvme0')
-		if strings.HasPrefix(p, "nvme") && strings.Contains(p[4:], "n") {
+		if nvmeNsRe.MatchString(p) {
 			return p
 		}
 	}
