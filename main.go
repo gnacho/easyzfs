@@ -22,6 +22,7 @@ import (
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 
+	"easyzfs/deploy"
 	"easyzfs/internal/actions"
 	"easyzfs/internal/alerts"
 	"easyzfs/internal/apikeys"
@@ -64,9 +65,32 @@ func main() {
 	// de una vez que el fichero no está vacío ni truncado y que la arquitectura
 	// es la correcta, cosa que ni el tamaño ni los permisos dicen.
 	showVersion := flag.Bool("version", false, "imprime la versión y sale")
+	// -helpers y -write-helper: los ficheros privilegiados viajan DENTRO del
+	// binario, así que la versión que corre siempre puede decir cuáles le
+	// corresponden y escribirlos. Sin esto, el updater reemplazaba el binario y
+	// dejaba los helpers como estuvieran el día de la instalación (#290).
+	// Los usa deploy/easyzfs-apply.sh después de instalar la versión nueva.
+	listHelpers := flag.Bool("helpers", false, "lista los helpers privilegiados empotrados (nombre, modo, ruta, sha256) y sale")
+	writeHelper := flag.String("write-helper", "", "vuelca a la salida estándar el helper empotrado con ese nombre y sale")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
+		return
+	}
+	if *listHelpers {
+		for _, h := range deploy.Helpers() {
+			fmt.Printf("%s %o %s %s\n", h.Name, h.Mode, h.Path, h.SHA256())
+		}
+		return
+	}
+	if *writeHelper != "" {
+		h, ok := deploy.ByName(*writeHelper)
+		if !ok {
+			log.Fatalf("write-helper: no hay ningún helper llamado %q", *writeHelper)
+		}
+		if _, err := os.Stdout.Write(h.Data); err != nil {
+			log.Fatalf("write-helper: %v", err)
+		}
 		return
 	}
 	if *genVapid {
