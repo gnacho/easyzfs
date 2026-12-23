@@ -174,9 +174,24 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 	if kind != "" {
 		var id int64
 		var prev, prevMeta string
+		var cleared sql.NullString
 		err := a.db.QueryRowContext(ctx,
-			"SELECT id, level, meta FROM alerts WHERE source=? AND kind=? AND acked_at IS NULL LIMIT 1",
-			source, kind).Scan(&id, &prev, &prevMeta)
+			"SELECT id, level, meta, cleared_at FROM alerts WHERE source=? AND kind=? AND acked_at IS NULL LIMIT 1",
+			source, kind).Scan(&id, &prev, &prevMeta, &cleared)
+		if err == nil && cleared.Valid {
+			// La condición desapareció y ha vuelto (#398): episodio nuevo
+			// sobre la misma fila. Se avisa y el nivel es el de ahora, no el
+			// pico del episodio anterior.
+			now := time.Now().UTC()
+			if _, err := a.db.ExecContext(ctx,
+				"UPDATE alerts SET ts=?, level=?, message=?, meta=?, cleared_at=NULL WHERE id=?",
+				now.Format(time.RFC3339), level, message, meta, id); err != nil {
+				log.Printf("alerts: reabrir: %v", err)
+				return
+			}
+			a.notificar(id, now, level, source, target, message, kind, params)
+			return
+		}
 		if err == nil {
 			// Ya activa: refresca mensaje con los contadores actuales. El
 			// nivel NO baja: la fila es un incidente sin reconocer y conserva
@@ -226,6 +241,22 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 	id, _ := res.LastInsertId()
 	a.notificar(id, now, level, source, target, message, kind, params)
 }
+
+// clearKind — la condición de (source, kind) ya no se da: marca el fin del
+// episodio en la fila activa, si la hay (#398). La fila sigue visible y sin
+// reconocer; lo que cambia es que si la condición vuelve, se notifica.
+func (a *Alerter) clearKind(ctx context.Context, source, kind string) {
+	if _, err := a.db.ExecContext(ctx,
+		"UPDATE alerts SET cleared_at=? WHERE source=? AND kind=? AND acked_at IS NULL AND cleared_at IS NULL",
+		time.Now().UTC().Format(time.RFC3339), source, kind); err != nil {
+		log.Printf("alerts: clear %s/%s: %v", source, kind, err)
+	}
+}
+
+// clearMargin — histéresis para dar por despejadas capacidad y temperatura:
+// 5 puntos (o 5 °C) por debajo del umbral de aviso. Sin ella, un valor que
+// oscila sobre el umbral notificaría en cada cruce.
+const clearMargin = 5
 
 // paramStatus — params.status del meta guardado de una alerta ("" si no hay).
 func paramStatus(meta string) string {
@@ -383,6 +414,8 @@ func (a *Alerter) EvaluatePools(ctx context.Context, pools []model.Pool) {
 				a.RaiseKind(ctx, "warn", "pool."+p.Name, "pools:"+p.Name,
 					fmt.Sprintf("Pool %s al %d%% de capacidad (aviso ≥ %d%%)", p.Name, pct, st.CapWarnPct),
 					"pool_capacity", map[string]any{"pool": p.Name, "pct": pct, "threshold": st.CapWarnPct})
+			case pct < st.CapWarnPct-clearMargin:
+				a.clearKind(ctx, "pool."+p.Name, "pool_capacity")
 			}
 		}
 		// Cualquier estado que no sea ONLINE alerta, incluidos SUSPENDED,
@@ -390,6 +423,8 @@ func (a *Alerter) EvaluatePools(ctx context.Context, pools []model.Pool) {
 		if lvl := model.StatusLevel(p.Status); lvl != "" {
 			a.RaiseKind(ctx, lvl, "pool."+p.Name, "pools:"+p.Name, "Pool "+p.Name+" "+p.Status,
 				"pool_status", map[string]any{"pool": p.Name, "status": p.Status})
+		} else {
+			a.clearKind(ctx, "pool."+p.Name, "pool_status")
 		}
 		// Errores NUEVOS por dispositivo (#254). ZFS solo degrada un disco
 		// cuando los contadores superan su umbral interno, así que por debajo
@@ -548,6 +583,8 @@ func (a *Alerter) EvaluateDisks(ctx context.Context, disks []model.Disk) {
 				level, limit = "crit", crit
 			case t >= warn:
 				level, limit = "warn", warn
+			case t < warn-clearMargin:
+				a.clearKind(ctx, "disk."+d.Dev, "disk_temp")
 			}
 			if level != "" {
 				a.RaiseKind(ctx, level, "disk."+d.Dev, "disks:"+d.Dev,
@@ -567,6 +604,8 @@ func (a *Alerter) EvaluateDisks(ctx context.Context, disks []model.Disk) {
 			a.RaiseKind(ctx, "warn", "smart."+d.Dev, "disks:"+d.Dev,
 				fmt.Sprintf("SMART con avisos en %s: %s", d.Dev, d.SmartDetail),
 				"smart_status", map[string]any{"dev": d.Dev, "detail": d.SmartDetail})
+		case "ok":
+			a.clearKind(ctx, "smart."+d.Dev, "smart_status")
 		}
 	}
 }
