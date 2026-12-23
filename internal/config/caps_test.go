@@ -20,6 +20,7 @@ import (
 // variable de entorno que los fija. Si se añade una nueva hay que meterla
 // aquí; el test de abajo comprueba que la lista no se queda corta.
 var duraciones = map[string]string{
+	"SensorsInterval":    "EASYZFS_SENSORS_INTERVAL",
 	"WebhookTimeout":     "WEBHOOK_TIMEOUT",
 	"SMTPTimeout":        "SMTP_TIMEOUT",
 	"ZpoolInterval":      "EASYZFS_ZPOOL_INTERVAL",

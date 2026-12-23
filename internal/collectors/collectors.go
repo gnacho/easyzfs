@@ -64,13 +64,14 @@ func Build(cfg *config.Config, d *sql.DB, h *hub.Hub, al *alerts.Alerter) (*Prov
 		return &Providers{Pools: m, Disks: m, SysTimers: m, Perf: m, Caps: m}, []Collector{m, mant}
 	}
 	zc := NewZpoolCollector(d, h, al, cfg.ZpoolInterval, cfg.ZpoolAlertInterval, cfg.ZpoolIdleInterval, h.SubscriberCount)
-	sc := NewSensorsCollector(h)
+	sc := NewSensorsCollector(h, cfg.SensorsInterval)
 	smc := NewSmartCollector(d, h, al, sc)
 	ssc := NewSchedSysCollector()
 	pc := NewPerfCollector()
 	cc := NewCapsCollector()
-	// Eventos ZFS en tiempo real ('zpool events -f'); si no está disponible se
-	// desactiva solo tras el log y el polling queda como red de seguridad.
+	// Eventos ZFS en tiempo real ('zpool events -f'). Si no está disponible
+	// NO se abandona: se sigue reintentando al ritmo lento y se avisa una vez
+	// (#326); el polling es la red de seguridad mientras tanto.
 	ec := NewEventsCollector(al)
 	return &Providers{Pools: zc, Disks: smc, SysTimers: ssc, Perf: pc, Caps: cc},
 		[]Collector{zc, sc, smc, ssc, pc, cc, ec, mant}

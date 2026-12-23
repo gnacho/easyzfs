@@ -62,6 +62,10 @@ type Config struct {
 	// ZpoolInterval = ritmo con la UI abierta (full collect).
 	// ZpoolAlertInterval = heartbeat de salud/alertas con la UI cerrada.
 	// ZpoolIdleInterval = full collect con la UI cerrada.
+	// SensorsInterval = lectura de temperaturas de /sys/class/hwmon. Se puede
+	// subir porque en discos afectados leer la temperatura reinicia el
+	// temporizador de spindown y 30 s impide que lleguen a dormirse (#328).
+	SensorsInterval    time.Duration // EASYZFS_SENSORS_INTERVAL en segundos (def 30)
 	ZpoolInterval      time.Duration // EASYZFS_ZPOOL_INTERVAL en segundos (def 10)
 	ZpoolAlertInterval time.Duration // EASYZFS_ZPOOL_ALERT_INTERVAL en segundos (def 60)
 	ZpoolIdleInterval  time.Duration // EASYZFS_ZPOOL_IDLE_INTERVAL en segundos (def 300)
@@ -150,6 +154,7 @@ func Load() *Config {
 		TelegramChatID:   os.Getenv("TELEGRAM_CHAT_ID"),
 		TelegramThreadID: strings.TrimSpace(os.Getenv("TELEGRAM_MESSAGE_THREAD_ID")),
 
+		SensorsInterval:    time.Duration(envIntMax("EASYZFS_SENSORS_INTERVAL", 30, int(maxSegundos))) * time.Second,
 		ZpoolInterval:      time.Duration(envIntMax("EASYZFS_ZPOOL_INTERVAL", 10, int(maxSegundos))) * time.Second,
 		ZpoolAlertInterval: time.Duration(envIntMax("EASYZFS_ZPOOL_ALERT_INTERVAL", 60, int(maxSegundos))) * time.Second,
 		ZpoolIdleInterval:  time.Duration(envIntMax("EASYZFS_ZPOOL_IDLE_INTERVAL", 300, int(maxSegundos))) * time.Second,
