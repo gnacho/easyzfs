@@ -46,6 +46,60 @@ func TestIsZFSTask(t *testing.T) {
 	}
 }
 
+// El origen decide igual que el nombre y el comando: un fichero de cron con
+// nombre de ZFS que llama a un script propio es el caso casero de verdad, y no
+// dice "zfs" por ningún otro sitio. Las entradas salen del productor real
+// (parseCrontab), no escritas a mano, para que los campos vayan emparejados como
+// en producción (#310).
+func TestIsZFSTaskPorElOrigen(t *testing.T) {
+	casos := []struct {
+		linea, origen string
+		quiero        bool
+	}{
+		{"0 3 * * * root /root/scripts/snap.sh", "/etc/cron.d/zfs-backup", true},
+		{"0 3 * * * root /usr/local/bin/backup.sh tank", "/etc/cron.d/zfs-snapshots", true},
+		{"30 2 * * 0 root /opt/bin/scrub-semanal", "/etc/cron.d/sanoid-local", true},
+		// Control: el origen manda, pero solo cuando dice algo de ZFS.
+		{"0 3 * * * root /root/scripts/snap.sh", "/etc/cron.d/backups", false},
+		{"0 * * * * root /usr/sbin/logrotate /etc/logrotate.conf", "/etc/cron.d/logrotate", false},
+		{"@daily root /usr/bin/e2scrub_all", "/etc/cron.d/e2scrub_all", false},
+	}
+	for _, c := range casos {
+		tareas := parseCrontab(c.linea, c.origen, true)
+		if len(tareas) != 1 {
+			t.Fatalf("%q en %s: parseCrontab devolvió %d tareas, el caso no mide nada",
+				c.linea, c.origen, len(tareas))
+		}
+		tarea := tareas[0]
+		// Si el nombre o el comando ya casan, el caso no prueba el origen.
+		if c.quiero && (zfsTaskRe.MatchString(tarea.Name) || zfsTaskRe.MatchString(tarea.Command)) {
+			t.Errorf("el caso %q (%s) casa por nombre %q o comando %q, así que no mide el origen",
+				c.linea, c.origen, tarea.Name, tarea.Command)
+			continue
+		}
+		if got := isZFSTask(tarea); got != c.quiero {
+			t.Errorf("isZFSTask(name=%q cmd=%q origin=%q) = %v, esperaba %v",
+				tarea.Name, tarea.Command, tarea.Origin, got, c.quiero)
+		}
+	}
+}
+
+// El horario NO decide: es una línea de cron o un OnCalendar y no puede
+// contener nada del patrón, así que mirarlo era ocupar el sitio del origen con
+// una comprobación que no caza nunca.
+func TestElHorarioNoDecideSiUnaTareaEsZFS(t *testing.T) {
+	for _, sched := range []string{"0 3 * * *", "@daily", "@weekly",
+		"*-*-* 03:00:00", "Mon *-*-* 03:00:00", "*-*-01..07 15:00:00", "*-*-01,11,21 00:00:00"} {
+		if zfsTaskRe.MatchString(sched) {
+			t.Errorf("el horario %q casa con el patrón: la premisa de #310 ya no vale", sched)
+		}
+	}
+	// Y aunque casara, no se mira.
+	if isZFSTask(model.SysTimer{Name: "cosa.timer", Command: "/usr/bin/cosa", Schedule: "zfs"}) {
+		t.Error("una tarea sin ZFS en nombre, comando ni origen se da por ZFS por el horario")
+	}
+}
+
 // La propiedad de systemd es TimersCalendar, no OnCalendar. Las entradas son
 // salida LITERAL de 'systemctl show -p TimersCalendar --value' en systemd 262
 // (Arch) y 257 (Debian 13, el host de producción).
