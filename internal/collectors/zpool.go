@@ -1296,8 +1296,12 @@ var (
 	// dígito (como antes), pero no que sean enteros, porque zpool los
 	// abrevia a partir de 1024 ("1.02K"). Los contenedores raidz/mirror
 	// también los traen, pero solo se guardan los de las hojas.
-	vdevLineRe  = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+(\d\S*)(?:\s+(\S+)(?:\s+(\S+))?)?`)
-	scrubDoneRe = regexp.MustCompile(`scrub .* with (\d+) errors on (.+)$`)
+	vdevLineRe = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+(\d\S*)(?:\s+(\S+)(?:\s+(\S+))?)?`)
+	// scrubDoneRe — fin de scan: "scrub repaired ...", "thorough scrub
+	// repaired ...", "resilvered ..." y "resilvered (<vdev>) ..." (rebuild
+	// secuencial), todos con "with %llu errors on <ctime>". Antes exigía
+	// "scrub ", y el resilver terminado se quedaba sin errores ni fecha (#460).
+	scrubDoneRe = regexp.MustCompile(`(?:scrub|resilvered) .* with (\d+) errors on (.+)$`)
 	scrubPctRe  = regexp.MustCompile(`(\d+(?:\.\d+)?)%\s+done`)
 	scrubEtaRe  = regexp.MustCompile(`(\d+):(\d{2}):(\d{2}) to go`)
 	// reTrimVdev — estado de TRIM en la columna de un vdev HOJA de
