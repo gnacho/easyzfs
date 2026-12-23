@@ -208,6 +208,11 @@ type EventsCollector struct {
 	// reconexión descarta el tramo del búfer ya procesado sin depender del
 	// reloj.
 	lastEID uint64
+	// lastSec — hora (epoch) más reciente vista en un evento con eid. Es lo
+	// que distingue un tramo REPETIDO tras reconectar (horas iguales o
+	// anteriores) de un contador REINICIADO por recargar el módulo zfs (eids
+	// bajos con horas posteriores). Ver fresh.
+	lastSec int64
 	// ritmo — nil en producción (se construye con los valores por defecto).
 	// Los tests lo fijan ANTES de arrancar la goroutine para poder medir el
 	// comportamiento en milisegundos sin tocar nada global.
@@ -223,22 +228,51 @@ func NewEventsCollector(al *alerts.Alerter) *EventsCollector {
 // al arranque ni un tramo repetido tras una reconexión. Sin 'time' ni 'eid'
 // se procesa (fail-open): perder un aviso real es peor que repetir uno, y el
 // deduplicado del Alerter cubre la repetición.
+//
+// El eid es monótono durante la vida del MÓDULO zfs, no del proceso:
+// 'static uint64_t zevent_eid = 0' en module/zfs/fm.c, que vuelve a cero en
+// cada carga. La unit no depende de ZFS (para arrancar en hosts sin él) y el
+// bucle de Run reconecta siempre (#326), así que tras 'modprobe -r zfs &&
+// modprobe zfs' el proceso sigue vivo con el lastEID de la vida anterior. Con
+// solo comparar eids, todos los eventos nuevos se descartaban hasta que el
+// contador alcanzase al viejo (#356, medido: 0 de 200 aceptados con lastEID en
+// 5000), y cada comando zfs genera un history_event, así que eso son miles.
+//
+// La hora del evento lo distingue: un tramo repetido tras reconectar trae
+// horas iguales o anteriores a la más reciente vista; un contador reiniciado
+// trae eids bajos con horas POSTERIORES. Límite conocido: si además el reloj
+// retrocede durante la recarga, los eventos nuevos parecen repetidos y se
+// pierden hasta que la hora supere a la anterior.
 func (c *EventsCollector) fresh(ev map[string]string) bool {
+	sec, conHora := evSeconds(ev)
 	if eid, err := strconv.ParseUint(strings.TrimPrefix(ev["eid"], "0x"), 16, 64); err == nil && eid > 0 {
-		if eid <= c.lastEID {
+		// Estrictamente menor: el mismo eid es SIEMPRE el mismo evento repetido.
+		reiniciado := eid < c.lastEID && conHora && c.lastSec > 0 && sec > c.lastSec
+		if eid <= c.lastEID && !reiniciado {
 			return false
 		}
-		defer func() { c.lastEID = eid }()
+		c.lastEID = eid
+		if conHora && sec > c.lastSec {
+			c.lastSec = sec
+		}
 	}
-	m := evTimeRe.FindStringSubmatch(ev["time"])
-	if m == nil {
-		return true
-	}
-	sec, err := strconv.ParseInt(m[1], 16, 64)
-	if err != nil {
+	if !conHora {
 		return true
 	}
 	return sec >= c.since
+}
+
+// evSeconds — segundos epoch del evento, del primer token de 'time'.
+func evSeconds(ev map[string]string) (int64, bool) {
+	m := evTimeRe.FindStringSubmatch(ev["time"])
+	if m == nil {
+		return 0, false
+	}
+	sec, err := strconv.ParseInt(m[1], 16, 64)
+	if err != nil {
+		return 0, false
+	}
+	return sec, true
 }
 
 // Name implementa Collector.
