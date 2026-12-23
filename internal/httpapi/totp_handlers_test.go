@@ -307,7 +307,7 @@ func TestLoginConRecoveryCode(t *testing.T) {
 	cookie := loginOK(t, h)
 	enable2FA(t, h, cookie)
 	// Generar recovery codes.
-	rec := do2FAReq(t, h, cookie, "GET", "/api/me/2fa/recovery", "")
+	rec := do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{}`)
 	if rec.Code != 200 {
 		t.Fatalf("recovery status %d (%s)", rec.Code, rec.Body.String())
 	}
