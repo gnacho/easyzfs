@@ -286,6 +286,14 @@ func (s *Server) replaceDisk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Guarda: el disco nuevo debe ser al menos tan grande como el sustituido.
+	//
+	// Un 0 deja pasar a propósito: significa que el dispositivo no aparece
+	// como hoja de este pool, y entonces el `zpool replace` va a fallar él
+	// solo con su propio mensaje. Antes de #281 el 0 era además lo ÚNICO que
+	// devolvía VdevSize, así que esta guarda no llegó a dispararse nunca.
+	//
+	// Se compara el tamaño del vdev (que puede ser una partición) contra el
+	// del disco nuevo entero, igual que hace ZFS con el asize del vdev.
 	if oldSz, err := s.act.VdevSize(r.Context(), name, body.OldDev); err == nil && oldSz > 0 {
 		for _, d := range s.disks.Disks() {
 			if d.Dev == newBase && d.SizeBytes > 0 && d.SizeBytes < oldSz {

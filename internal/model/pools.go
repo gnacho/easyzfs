@@ -1,6 +1,25 @@
 package model
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
+
+// reContainerVdevName — nombre de vdev CONTENEDOR. Anclado a propósito: sin
+// vdev_type (la vía de texto de 'zpool status' no lo trae) es lo único que
+// separa un contenedor de un disco cuya etiqueta contenga 'mirror', 'raidz' o
+// 'spare'. Una partición llamada 'mirror-de-fotos' no es un contenedor.
+var reContainerVdevName = regexp.MustCompile(
+	`^(anymirror|mirror|raidz[123]?|draid[123]?(:\d+[dcs])*|spare|replacing)(-\d+)?$`)
+
+// IsContainerVdevName dice si el nombre es el de un vdev contenedor
+// ('raidz2-0', 'mirror-0', 'spare-1') y no el de un disco. Vive aquí, y no en
+// el colector, porque las acciones también tienen que descartarlos: en
+// 'zpool list -H -v' los contenedores y las hojas salen con la MISMA sangría
+// (un solo tabulador), así que el nombre es lo único que los distingue.
+func IsContainerVdevName(name string) bool {
+	return reContainerVdevName.MatchString(name)
+}
 
 // ClonePools devuelve copias independientes de los pools, incluidos los slices
 // de dentro.
