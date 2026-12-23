@@ -252,6 +252,11 @@ export interface Vdev {
   read_errors?: number;
   write_errors?: number;
   cksum_errors?: number;
+  // Crecimiento de cada contador desde la recolecta anterior: errores que
+  // están ocurriendo AHORA, y lo que dispara la alerta vdev_errors (#254).
+  read_recent?: number;
+  write_recent?: number;
+  cksum_recent?: number;
 }
 export interface Pool {
   name: string;
@@ -586,7 +591,7 @@ export interface PushSubscriptionJSON {
 // Debe casar con push.Tipos del backend: la API devuelve una preferencia por
 // cada tipo del catálogo y Ajustes las pinta todas, así que un tipo que falte
 // aquí sale como un interruptor sin nombre (#273).
-export type PushAlertTipo = 'pool_capacity' | 'pool_status' | 'pool_missing' | 'scrub_errors' | 'disk_temp' | 'smart_status';
+export type PushAlertTipo = 'pool_capacity' | 'pool_status' | 'pool_missing' | 'scrub_errors' | 'disk_temp' | 'smart_status' | 'vdev_errors';
 
 export interface PushPreference {
   tipo: PushAlertTipo;

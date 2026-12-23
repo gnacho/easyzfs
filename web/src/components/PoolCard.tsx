@@ -248,6 +248,13 @@ export function PoolCard({ pool, onChanged }: { pool: Pool; onChanged: () => voi
                 {t('vdev_errors')} {v.read_errors ?? 0}/{v.write_errors ?? 0}/{v.cksum_errors ?? 0}
               </span>
             )}
+            {/* Errores NUEVOS en la última pasada: lo accionable, frente al
+                acumulado de al lado, que puede ser de hace dos años. */}
+            {((v.read_recent ?? 0) + (v.write_recent ?? 0) + (v.cksum_recent ?? 0)) > 0 && (
+              <span className="badge err" style={{ padding: '1px 7px' }} title={t('vdev_errors_recent_hint')}>
+                {t('vdev_errors_recent')} +{v.read_recent ?? 0}/+{v.write_recent ?? 0}/+{v.cksum_recent ?? 0}
+              </span>
+            )}
             <span className="drole">{v.role !== '—' ? v.role : ''}</span>
             <span className="temp" style={{ marginLeft: 'auto' }}>{v.temp_c}°C</span>
             {v.replacing ? (

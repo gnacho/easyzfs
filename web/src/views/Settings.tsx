@@ -69,6 +69,7 @@ const TIPO_LABEL: Record<PushAlertTipo, I18nKey> = {
   scrub_errors: 's_pt_scrub_errors',
   disk_temp: 's_pt_disk_temp',
   smart_status: 's_pt_smart_status',
+  vdev_errors: 's_pt_vdev_errors',
 };
 
 // Opciones de hora 00–23 para el horario silencioso.

@@ -102,7 +102,9 @@ export class MockProvider implements DataProvider {
         // ONLINE y aun así acumulando errores de checksum: ZFS no degrada un
         // disco hasta que pasan de su umbral, así que esta banda solo se ve
         // mirando los contadores.
-        { dev: 'nvme1n1', path: '/dev/nvme1n1', role: 'raidz2', status: 'ONLINE', temp_c: 48, cksum_errors: 1044 },
+        // ONLINE con el contador alto y SUBIENDO: el caso que la app existe
+        // para no dejar pasar, porque el pool se lee como sano (#254).
+        { dev: 'nvme1n1', path: '/dev/nvme1n1', role: 'raidz2', status: 'ONLINE', temp_c: 48, cksum_errors: 1044, cksum_recent: 7 },
         { dev: '11111111-2222-3333-4444-555555555555', role: 'raidz2', status: 'FAULTED', temp_c: 0, read_errors: 37, write_errors: 2, cksum_errors: 9 },
       ],
       autotrim: false, checkpoint: true,
@@ -1050,7 +1052,7 @@ export class MockProvider implements DataProvider {
   getPushPreferences = async () => {
     await delay();
     return {
-      preferences: (['pool_capacity', 'pool_status', 'pool_missing', 'scrub_errors', 'disk_temp', 'smart_status'] as PushAlertTipo[])
+      preferences: (['pool_capacity', 'pool_status', 'pool_missing', 'scrub_errors', 'disk_temp', 'smart_status', 'vdev_errors'] as PushAlertTipo[])
         .map((tipo) => ({ tipo, enabled: true })),
     };
   };
