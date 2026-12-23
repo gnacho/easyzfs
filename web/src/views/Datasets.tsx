@@ -10,7 +10,7 @@ import { subscribeEvents } from '../data/events';
 import { getProvider } from '../data';
 
 export default function Datasets() {
-  const { t, isAdmin, caps } = useApp();
+  const { t, isAdmin, caps, notify } = useApp();
   const { openModal } = useModal();
   const { data, loading, reload } = useData((p) => p.getDatasets());
   const ops = useData((p) => p.getLongOps());
@@ -24,11 +24,14 @@ export default function Datasets() {
   const running = new Set((ops.data ?? []).filter((o) => o.status === 'running').map((o) => o.target));
 
   const [err, setErr] = useState('');
-  const dsAct = async (fn: () => Promise<void>) => {
+  // Tras montar/desmontar/promover se relee la lista (promover mueve el
+  // espacio usado entre el clon y su origen). El error se enseña en línea y
+  // como aviso: antes se guardaba y no se pintaba en ningún sitio, así que un
+  // desmontaje rechazado parecía no haber pasado nada (#437).
+  const dsAct = async (fn: () => Promise<void>, okMsg: string) => {
     setErr('');
-    // Tras montar/desmontar/promover se relee la lista (promover mueve el
-    // espacio usado entre el clon y su origen)
-    try { await fn(); reload(); } catch (e) { setErr(errorMessage(e, t)); }
+    try { await fn(); reload(); notify(okMsg, 'ok'); }
+    catch (e) { const m = errorMessage(e, t); setErr(m); notify(m, 'err'); }
   };
 
   // Glifo de árbol estilo mockup: "├─" para hijos, "└─" para el último hijo
@@ -45,6 +48,7 @@ export default function Datasets() {
   return (
     <div className="view">
       {loading && !data && <Spinner label={t('loading')} />}
+      {err && <p className="form-err" role="alert">{err}</p>}
       <div className="card tblwrap">
         <table className="data">
           <thead>
@@ -128,13 +132,13 @@ export default function Datasets() {
                   )}
                   {isAdmin && (
                     <button className="btn sm" title={t('ds_mount')}
-                      onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().mountDataset(d.name)); }}>
+                      onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().mountDataset(d.name), t('toast_ds_mounted')); }}>
                       {t('ds_mount')}
                     </button>
                   )}
                   {isAdmin && (
                     <button className="btn sm" title={t('ds_unmount')}
-                      onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().unmountDataset(d.name)); }}>
+                      onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().unmountDataset(d.name), t('toast_ds_unmounted')); }}>
                       {t('ds_unmount')}
                     </button>
                   )}
@@ -146,7 +150,7 @@ export default function Datasets() {
                   )}
                   {isAdmin && (
                     <button className="btn sm" title={t('ds_promote_hint')}
-                      onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().promoteDataset(d.name)); }}>
+                      onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().promoteDataset(d.name), t('toast_ds_promoted')); }}>
                       {t('ds_promote')}
                     </button>
                   )}
