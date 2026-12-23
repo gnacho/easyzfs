@@ -349,6 +349,20 @@ function BackupCard({ settings, onSave }: {
     return () => { alive = false; };
   }, []);
 
+  // Retención: borrador local que se guarda al salir del campo o con Enter.
+  // Guardar en cada pulsación mandaba "1" antes de "15" y un 0 al vaciarlo
+  // (rechazado), así que no se podía borrar para escribir otro número (#493).
+  const [retDraft, setRetDraft] = useState(String(settings.backup_retention_days));
+  useEffect(() => { setRetDraft(String(settings.backup_retention_days)); }, [settings.backup_retention_days]);
+  const commitRet = () => {
+    const n = Number(retDraft);
+    if (retDraft.trim() === '' || n === settings.backup_retention_days) {
+      setRetDraft(String(settings.backup_retention_days));
+      return;
+    }
+    void onSave({ backup_retention_days: n });
+  };
+
   const FREQS = [1, 6, 12, 24, 48, 72].map((h) => ({ v: String(h), label: t('bk_freq_h', { h }) }));
 
   const runNow = async () => {
@@ -411,8 +425,9 @@ function BackupCard({ settings, onSave }: {
           </div>
           <div style={{ width: 130 }}>
             <label htmlFor="bk-ret">{t('bk_retention')}</label>
-            <input id="bk-ret" type="number" min={1} max={30} value={settings.backup_retention_days}
-              onChange={(e) => { void onSave({ backup_retention_days: +e.target.value }); }} />
+            <input id="bk-ret" type="number" min={1} max={30} value={retDraft}
+              onChange={(e) => setRetDraft(e.target.value)} onBlur={commitRet}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRet(); } }} />
           </div>
         </div>
       </div>
@@ -1236,6 +1251,11 @@ export default function Settings() {
 
   const saveSettings = async (patch: Partial<SettingsData>) => {
     if (!settings) return;
+    // Valor anterior de las claves tocadas: si el servidor rechaza el cambio se
+    // restauran solo esas (el resto del formulario puede tener ediciones sin
+    // guardar). Antes el control se quedaba con el valor rechazado (#493).
+    const prev = Object.fromEntries(
+      (Object.keys(patch) as (keyof SettingsData)[]).map((k) => [k, settings[k]])) as Partial<SettingsData>;
     const next = { ...settings, ...patch };
     setSettings(next);
     setMsg(''); setErr('');
@@ -1243,7 +1263,10 @@ export default function Settings() {
       await getProvider().putSettings(next);
       setMsg(t('saved_ok'));
       notify(t('toast_saved'), 'ok');
-    } catch (e) { const m = errorMessage(e, t); setErr(m); notify(m, 'err'); }
+    } catch (e) {
+      setSettings((cur) => (cur ? { ...cur, ...prev } : cur));
+      const m = errorMessage(e, t); setErr(m); notify(m, 'err');
+    }
   };
 
   // Guardado de la tarjeta Datos y umbrales: feedback local (mensaje dentro de
