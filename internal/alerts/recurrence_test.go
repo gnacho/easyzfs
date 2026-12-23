@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"testing"
+	"time"
 
 	"easyzfs/internal/model"
 )
@@ -62,5 +63,36 @@ func TestTemperaturaConHisteresisYNivelActual(t *testing.T) {
 	}
 	if lvl := nivelGuardado(t, a, "disk.sda", "disk_temp"); lvl != "warn" {
 		t.Errorf("nivel tras la recaída = %s, esperaba warn", lvl)
+	}
+}
+
+// Un pool que deja de verse, vuelve y deja de verse otra vez: el segundo
+// "no importado" también avisa.
+func TestUnPoolQueDesapareceDosVecesAvisaDosVeces(t *testing.T) {
+	a, closeDB := newTestAlerter(t)
+	defer closeDB()
+	a.SetPoolMissingAfter(time.Minute)
+	sub := a.hub.Subscribe("")
+	ctx := context.Background()
+	envejecer := func() {
+		stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
+		if _, err := a.db.Exec(`INSERT INTO known_pools(name, first_seen_at, last_seen_at) VALUES('tank',?,?)
+			ON CONFLICT(name) DO UPDATE SET last_seen_at=excluded.last_seen_at`, stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	envejecer()
+	a.EvaluatePools(ctx, nil)
+	if n := alertasNuevas(sub); n != 1 {
+		t.Fatalf("primera desaparición: alert.new=%d, esperaba 1", n)
+	}
+	a.EvaluatePools(ctx, []model.Pool{{Name: "tank", Status: "ONLINE", TotalBytes: 100, UsedBytes: 10}})
+	if n := alertasNuevas(sub); n != 0 {
+		t.Fatalf("al volver: alert.new=%d, esperaba 0", n)
+	}
+	envejecer()
+	a.EvaluatePools(ctx, nil)
+	if n := alertasNuevas(sub); n != 1 {
+		t.Errorf("segunda desaparición: alert.new=%d, esperaba 1", n)
 	}
 }

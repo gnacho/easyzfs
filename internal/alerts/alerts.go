@@ -474,6 +474,8 @@ func (a *Alerter) trackPools(ctx context.Context, pools []model.Pool) {
 			p.Name, now.Format(time.RFC3339), now.Format(time.RFC3339)); err != nil {
 			log.Printf("alerts: known_pools upsert %s: %v", p.Name, err)
 		}
+		// Ha vuelto: si desaparece otra vez, es un episodio nuevo (#398).
+		a.clearKind(ctx, "pool."+p.Name, "pool_missing")
 	}
 	a.presentMu.Lock()
 	a.present = seen
