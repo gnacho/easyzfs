@@ -124,21 +124,44 @@ sysd() { # sysd <args…> — no-op en modo test (ROOT≠"")
 
 # --- cron→OnCalendar ---
 
-dow_to_names() { # dow_to_names <campo> → nombres systemd o falla
+# dow_to_names — campo día-de-semana de cron → nombres de systemd, o "*" si
+# resulta no restringir nada.
+#
+# Se expande a días sueltos en vez de traducir los rangos tal cual: en cron 0 y
+# 7 son los dos domingo, así que "0-7" es la semana ENTERA, y copiando el rango
+# salía "Sun..Sun", que systemd normaliza a "Sun" y deja el trabajo en semanal
+# (#292). Trabajando con el conjunto de días eso no puede pasar: si están los
+# siete, no hay restricción que poner.
+dow_to_names() {
   local dow="$1"
-  [ "$dow" = "*" ] && return 0
+  [ "$dow" = "*" ] && { echo "*"; return 0; }
   echo "$dow" | grep -qE '^[0-7](-[0-7])?(,[0-7](-[0-7])?)*$' || return 1
-  local names=(Sun Mon Tue Wed Thu Fri Sat Sun)
-  local out="" part a b
+  local names=(Sun Mon Tue Wed Thu Fri Sat)
+  local dias=(0 0 0 0 0 0 0) # dias[d]=1 si el día d (0=domingo) está incluido
+  local part a b d
   IFS=',' read -ra parts <<< "$dow"
   for part in "${parts[@]}"; do
     if [[ "$part" == *-* ]]; then
       a="${part%-*}"; b="${part#*-}"
-      out="${out:+$out,}${names[$a]}..${names[$b]}"
+      # cron no acepta rangos al revés y aquí tampoco: antes que adivinar qué
+      # quería decir, que falle y lo vea el usuario.
+      [ "$a" -le "$b" ] || return 1
+      for ((d = a; d <= b; d++)); do dias[d % 7]=1; done
     else
-      out="${out:+$out,}${names[$part]}"
+      dias[part % 7]=1
     fi
   done
+  local out=""
+  for d in 0 1 2 3 4 5 6; do
+    [ "${dias[d]}" = 1 ] && out="${out:+$out,}${names[d]}"
+  done
+  # Los siete días no restringen: ponerlos sería ruido y, mal traducidos, un
+  # horario distinto.
+  [ "$out" = "Sun,Mon,Tue,Wed,Thu,Fri,Sat" ] && out="*"
+  # Un conjunto vacío no es "sin restricción", es que no se ha entendido el
+  # campo. Dejarlo pasar generaría una expresión sin día de semana, o sea un
+  # trabajo que dispara TODOS los días.
+  [ -n "$out" ] || return 1
   echo "$out"
 }
 
@@ -151,17 +174,41 @@ step_conv() { # */n → 0/n; a-b → a..b (resto pasa tal cual)
   esac
 }
 
-cron_to_oncalendar() { # cron_to_oncalendar "<5 campos>" → OnCalendar (validado)
+# cron_to_oncalendar — 5 campos de cron → una expresión OnCalendar POR LÍNEA,
+# todas validadas.
+#
+# Son dos cuando el día del mes y el día de la semana están los dos
+# restringidos, porque ahí cron UNE los dos campos y OnCalendar los cruza
+# (#292). Lo dice el propio cron en src/cron.c: "'* * 1,15 * Sun' will run on
+# the first and fifteenth AND every Sunday... yes, it's bizarre. like many
+# bizarre things, it's the standard", y el código toma la rama `||` solo cuando
+# ninguno de los dos es '*'. Un timer admite varias líneas OnCalendar= y dispara
+# con cualquiera de ellas, que es exactamente esa unión; con una sola línea,
+# "0 3 1 * 1" pasaba de ~64 ejecuciones al año a la vez que el día 1 cae en
+# lunes, sin avisar de nada.
+cron_to_oncalendar() {
   local min hour dom mon dow
   read -r min hour dom mon dow <<< "$1"
-  local cal=""
+  local names="*"
   if [ "$dow" != "*" ]; then
-    local names; names="$(dow_to_names "$dow")" || die "día de semana no soportado para migrar: '$dow'"
-    cal="$names "
+    names="$(dow_to_names "$dow")" || die "día de semana no soportado para migrar: '$dow'"
   fi
-  cal="${cal}*-$(step_conv "$mon")-$(step_conv "$dom") $(step_conv "$hour"):$(step_conv "$min"):00"
-  systemd-analyze calendar "$cal" >/dev/null 2>&1 || die "OnCalendar inválido: '$cal'"
-  echo "$cal"
+  local hhmm="$(step_conv "$hour"):$(step_conv "$min"):00"
+  local fecha="*-$(step_conv "$mon")-$(step_conv "$dom")"
+  local cals=()
+  if [ "$names" = "*" ]; then
+    cals=("$fecha $hhmm")
+  elif [ "$dom" = "*" ]; then
+    cals=("$names $fecha $hhmm")
+  else
+    # Los dos restringidos: la unión, una línea cada mitad.
+    cals=("$names *-$(step_conv "$mon")-* $hhmm" "$fecha $hhmm")
+  fi
+  local cal
+  for cal in "${cals[@]}"; do
+    systemd-analyze calendar "$cal" >/dev/null 2>&1 || die "OnCalendar inválido: '$cal'"
+    echo "$cal"
+  done
 }
 
 special_to_oncalendar() {
@@ -233,9 +280,18 @@ cmd_cron_to_timer() { # cron-to-timer <fichero> <línea> <nombre>
     cmd="$(echo "$line" | cut -d' ' -f2-)"
   else
     local fields; fields="$(echo "$line" | awk '{print $1" "$2" "$3" "$4" "$5}')"
+    # Puede devolver DOS expresiones (día del mes + día de semana, #292). La
+    # sustitución hereda el set -e, así que un die de dentro aborta aquí.
     sched="$(cron_to_oncalendar "$fields")"
     cmd="$(echo "$line" | cut -d' ' -f6-)"
   fi
+  # Una línea OnCalendar= por expresión: el timer dispara con cualquiera.
+  local oncalendar=""
+  local expr
+  while IFS= read -r expr; do
+    [ -n "$expr" ] || continue
+    oncalendar="${oncalendar}OnCalendar=${expr}"$'\n'
+  done <<< "$sched"
   # los ficheros permitidos (/etc/crontab, /etc/cron.d/*) siempre llevan
   # campo de usuario entre schedule y comando
   user="$(echo "$cmd" | awk '{print $1}')"
@@ -260,8 +316,7 @@ EOF
 Description=$name (migrado de cron por EasyZFS)
 
 [Timer]
-OnCalendar=$sched
-Persistent=true
+${oncalendar}Persistent=true
 
 [Install]
 WantedBy=timers.target
@@ -275,7 +330,7 @@ EOF
 
   sysd daemon-reload
   sysd enable --now "$unit"
-  echo "cron-to-timer: $f línea $n → $unit ('$sched')"
+  echo "cron-to-timer: $f línea $n → $unit ('$(echo "$sched" | paste -sd"; " -)')"
 }
 
 [ $# -ge 1 ] || die "operación requerida: cron-set|timer-set|cron-to-timer"
