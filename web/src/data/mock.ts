@@ -391,7 +391,7 @@ export class MockProvider implements DataProvider {
   };
   confirm2FA = async (): Promise<TwoFARecovery> => { await delay(); throw new ApiError(400, 'demo_disabled', 'En modo demo la verificación en dos pasos no está disponible'); };
   disable2FA = async () => { await delay(); };
-  regenerateRecoveryCodes = async (): Promise<TwoFARecovery> => { await delay(); throw new ApiError(400, 'demo_disabled', 'En modo demo la verificación en dos pasos no está disponible'); };
+  regenerateRecoveryCodes = async (_code: string): Promise<TwoFARecovery> => { await delay(); throw new ApiError(400, 'demo_disabled', 'En modo demo la verificación en dos pasos no está disponible'); };
 
   // Avatares en memoria (object URLs): demo sin backend.
   private avatars = new Map<string, string>();

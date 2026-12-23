@@ -86,10 +86,10 @@ func conOrigen(t *testing.T, h http.Handler, c *http.Cookie, metodo, ruta string
 func TestRegenerarRecoveryCodesInvalidaLosAnteriores(t *testing.T) {
 	h := servidorRecovery(t, false)
 	cookie := loginOK(t, h)
-	enable2FA(t, h, cookie)
+	secret := enable2FA(t, h, cookie)
 
-	viejos := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{}`))
-	nuevos := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{}`))
+	viejos := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{"code":"`+codigoSiguiente(t, secret)+`"}`))
+	nuevos := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{"code":"`+viejos[0]+`"}`))
 	if viejos[0] == nuevos[0] {
 		t.Fatal("la segunda regeneración devolvió los mismos códigos: no se están regenerando")
 	}
@@ -109,9 +109,9 @@ func TestRegenerarRecoveryCodesInvalidaLosAnteriores(t *testing.T) {
 func TestRegenerarRecoveryCodesNoSeHaceConUnMetodoSeguro(t *testing.T) {
 	h := servidorRecovery(t, false)
 	cookie := loginOK(t, h)
-	enable2FA(t, h, cookie)
+	secret := enable2FA(t, h, cookie)
 
-	antes := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{}`))
+	antes := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{"code":"`+codigoSiguiente(t, secret)+`"}`))
 
 	for _, metodo := range []string{"GET", "HEAD"} {
 		rec := do2FAReq(t, h, cookie, metodo, "/api/me/2fa/recovery", "")
@@ -136,9 +136,9 @@ func TestRegenerarRecoveryCodesDesdeOtroOrigenSeRechaza(t *testing.T) {
 	t.Setenv("CSRF_CHECK", "1")
 	h := servidorRecovery(t, false)
 	cookie := loginOK(t, h)
-	enable2FA(t, h, cookie)
+	secret := enable2FA(t, h, cookie)
 
-	antes := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{}`))
+	antes := recoveryCodes(t, do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{"code":"`+codigoSiguiente(t, secret)+`"}`))
 
 	rec := conOrigen(t, h, cookie, "POST", "/api/me/2fa/recovery")
 	if rec.Code != http.StatusForbidden {

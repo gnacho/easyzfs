@@ -113,6 +113,17 @@ func enable2FA(t *testing.T, h http.Handler, cookie *http.Cookie) string {
 	return secret
 }
 
+// codigoSiguiente — código TOTP del paso siguiente. enable2FA ya gastó el
+// actual y validateTOTPOnce no deja reutilizarlo; la ventana ±1 admite este.
+func codigoSiguiente(t *testing.T, secret string) string {
+	t.Helper()
+	code, err := totp.GenerateCode(secret, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
 // --- Tests ---
 
 func TestLoginSin2FACreaSesion(t *testing.T) {
@@ -305,9 +316,9 @@ func TestMy2FADisableSinCodigoFallido(t *testing.T) {
 func TestLoginConRecoveryCode(t *testing.T) {
 	h := setup2FAServer(t)
 	cookie := loginOK(t, h)
-	enable2FA(t, h, cookie)
-	// Generar recovery codes.
-	rec := do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{}`)
+	secret := enable2FA(t, h, cookie)
+	// Generar recovery codes (pide el segundo factor, #378).
+	rec := do2FAReq(t, h, cookie, "POST", "/api/me/2fa/recovery", `{"code":"`+codigoSiguiente(t, secret)+`"}`)
 	if rec.Code != 200 {
 		t.Fatalf("recovery status %d (%s)", rec.Code, rec.Body.String())
 	}
