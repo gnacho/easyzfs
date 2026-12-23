@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"easyzfs/internal/actions"
@@ -36,6 +37,9 @@ import (
 
 // Server — dependencias inyectadas desde main (sin framework de DI).
 type Server struct {
+	// importing: ya hay una importación de copia aceptada y su swap está en
+	// marcha. Solo una puede ganar; el resto recibe 409 (#338).
+	importing    atomic.Bool
 	cfg          *config.Config
 	db           *sql.DB
 	auth         *auth.Manager
