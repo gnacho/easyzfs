@@ -24,7 +24,7 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
-  { version: '2.10.0', date: '', Demo: AutoUpdateDemo },
+  { version: '2.10.0', date: '2026-12-23', Demo: AutoUpdateDemo },
   { version: '2.9.37', date: '2026-12-19', Demo: TotpReplayDemo },
   { version: '2.9.35', date: '2026-12-15', Demo: ProxMenuxDemo },
   { version: '2.9.33', date: '2026-12-12', Demo: PublicVersionDemo },

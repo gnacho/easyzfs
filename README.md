@@ -441,6 +441,76 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.10.0
+
+A deep maintenance release: more than a hundred fixes since v2.9.37, a weekly auto-update that rolls back on its own, and an in-app changelog.
+
+**Upgrade notes**
+
+- **Auto-update is on by default (#436)**: once a week EasyZFS installs the latest release, checks that the service answers and goes back to the previous binary if it does not; a release that failed is skipped until a newer one is out. A switch in Settings turns it off.
+- **The root helpers now ship inside the binary (#303, #304)** and are synced on every update, including the weekly one (#317). Settings warns when the helpers on disk do not match the running version.
+- **Browser mutations from another site are rejected (#389)**: requests with `Sec-Fetch-Site: same-site` or `cross-site` get `403 csrf`. Scripts and other non-browser clients are not affected, and integrated mode is exempt.
+- **API changes**: regenerating 2FA recovery codes is `POST /api/me/2fa/recovery` (was a GET, #346); disabling or regenerating 2FA requires the second factor (#379); `PUT /api/channels/webhook` without `url` keeps the current webhook, `""` clears it (#502); concurrent backup imports get `409 import_in_progress` (#501).
+
+**New**
+
+- Weekly auto-update with health check and failback, with a switch in Settings (#436).
+- Per-device READ/WRITE/CKSUM error counters in the pool topology (#257).
+- Alerts for disk errors that are happening now, not for the running total (#275), and for failed scheduled jobs and replications (#473).
+- ZFS event alerts can be turned off in three groups (#455).
+- Replication prunes its `ezrepl-*` snapshots on the destination by retention (#475).
+- Telegram forum topics via an optional `message_thread_id` (#211).
+- Configurable disk temperature interval (#331).
+- In-app changelog with live demos, and a website tile in About (#439).
+
+**Alerts and notifications**
+
+- A FAULTED pool raised no alert (#224), and the ZFS event collector produced none either (#262, #327, #357, #359, #367).
+- An alert that escalates (#366), or that clears and comes back (#399), is notified again; repeated scrub/resilver events and a vdev that fails again too (#457). An active alert no longer falls off the list (#247).
+- Webhook retries do what they say (#233) and the URL stays out of the DLQ and the journal (#394); the URL is no longer served to non-admins (#342).
+- Email goes to every recipient (#323), the plain-text body uses `text/template` (#350), SMTP `tls` is implicit TLS and `starttls` is mandatory (#425), and swapping the mailer is race-free (#363).
+- ntfy JSON goes to the root URL and syslog is sent as notice (#423); Web Push no longer follows redirects (#372) and uses a stable Topic (#427).
+
+**Pools, disks and readings**
+
+- Temperatures no longer go to the wrong disk (#249, #272), and live temperatures reach by-id and partition vdevs (#498).
+- Real last-scrub date (#253), scan progress per ZFS version and paused scrubs (#277), abbreviated scrub error counts (#459), finished resilvers in text status (#461), TRIM status visible at last (#283).
+- Vdevs classified by type and class (#221), auxiliary vdevs read correctly (#261), RAID-Z expansion attaches by by-id path (#471), the "new disk not smaller" guard works (#282).
+- SMART: logs read under the keys `smartctl` emits (#264), CRC growth blamed on the right disk (#251), a failed read no longer turns lifetime CRC into new errors (#465).
+- Mounted disks, btrfs included, are no longer offered as free or allowed to be powered off (#285, #377, #392); create pool no longer offers disks in use (#487).
+- ARC hit ratio of the sampling interval (#337), last throughput kept when `zpool iostat` fails (#467), kernel features gated on the loaded module version (#469).
+
+**Snapshots, replication and scheduled tasks**
+
+- Snapshot retention is per job and bounded (#226, #396), and pruning only deletes snapshots the scheduler created (#238).
+- Replication: job identity for snapshots and bookmarks (#228), the SSH key is rebuilt instead of failing forever (#245, #387), `force_full` only destroys the destination on real divergence (#407), and a missing destination is recreated instead of getting stuck (#409).
+- One run per job at a time (#352), and a task colliding with the same operation in progress is skipped, not failed (#477).
+- cron: editing a schedule no longer leaves a runnable copy in `/etc/cron.d` (#291, #431), migrations keep the schedule, the shell and backslashes (#293, #297, #302, #412), and schedules cron refuses are rejected (#306).
+- systemd timers: the calendar is read from the right property (#266) and timestamps carry their time zone (#287).
+- `zfs diff` paths (#280) and the root dataset snapshot is no longer always recursive (#483).
+
+**Security**
+
+- Commands are only elevated when the sudoers allows them (#236), and the root helper rejects paths outside `/etc/cron.d` and control characters (#300, #381).
+- Login rate limiting can no longer be bypassed (#340, #344, #351); own password change is rate limited and audited (#383); recovery codes work on the 2FA step (#414).
+- Changing the key of an encrypted dataset checks the current passphrase first (#418).
+- The activity log records API keys, channels, updates and 2FA (#370).
+
+**Robustness**
+
+- Command timeouts are enforced, with sudo too (#243, #420, #335).
+- Backups: imports EasyZFS could not start with are rejected (#385), systemd restarts after an import (#313), overlapping imports can no longer install an unverified database (#501), a second backup in the same second keeps the first (#405).
+- Updates: rollback actually exists (#230), a failed apply drops `.pending-apply` (#416), and an open wizard follows an update already in progress (#452).
+- Settings reject out-of-range values (#319) and channel/settings saves no longer overwrite each other (#502).
+- Series and maintenance: no raw purge after a failed rollup (#355), the raw/daily boundary comes from the data (#325, #218).
+
+**Web interface**
+
+- Views, modals, Settings and the dashboard show load errors with Retry instead of a blank page or an endless spinner (#441, #445, #479, #481, #489).
+- Rejected saves in Settings and push preferences are reverted (#494, #496); a mistyped dataset quota is rejected (#485); the 2FA panel no longer reports 2FA as off when the request fails (#492).
+- Only an `unauthorized` 401 ends the session (#447), and views reload after an SSE reconnect (#450).
+- Login tells rate limiting and an expired 2FA step apart (#443); Datasets shows mount, unmount and promote errors (#438).
+
 ### v2.9.37
 
 - **Repeated TOTP codes are rejected during sign-in and when enabling 2FA (#199, CWE-294)**: a TOTP code could be replayed within its 30 s validity window because nothing tracked which codes had already been accepted. Each account now remembers the last code consumed and refuses to accept it again until the time step moves on.
