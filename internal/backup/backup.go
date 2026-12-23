@@ -141,9 +141,18 @@ func (s *Store) Run(ctx context.Context) (*File, error) {
 	}
 	name := "app-" + time.Now().Format("20060102-150405") + ".db"
 	path := filepath.Join(s.dir, name)
+	// Dos respaldos en el mismo segundo comparten nombre. VACUUM INTO falla
+	// si el fichero existe, y el Remove de abajo borraba entonces el respaldo
+	// bueno del anterior (#404). Los Run no se solapan (CAS de running), así
+	// que comprobar aquí basta.
+	if _, err := os.Lstat(path); err == nil {
+		return nil, fmt.Errorf("ya existe un respaldo de este mismo segundo (%s)", name)
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	// VACUUM INTO: copia online consistente de la BD (compatible con WAL).
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
-		os.Remove(path)
+		os.Remove(path) // el parcial es de este Run: antes no existía
 		return nil, fmt.Errorf("vacuum into: %w", err)
 	}
 	fi, err := os.Stat(path)
