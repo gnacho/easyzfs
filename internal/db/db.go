@@ -248,6 +248,40 @@ func schemaVersion(ctx context.Context, d *sql.DB) (int, error) {
 	return version, nil
 }
 
+// CheckImportable — ¿arrancaría EasyZFS con esta base? Lo usa la importación
+// de copias de seguridad ANTES de instalarla (#384). Solo comprobaba que fuera
+// SQLite sano: el .db de otra aplicación pasaba, se instalaba y el arranque
+// moría en Migrate (log.Fatalf, servicio caído y arreglo por SSH). Exige lo
+// mismo que el arranque: tabla de versiones con una versión que este binario
+// conozca, y usuarios.
+func CheckImportable(ctx context.Context, path string) error {
+	d, err := sql.Open("sqlite", "file:"+path+"?_pragma=query_only(1)")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	version, err := schemaVersion(ctx, d)
+	if err != nil {
+		return fmt.Errorf("no es una copia de seguridad de EasyZFS: %w", err)
+	}
+	if version == 0 {
+		return fmt.Errorf("no es una copia de seguridad de EasyZFS: la base está vacía")
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("copia de una versión más nueva de EasyZFS (esquema v%d, esta versión llega a v%d): "+
+			"actualiza EasyZFS antes de importarla", version, len(migrations))
+	}
+	var users int
+	if err := d.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users'`).Scan(&users); err != nil {
+		return err
+	}
+	if users == 0 {
+		return fmt.Errorf("no es una copia de seguridad de EasyZFS: no tiene tabla de usuarios")
+	}
+	return nil
+}
+
 // Migrate aplica las migraciones pendientes en orden (cada una en su tx).
 func Migrate(ctx context.Context, d *sql.DB) error {
 	version, err := schemaVersion(ctx, d)
