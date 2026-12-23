@@ -12,7 +12,6 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"easyzfs/internal/actions"
@@ -27,6 +26,7 @@ import (
 	"easyzfs/internal/longops"
 	"easyzfs/internal/notifier"
 	"easyzfs/internal/push"
+	"easyzfs/internal/ratelimit"
 	"easyzfs/internal/replication"
 	"easyzfs/internal/scheduler"
 	"easyzfs/internal/settings"
@@ -265,31 +265,12 @@ func (s *Server) Handler() http.Handler {
 }
 
 // rateGuard — limita mutaciones a 30 por minuto por IP. Solo lectura (GET/HEAD)
-// sin límite. El bucket es en memoria (sin persistencia, aceptable para LAN).
-type rateGuardBucket struct {
-	mu   sync.Mutex
-	hits map[string][]time.Time
-}
+// sin límite. En memoria, sin persistencia: aceptable para LAN, y queda detrás
+// de la autenticación (el middleware de auth envuelve a este), así que solo lo
+// alcanza quien ya tiene sesión o clave válida.
+const rateGuardPerMin = 30
 
-func (b *rateGuardBucket) allow(ip string, now time.Time, max int, window time.Duration) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	list := b.hits[ip]
-	cutoff := now.Add(-window)
-	j := 0
-	for ; j < len(list) && list[j].Before(cutoff); j++ {
-	}
-	list = list[j:]
-	if len(list) >= max {
-		b.hits[ip] = list
-		return false
-	}
-	list = append(list, now)
-	b.hits[ip] = list
-	return true
-}
-
-var rateGuardGlobal = &rateGuardBucket{hits: map[string][]time.Time{}}
+var rateGuardGlobal = ratelimit.New(rateGuardPerMin, time.Minute)
 
 func (s *Server) rateGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -297,11 +278,7 @@ func (s *Server) rateGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ip := r.RemoteAddr
-		if idx := strings.LastIndex(ip, ":"); idx != -1 {
-			ip = ip[:idx]
-		}
-		if !rateGuardGlobal.allow(ip, time.Now(), 30, time.Minute) {
+		if !rateGuardGlobal.Allow(ratelimit.HostOf(r.RemoteAddr)) {
 			writeErr(w, http.StatusTooManyRequests, "rate_limited",
 				"demasiadas peticiones; inténtalo de nuevo en unos segundos")
 			return
