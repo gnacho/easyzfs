@@ -102,6 +102,46 @@ func TestSysTaskMigrateNoEscribeSiLaLineaCambio(t *testing.T) {
 	}
 }
 
+// Y lo que cron sí entiende tiene que llegar al helper tal cual, sin que la
+// validación nueva se lleve por delante horarios que funcionaban: nombres de
+// día, rangos y pasos son sintaxis legítima y frecuente en un crontab real.
+func TestSysTaskSetScheduleDejaPasarLaSintaxisBuena(t *testing.T) {
+	for _, sched := range []string{"0 3 * * mon-fri", "0 3 * * sun,2-4", "*/15 * * * *", "0 3 31 feb *", "@weekly", "*/60 3 * * *"} {
+		t.Run(sched, func(t *testing.T) {
+			svc, log := sysTaskFixture(t, cronFileFixture)
+			if err := svc.SysTaskSetSchedule(context.Background(), "tester", tareaScrub(), sched); err != nil {
+				t.Fatalf("rechaza %q, que cron acepta: %v", sched, err)
+			}
+			out, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatalf("no se llamó al helper: %v", err)
+			}
+			if got := strings.TrimSpace(string(out)); !strings.HasSuffix(got, sched) {
+				t.Errorf("el helper recibió %q, esperaba que terminara en %q", got, sched)
+			}
+		})
+	}
+}
+
+// El error que vuelve tiene que decir QUÉ campo está mal: la interfaz enseña el
+// mensaje del servidor tal cual (errorMessage → e.message), y ante cinco campos
+// un "entrada inválida" a secas deja al administrador buscando a ciegas.
+func TestSysTaskSetScheduleDiceQueCampoFalla(t *testing.T) {
+	svc, _ := sysTaskFixture(t, cronFileFixture)
+	err := svc.SysTaskSetSchedule(context.Background(), "tester", tareaScrub(), "0 25 * * *")
+	if err == nil {
+		t.Fatal("acepta la hora 25")
+	}
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("no es ErrInvalidInput, la API no respondería 400: %v", err)
+	}
+	for _, quiero := range []string{"hora", "25"} {
+		if !strings.Contains(err.Error(), quiero) {
+			t.Errorf("el mensaje no menciona %q: %v", quiero, err)
+		}
+	}
+}
+
 func TestSysTaskMigrateLlamaAlHelper(t *testing.T) {
 	svc, log := sysTaskFixture(t, cronFileFixture)
 	if err := svc.SysTaskMigrate(context.Background(), "tester", tareaScrub(), "scrub-mensual"); err != nil {
@@ -128,6 +168,16 @@ func TestSysTaskSetScheduleGuardas(t *testing.T) {
 		"linea 0":              {model.SysTimer{Source: "cron", Origin: "/etc/cron.d/zfs-tasks", Line: 0, Command: "/bin/true"}, "0 5 15 * *", ErrInvalidInput},
 		"schedule invalido":    {tareaScrub(), "0 5 15 *", ErrInvalidInput},
 		"schedule con shell":   {tareaScrub(), "0 5 15 * *; rm -rf /", ErrInvalidInput},
+		// Lo que la clase de caracteres dejaba pasar: cron descarta la entrada
+		// y la tarea editada deja de ejecutarse sin decir nada (#305).
+		"hora 25":          {tareaScrub(), "0 25 * * *", ErrInvalidInput},
+		"minuto 60":        {tareaScrub(), "60 3 * * *", ErrInvalidInput},
+		"dia del mes 32":   {tareaScrub(), "0 3 32 * *", ErrInvalidInput},
+		"dia de semana 8":  {tareaScrub(), "0 3 * * 8", ErrInvalidInput},
+		"nombre que no es": {tareaScrub(), "0 3 * * lunes", ErrInvalidInput},
+		"rango invertido":  {tareaScrub(), "0 3 * * fri-2", ErrInvalidInput},
+		"paso cero":        {tareaScrub(), "*/0 3 * * *", ErrInvalidInput},
+		"cinco palabras":   {tareaScrub(), "abc def ghi jkl mno", ErrInvalidInput},
 	}
 	for nombre, c := range casos {
 		t.Run(nombre, func(t *testing.T) {
