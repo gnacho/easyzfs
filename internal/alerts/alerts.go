@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"easyzfs/internal/channels"
@@ -29,8 +30,14 @@ type Alerter struct {
 	st   *settings.Store
 	push *push.Sender      // puede ser nil (push no configurado)
 	wh   *webhook.Notifier // puede ser nil (webhook desactivado)
-	mail *notifier.Mailer  // puede ser nil (email desactivado)
-	ch   *channels.Client  // puede ser nil (ntfy/gotify/syslog desactivados)
+	// mail — atómico porque es el ÚNICO de estos que cambia en caliente:
+	// applyMailer (httpapi) lo sustituye cada vez que un admin guarda o borra
+	// el canal email, mientras los colectores lanzan alertas (#362). nil =
+	// email desactivado. push, wh y ch solo se fijan en main ANTES de que
+	// arranquen los colectores; si alguno pasa a cambiarse en caliente,
+	// necesita el mismo trato.
+	mail atomic.Pointer[notifier.Mailer]
+	ch   *channels.Client // puede ser nil (ntfy/gotify/syslog desactivados)
 
 	// poolMissingAfter — ventana para alertar de pool conocido no importado
 	// (#136). 0 = default (5 min).
@@ -69,7 +76,8 @@ func (a *Alerter) SetPush(s *push.Sender) { a.push = s }
 func (a *Alerter) SetWebhook(w *webhook.Notifier) { a.wh = w }
 
 // SetEmail conecta el canal de email (opcional; nil = sin email).
-func (a *Alerter) SetEmail(m *notifier.Mailer) { a.mail = m }
+// Seguro con alertas en vuelo: ver el campo mail.
+func (a *Alerter) SetEmail(m *notifier.Mailer) { a.mail.Store(m) }
 
 // SetChannels conecta los canales ntfy/gotify/syslog (opcional; nil = sin ellos).
 func (a *Alerter) SetChannels(c *channels.Client) { a.ch = c }
@@ -195,8 +203,10 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 		})
 	}
 	// Email: a los usuarios con email + tipo habilitado. Best-effort async.
-	if a.mail != nil && kind != "" {
-		go a.notifyEmail(level, source, target, kind, params, now)
+	// Una sola lectura: la alerta usa el mismo mailer para todos sus
+	// destinatarios aunque el canal se reconfigure a mitad del envío.
+	if m := a.mail.Load(); m != nil && kind != "" {
+		go a.notifyEmail(m, level, source, target, kind, params, now)
 	}
 	// Canales ntfy/gotify/syslog: un solo destino configurado por env, texto
 	// compuesto en el idioma por defecto (es_ES). Best-effort async.
@@ -214,7 +224,7 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 // y el tipo habilitado. Compone el texto con el catálogo i18n del push
 // (push.Compose) en el idioma del usuario; destinatario en bruto nunca se
 // loguea. Modo best-effort: log y sigue.
-func (a *Alerter) notifyEmail(level, source, target, kind string, params map[string]any, ts time.Time) {
+func (a *Alerter) notifyEmail(m *notifier.Mailer, level, source, target, kind string, params map[string]any, ts time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	rows, err := a.db.QueryContext(ctx,
@@ -245,7 +255,7 @@ func (a *Alerter) notifyEmail(level, source, target, kind string, params map[str
 			continue
 		}
 		title, body := push.Compose(d.lang, kind, params)
-		if err := a.mail.Send(ctx, []string{d.email}, d.lang, notifier.Alert{
+		if err := m.Send(ctx, []string{d.email}, d.lang, notifier.Alert{
 			Level: level, Source: source, Target: target, Timestamp: ts,
 		}, title, body); err != nil {
 			log.Printf("alerts: email a usuario %s: %v", d.user, err)
