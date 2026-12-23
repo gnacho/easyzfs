@@ -82,9 +82,11 @@ export function TwoFAPanel() {
     if (!window.confirm(t('s_2fa_regen_warn'))) return;
     setBusy(true); setErr('');
     try {
-      const rec = await getProvider().regenerateRecoveryCodes();
+      // Pide el segundo factor, igual que desactivar (#378).
+      const rec = await getProvider().regenerateRecoveryCodes(code.trim());
       setRecovery(rec);
       setCodes(rec.codes);
+      setCode('');
     } catch (e) { setErr(errorMessage(e, t)); }
     setBusy(false);
   };
@@ -148,9 +150,6 @@ export function TwoFAPanel() {
           <div style={{ display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge tone="ok" dot={false}>{t('s_2fa_on')}</Badge>
             <span className="muted">{t('s_2fa_recovery_d')}</span>
-            <button className="btn sm" onClick={() => void regen()} disabled={busy} title={t('s_2fa_regen')}>
-              <IconRefresh size={14} aria-hidden="true" /> {t('s_2fa_regen')}
-            </button>
           </div>
 
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
@@ -179,6 +178,10 @@ export function TwoFAPanel() {
               <input inputMode="numeric" autoComplete="one-time-code" value={code}
                 onChange={(e) => setCode(e.target.value)} placeholder="000000"
                 style={{ maxWidth: 140 }} required />
+              <button type="button" className="btn sm" onClick={() => void regen()}
+                disabled={busy || code.trim().length < 6} title={t('s_2fa_regen')}>
+                <IconRefresh size={14} aria-hidden="true" /> {t('s_2fa_regen')}
+              </button>
               <button type="submit" className="btn sm" disabled={busy || code.trim().length < 6}>
                 {t('s_2fa_disable')}
               </button>

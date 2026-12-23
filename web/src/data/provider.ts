@@ -53,7 +53,7 @@ export interface DataProvider {
   setup2FA(): Promise<TwoFASetup>;
   confirm2FA(code: string): Promise<TwoFARecovery>;
   disable2FA(code: string): Promise<void>;
-  regenerateRecoveryCodes(): Promise<TwoFARecovery>;
+  regenerateRecoveryCodes(code: string): Promise<TwoFARecovery>;
 
   // Usuarios (admin)
   getUsers(): Promise<UserInfo[]>;

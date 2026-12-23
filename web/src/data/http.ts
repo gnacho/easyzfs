@@ -123,7 +123,7 @@ export class HttpProvider implements DataProvider {
   setup2FA = () => post<TwoFASetup>('/me/2fa/setup');
   confirm2FA = (code: string) => post<TwoFARecovery>('/me/2fa/confirm', { code });
   disable2FA = (code: string) => post<void>('/me/2fa/disable', { code });
-  regenerateRecoveryCodes = () => post<TwoFARecovery>('/me/2fa/recovery');
+  regenerateRecoveryCodes = (code: string) => post<TwoFARecovery>('/me/2fa/recovery', { code });
 
   // Avatar: el blob ya viene recortado y re-codificado (webp/jpeg) del
   // diálogo de recorte; se manda crudo como importBackup.

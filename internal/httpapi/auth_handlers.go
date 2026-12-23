@@ -528,6 +528,19 @@ func (s *Server) my2FAStatus(w http.ResponseWriter, r *http.Request) {
 // lo guarda como provisional (totp_enabled=0) y devuelve el QR.
 func (s *Server) my2FASetup(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
+	// Con el 2FA activo, SetTOTPSecret lo apagaba (totp_enabled=0) sin pedir
+	// código: una sesión robada se lo quitaba de encima saltándose
+	// my2FADisable (#378). Para cambiar de app hay que desactivarlo antes.
+	enabled, err := s.users.TOTPEnabled(r.Context(), user)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	if enabled {
+		writeErr(w, http.StatusConflict, "already_enabled",
+			"la verificación en dos pasos ya está activa; desactívala antes de configurarla de nuevo")
+		return
+	}
 	secret, err := totp.Secret()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "totp_error", err.Error())
@@ -623,13 +636,7 @@ func (s *Server) my2FADisable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "not_enabled", "la verificación en dos pasos no está activa")
 		return
 	}
-	secret, _ := s.users.TOTPSecret(r.Context(), user)
-	ok := totp.Validate(strings.TrimSpace(body.Code), secret, time.Now())
-	if !ok && s.useRecoveryCode(r.Context(), user, body.Code) {
-		ok = true
-	}
-	if !ok {
-		writeErr(w, http.StatusUnauthorized, "bad_code", "código incorrecto")
+	if !s.checkOwnCode(w, r, user, body.Code) {
 		return
 	}
 	if err := s.users.TOTPDisable(r.Context(), user); err != nil {
@@ -655,6 +662,12 @@ func (s *Server) my2FADisable(w http.ResponseWriter, r *http.Request) {
 // No se puede ofrecer un GET que los lea sin regenerarlos: se guardan como
 // hash SHA-256 y no hay forma de recuperarlos.
 func (s *Server) my2FARecovery(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
 	user := auth.UserFromContext(r.Context())
 	enabled, err := s.users.TOTPEnabled(r.Context(), user)
 	if err != nil {
@@ -663,6 +676,11 @@ func (s *Server) my2FARecovery(w http.ResponseWriter, r *http.Request) {
 	}
 	if !enabled {
 		writeErr(w, http.StatusBadRequest, "not_enabled", "la verificación en dos pasos no está activa")
+		return
+	}
+	// Códigos nuevos = acceso sin el móvil para siempre: pide el segundo
+	// factor igual que desactivarlo (#378).
+	if !s.checkOwnCode(w, r, user, body.Code) {
 		return
 	}
 	if err := s.users.ClearRecoveryCodes(r.Context(), user); err != nil {
@@ -707,4 +725,28 @@ func qrDataURL(otpauth string) string {
 		return "" // sin QR: el front ofrece pegar la clave otpauth manualmente
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+}
+
+// checkOwnCode — exige un código TOTP (anti-replay) o de recuperación del
+// propio usuario para gestionar su 2FA. Limitado como el login, con una clave
+// aparte para que los fallos aquí no bloqueen el login del usuario. false =
+// respuesta ya escrita.
+func (s *Server) checkOwnCode(w http.ResponseWriter, r *http.Request, user, code string) bool {
+	key := "2fa|" + loginKey(r, user)
+	now := time.Now()
+	if ok, retry := s.loginLimiter.allow(key, now); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "rate_limited", "demasiados intentos; inténtalo más tarde")
+		return false
+	}
+	secret, err := s.users.TOTPSecret(r.Context(), user)
+	if err == nil && secret != "" &&
+		(s.validateTOTPOnce(r.Context(), user, secret, strings.TrimSpace(code), now) ||
+			s.useRecoveryCode(r.Context(), user, code)) {
+		s.loginLimiter.success(key)
+		return true
+	}
+	s.loginLimiter.failure(key, now)
+	writeErr(w, http.StatusUnauthorized, "bad_code", "código incorrecto")
+	return false
 }
