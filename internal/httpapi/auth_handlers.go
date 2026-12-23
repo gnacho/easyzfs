@@ -394,7 +394,7 @@ func (s *Server) validateTOTPOnce(ctx context.Context, user, secret, code string
 
 // useRecoveryCode — verifica y gasta un recovery code (hash SHA-256).
 func (s *Server) useRecoveryCode(ctx context.Context, user, code string) bool {
-	hash := totp.RecoveryHash(strings.TrimSpace(code))
+	hash := totp.RecoveryHash(totp.NormalizeRecovery(code))
 	used, err := s.users.UseRecoveryCode(ctx, user, hash)
 	return err == nil && used
 }

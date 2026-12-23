@@ -205,3 +205,26 @@ func containsRune(s string, r rune) bool {
 	}
 	return false
 }
+
+// #413: el código de recuperación casa aunque llegue en mayúsculas, sin
+// guiones o con espacios (teclado de móvil, copia a mano).
+func TestNormalizeRecovery(t *testing.T) {
+	code, err := RecoveryCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if NormalizeRecovery(code) != code {
+		t.Fatalf("un código recién generado no queda igual: %q -> %q", code, NormalizeRecovery(code))
+	}
+	for in, want := range map[string]string{
+		"abc-def-ghj-kmn":     "abc-def-ghj-kmn",
+		"Abc-def-ghj-kmn":     "abc-def-ghj-kmn",
+		"ABCDEFGHJKMN":        "abc-def-ghj-kmn",
+		" abc def ghj kmn \t": "abc-def-ghj-kmn",
+		"abc-def":             "abcdef",
+	} {
+		if got := NormalizeRecovery(in); got != want {
+			t.Errorf("NormalizeRecovery(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
