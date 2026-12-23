@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -228,7 +229,7 @@ func (s *Sender) sendTo(ctx context.Context, sub subscription, a Alert) {
 		Subscriber:      s.cfg.VAPIDSubject,
 		VAPIDPublicKey:  s.cfg.VAPIDPublicKey,
 		VAPIDPrivateKey: s.cfg.VAPIDPrivateKey,
-		Topic:           a.Kind, // coalescing en tránsito (dispositivo offline)
+		Topic:           pushTopic(a.Kind, a.Source), // coalescing en tránsito (#426)
 		TTL:             ttlFor(a.Level),
 	}
 	if a.Level == "crit" {
@@ -287,6 +288,22 @@ func (s *Sender) sendTo(ctx context.Context, sub subscription, a Alert) {
 			return // 2xx: entregado al push service
 		}
 	}
+}
+
+// pushTopic — cabecera Topic del mensaje push. Con topic, el push service
+// SUSTITUYE el mensaje pendiente del mismo topic, TTL y Urgency incluidos
+// (RFC 8030 §5.4). Antes era solo el kind, así que con el dispositivo sin
+// conexión una crítica de temperatura de sda la pisaba un aviso de sdb y
+// llegaba solo el aviso (#426). Ahora agrupa lo mismo que el tag de la
+// notificación (kind:source): las repeticiones y escalados de UNA alerta se
+// sustituyen entre sí, las de otro disco o pool no.
+//
+// El RFC exige como mucho 32 caracteres base64url (si no, 400), y un source
+// como zed.<clase>.<pool>.<disco> lleva puntos y puede ser más largo: por eso
+// se usa un resumen. 24 bytes en base64url sin relleno son 32 caracteres justos.
+func pushTopic(kind, source string) string {
+	sum := sha256.Sum256([]byte(kind + ":" + source))
+	return base64.RawURLEncoding.EncodeToString(sum[:24])
 }
 
 // jitter — entre el 50% y el 100% de d (evita reintentos sincronizados).

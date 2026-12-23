@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -396,5 +398,53 @@ func TestURLFor(t *testing.T) {
 		if got := urlFor(target); got != want {
 			t.Errorf("urlFor(%q) = %q, esperado %q", target, got, want)
 		}
+	}
+}
+
+// #426: el Topic cumple RFC 8030 (<= 32 caracteres base64url), es estable para
+// una misma alerta y distinto para otro sujeto del mismo kind.
+func TestPushTopic(t *testing.T) {
+	valid := regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+	a := pushTopic("disk_temp", "disk.sda")
+	for _, tp := range []string{a, pushTopic("zfs_checksum_error", "zed.ereport.fs.zfs.checksum.bigtank.ata-WDC_WD80EFAX-68KNBN0_VAKXXXXX")} {
+		if !valid.MatchString(tp) {
+			t.Errorf("topic %q no cumple RFC 8030", tp)
+		}
+	}
+	if pushTopic("disk_temp", "disk.sda") != a {
+		t.Error("misma alerta, topic distinto: no coalescería sus repeticiones")
+	}
+	if pushTopic("disk_temp", "disk.sdb") == a {
+		t.Error("otro disco con el mismo topic: el push service sustituiría una alerta por otra")
+	}
+}
+
+// #426: en el cable, dos alertas del mismo kind sobre sujetos distintos llevan
+// Topic distinto.
+func TestNotifyTopicPorSujeto(t *testing.T) {
+	var mu sync.Mutex
+	var topics []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		topics = append(topics, r.Header.Get("Topic"))
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	d := nuevaBD(t)
+	s := New(cfgConClaves(t), d, hubFalso{})
+	p256dh, auth := clavesSub(t)
+	if err := s.Subscribe(context.Background(), "admin", srv.URL+"/push/abc", p256dh, auth, "es", "", "test"); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	for _, dev := range []string{"sda", "sdb"} {
+		s.Notify(context.Background(), Alert{Level: "crit", Source: "disk." + dev, Target: "disks:" + dev,
+			Kind: "disk_temp", Params: map[string]any{"dev": dev, "temp": 70, "threshold": 65}})
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(topics) != 2 || topics[0] == "" || topics[0] == topics[1] {
+		t.Fatalf("topics = %q, esperaba dos distintos y no vacíos", topics)
 	}
 }
