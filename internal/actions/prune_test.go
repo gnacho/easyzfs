@@ -21,6 +21,9 @@ const (
 
 var pruneCutoff = time.Unix(1700000000, 0) // nov-2023
 
+// pruneJob — job que poda en el arnés (#395).
+const pruneJob = 7
+
 // pruneHarness monta un zfs falso que sirve `table` ante `zfs list` y anota
 // cada `zfs destroy`. Devuelve lo destruido, en orden.
 func pruneHarness(t *testing.T, table, dataset string) ([]string, int, error) {
@@ -54,7 +57,7 @@ func pruneHarness(t *testing.T, table, dataset string) ([]string, int, error) {
 	if err := db.Migrate(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
-	n, err := NewService(d).SnapshotPrune(context.Background(), "test", dataset, pruneCutoff)
+	n, err := NewService(d).SnapshotPrune(context.Background(), "test", dataset, pruneJob, pruneCutoff)
 
 	b, _ := os.ReadFile(logf)
 	var got []string
@@ -157,5 +160,34 @@ func TestSnapshotPruneEmptyDatasetDestroysNothing(t *testing.T) {
 	}
 	if n != 0 || len(got) > 0 {
 		t.Errorf("destruidos %v (n=%d) con dataset vacío", got, n)
+	}
+}
+
+// #395: retención por job. El job 7 (horario, retención corta) no puede podar
+// los snapshots del job 8 (diario, retención larga) del mismo árbol. Los
+// nombres de antes de #395 no dicen de quién son: los sigue podando cualquiera.
+func TestSnapshotPruneSoloLoDelJob(t *testing.T) {
+	table := strings.Join([]string{
+		row("tank/datos@easyzfs-auto-20200101-0300-j7", epochOld),      // sí: del job 7
+		row("tank/datos/hijo@easyzfs-auto-20200101-0300-j7", epochOld), // sí: del job 7, en el árbol
+		row("tank/datos@easyzfs-auto-20200101-0000-j8", epochOld),      // no: del job 8
+		row("tank/datos/hijo@easyzfs-auto-20200101-0000-j8", epochOld), // no: del job 8
+		row("tank/datos@easyzfs-auto-20200101-0000-j70", epochOld),     // no: 70 no es 7
+		row("tank/datos@easyzfs-auto-20200101-0100", epochOld),         // sí: anterior a #395
+		row("tank/datos@easyzfs-auto-20200101-0300-j7x", epochOld),     // no: no es nuestro
+		row("tank/datos@easyzfs-auto-20990101-0300-j7", epochFuture),   // no: posterior al corte
+	}, "\n") + "\n"
+
+	got, n, err := pruneHarness(t, table, "tank/datos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"tank/datos@easyzfs-auto-20200101-0300-j7",
+		"tank/datos/hijo@easyzfs-auto-20200101-0300-j7",
+		"tank/datos@easyzfs-auto-20200101-0100",
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") || n != 3 {
+		t.Errorf("destruidos = %v (n=%d)\nesperados   = %v", got, n, want)
 	}
 }

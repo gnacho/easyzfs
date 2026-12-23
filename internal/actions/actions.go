@@ -831,7 +831,11 @@ func (s *Service) SnapshotRollback(ctx context.Context, actor, full string) erro
 
 // SnapshotPrune — borra snapshots automáticos del dataset más viejos que cutoff.
 // Devuelve cuántos se han borrado. Usado por el scheduler (retención).
-func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, cutoff time.Time) (int, error) {
+//
+// jobID (#395): solo se borra lo que creó ese job y lo anterior a #395, que no
+// dice de quién es. Antes cualquier job podaba los snapshots de todos los del
+// mismo árbol, y mandaba la retención más corta.
+func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, jobID int64, cutoff time.Time) (int, error) {
 	out, err := executil.Run(ctx, 15*time.Second, "zfs", "list", "-Hp", "-r",
 		"-t", "snapshot", "-o", "name,creation", dataset)
 	if err != nil {
@@ -849,7 +853,10 @@ func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, cuto
 		ds, snap, ok := strings.Cut(f[0], "@")
 		// El scheduler crea con -r: podar el dataset y todo su árbol.
 		inTree := ds == dataset || strings.HasPrefix(ds, dataset+"/")
-		if !ok || !inTree || !model.IsAutoSnapName(snap) {
+		if !ok || !inTree {
+			continue
+		}
+		if owner, auto := model.AutoSnapOwner(snap); !auto || (owner != 0 && owner != jobID) {
 			continue
 		}
 		// Fail-closed: esto es la antesala de un `zfs destroy`, así que una

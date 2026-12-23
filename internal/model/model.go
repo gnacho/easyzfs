@@ -5,7 +5,7 @@ package model
 
 import (
 	"regexp"
-	"strings"
+	"strconv"
 	"time"
 )
 
@@ -365,7 +365,36 @@ const AutoSnapPrefix = "easyzfs-auto-"
 // sin podar nada de lo creado en el pasado.
 const AutoSnapLayout = "20060102-1504"
 
-var reAutoSnap = regexp.MustCompile(`^` + regexp.QuoteMeta(AutoSnapPrefix) + `[0-9]{8}-[0-9]{4}$`)
+// Desde #395 el nombre lleva además el job que lo creó ("-j<id>"): la poda de
+// un job solo toca lo suyo. Los nombres sin sufijo son anteriores y siguen
+// siendo automáticos (dueño 0).
+var reAutoSnap = regexp.MustCompile(`^` + regexp.QuoteMeta(AutoSnapPrefix) + `([0-9]{8}-[0-9]{4})(?:-j([1-9][0-9]{0,17}))?$`)
+
+// AutoSnapName — nombre del snapshot que crea el job jobID en el instante t.
+func AutoSnapName(t time.Time, jobID int64) string {
+	return AutoSnapPrefix + t.Format(AutoSnapLayout) + "-j" + strconv.FormatInt(jobID, 10)
+}
+
+// AutoSnapOwner — job que creó un snapshot automático: 0 si es de antes de
+// #395 (sin sufijo), ok=false si el nombre no es automático.
+func AutoSnapOwner(name string) (jobID int64, ok bool) {
+	m := reAutoSnap.FindStringSubmatch(name)
+	if m == nil {
+		return 0, false
+	}
+	// Y que la fecha exista de verdad (20261350-9999 encaja con el patrón).
+	if _, err := time.Parse(AutoSnapLayout, m[1]); err != nil {
+		return 0, false
+	}
+	if m[2] == "" {
+		return 0, true
+	}
+	id, err := strconv.ParseInt(m[2], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
 
 // IsAutoSnapName dice si un nombre de snapshot lo creó el scheduler. Mira el
 // nombre entero, no solo el prefijo: la poda ejecuta `zfs destroy`, y con el
@@ -373,10 +402,6 @@ var reAutoSnap = regexp.MustCompile(`^` + regexp.QuoteMeta(AutoSnapPrefix) + `[0
 // "easyzfs-auto-antes-de-migrar" se borraba en la siguiente pasada de
 // retención. El criterio es "lo que YO creé", no "lo que se me parece".
 func IsAutoSnapName(name string) bool {
-	if !reAutoSnap.MatchString(name) {
-		return false
-	}
-	// Y que la fecha exista de verdad (20261350-9999 encaja con el patrón).
-	_, err := time.Parse(AutoSnapLayout, strings.TrimPrefix(name, AutoSnapPrefix))
-	return err == nil
+	_, ok := AutoSnapOwner(name)
+	return ok
 }

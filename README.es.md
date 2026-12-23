@@ -111,9 +111,10 @@ la única herramienta de su categoría.
 
 - Pools, datasets, snapshots, discos (SMART), temperaturas, en vivo por SSE
 - Tareas programadas: snapshots, scrubs, tests SMART
-  (`easyzfs-auto-AAAAMMDD-HHMM` con retención por tarea; la poda solo borra los
-  snapshots que ha creado ella, así que un nombre puesto a mano está a salvo
-  aunque empiece por el prefijo)
+  (`easyzfs-auto-AAAAMMDD-HHMM` más el id de la tarea, `-j<id>`, con retención
+  por tarea: cada tarea solo poda los snapshots que ha creado ella, así que los
+  escalones horario/diario/semanal sobre el mismo dataset funcionan, y un
+  nombre puesto a mano está a salvo aunque empiece por el prefijo)
 - Vista de tareas del sistema: timers de systemd + cron (solo lectura)
 - Filtro de inventario de discos físicos: zvols, loop, particiones eMMC de
   boot y otros pseudo-dispositivos quedan ocultos; eMMC/USB sin SAT
