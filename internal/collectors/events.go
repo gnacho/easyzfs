@@ -212,7 +212,19 @@ type EventsCollector struct {
 	// Los tests lo fijan ANTES de arrancar la goroutine para poder medir el
 	// comportamiento en milisegundos sin tocar nada global.
 	ritmo *ritmo
+	// sinAlerta — clases desconocidas ya registradas, para avisar de cada una
+	// UNA vez y no una por evento (#358). Solo lo toca dispatch, que corre en
+	// la goroutine del seguidor.
+	sinAlerta map[string]bool
+	// logf — nil en producción (log.Printf). Los tests lo cambian para contar
+	// líneas sin tocar el logger global.
+	logf func(format string, args ...any)
 }
+
+// maxClasesSinAlerta — tope del conjunto de clases desconocidas recordadas: el
+// conjunto real es pequeño y fijo, el tope es por si un flujo mal formado
+// inventa clases.
+const maxClasesSinAlerta = 64
 
 // NewEventsCollector crea el colector de eventos ZFS.
 func NewEventsCollector(al *alerts.Alerter) *EventsCollector {
@@ -401,8 +413,7 @@ func eventVdev(ev map[string]string) string {
 	return ""
 }
 
-// dispatch mapea un evento ZFS a alerta (o lo ignora: config_sync, trim_*,
-// scrub_start y cualquier clase desconocida son ruido → solo log debug).
+// dispatch mapea un evento ZFS a alerta (o lo ignora: ver sinAlertaLog).
 // Source "zed.<class>": distinto del polling ("pool.<name>", "scrub.<name>")
 // para que el dedupe por source+message no colisione entre vías.
 func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
@@ -490,7 +501,35 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 				"vdev_state", map[string]any{"pool": pool, "vdev": devLabel, "state": state})
 		}
 	default:
-		// config_sync, trim_start/finish, scrub_start, desconocidos: ruido.
-		log.Printf("events: %s pool=%s (sin alerta)", class, pool)
+		c.sinAlertaLog(class, pool)
 	}
+}
+
+// sinAlertaLog — qué se registra de un evento que no produce alerta (#358).
+//
+// Las clases sysevent.fs.zfs.* son avisos de ciclo de vida (config_sync,
+// trim_*, scrub_start, pool_import...) y entre ellas history_event, que sale
+// con CADA comando zfs, incluidos los snapshots de las tareas de la propia
+// app: medido en un host real, 512 en dos horas. Registrarlas una a una
+// convertía el journal en un eco de 'zfs history'. Se callan.
+//
+// Cualquier otra clase desconocida (un ereport nuevo de una versión de ZFS
+// posterior, por ejemplo) sí interesa, pero basta con saber que existe: se
+// registra la primera vez y no más.
+func (c *EventsCollector) sinAlertaLog(class, pool string) {
+	if strings.HasPrefix(class, "sysevent.fs.zfs.") {
+		return
+	}
+	if c.sinAlerta == nil {
+		c.sinAlerta = map[string]bool{}
+	}
+	if c.sinAlerta[class] || len(c.sinAlerta) >= maxClasesSinAlerta {
+		return
+	}
+	c.sinAlerta[class] = true
+	logf := c.logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	logf("events: clase %s sin alerta (pool=%s); no se volverá a registrar", class, pool)
 }
