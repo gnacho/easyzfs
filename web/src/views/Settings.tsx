@@ -6,13 +6,13 @@
 //   Acerca de: ancho completo (4 tiles + fila PWA/check-updates admin + sistema)
 // "Comprobar actualizaciones": botón manual (admin) + check pasivo semanal
 // (ver ui/releasecheck.ts); el ribbon superior lo muestra App.tsx.
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { getProvider } from '../data';
 import { errorMessage, useApp } from '../ui/store';
 import { fmtBytes, timeAgo } from '../ui/format';
 import { basePath } from '../data/base';
 import { Seg, Select, Spinner, Switch, Badge } from '../components/ui';
-import { Logo, IconCode, IconList, IconHeart, IconShield, IconCheck, IconUpload, IconCamera, IconChev, IconData, IconUser, IconX, IconTrash, IconLock, IconBell, IconMail, IconPencil, IconLogout, IconLanguages, IconSend, IconError, IconWarn } from '../components/icons';
+import { Logo, IconCode, IconList, IconGlobe, IconShield, IconCheck, IconUpload, IconCamera, IconChev, IconData, IconUser, IconX, IconTrash, IconLock, IconBell, IconMail, IconPencil, IconLogout, IconLanguages, IconSend, IconError, IconWarn } from '../components/icons';
 import { useModal } from '../components/Modal';
 import { AvatarCropDialog } from '../components/AvatarCropDialog';
 import { TwoFAPanel } from '../components/TwoFA';
@@ -26,6 +26,9 @@ import type {
   BackupStatus, ChannelInfo, ChannelName, ChannelPatch, ChannelsStatus, Lang, PushAlertTipo, PushPreference,
   Settings as SettingsData, UpdateStatus,
 } from '../data/types';
+
+// Registro de cambios interno (#435): chunk aparte, solo se descarga al abrirlo.
+const ChangelogModal = lazy(() => import('../changelog/ChangelogModal'));
 
 // Evento beforeinstallprompt (PWA), no tipado en lib.dom
 interface BeforeInstallPromptEvent extends Event {
@@ -1112,6 +1115,7 @@ export default function Settings() {
   const [installEvt, setInstallEvt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installed, setInstalled] = useState(isStandalone());
   const [adminPanel, setAdminPanel] = useState<'backup' | 'users' | 'apikeys' | 'channels' | null>(null);
+  const [chlogOpen, setChlogOpen] = useState(false);
   // Snapshot de los umbrales guardados (para resaltar los campos modificados
   // y limpiar la marca al guardar) + mensaje de feedback local de la tarjeta.
   const [threshSaved, setThreshSaved] = useState<ThreshSnapshot | null>(null);
@@ -1449,11 +1453,11 @@ export default function Settings() {
               <a className="abouttile" href={REPO_URL} target="_blank" rel="noreferrer">
                 <IconCode size={14} /><span>{t('ab_code')}</span>
               </a>
-              <a className="abouttile" href="https://easyzfs.cloudless.club" target="_blank" rel="noreferrer">
+              <button type="button" className="abouttile" onClick={() => setChlogOpen(true)} aria-haspopup="dialog">
                 <IconList size={14} /><span>{t('ab_chlog')}</span>
-              </a>
-              <a className="abouttile" href="https://ko-fi.com/gnacho" target="_blank" rel="noreferrer">
-                <IconHeart size={14} /><span>{t('ab_kofi')}</span>
+              </button>
+              <a className="abouttile" href="https://easyzfs.cloudless.club" target="_blank" rel="noreferrer">
+                <IconGlobe size={14} /><span>{t('ab_web')}</span>
               </a>
               <a className="abouttile" href="https://cloudless.club" target="_blank" rel="noreferrer">
                 <IconShield size={14} /><span>{t('ab_priv')}</span>
@@ -1478,6 +1482,12 @@ export default function Settings() {
             {isAdmin && <UpdateCheckRow version={version?.version} />}
           </div>
         </div>
+      )}
+
+      {chlogOpen && (
+        <Suspense fallback={null}>
+          <ChangelogModal installed={version?.version} onClose={() => setChlogOpen(false)} />
+        </Suspense>
       )}
 
       {msg && <p style={{ fontSize: 13, color: 'var(--ok)', fontWeight: 600, marginTop: 12 }} role="status">{msg}</p>}
