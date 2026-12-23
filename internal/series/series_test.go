@@ -68,7 +68,7 @@ func TestRange_FiltraYDowsample(t *testing.T) {
 	d.Exec("INSERT INTO series(source, ts, value) VALUES ('disk.sda.temp', strftime('%Y-%m-%dT%H:%M:%SZ', ?, 'unixepoch'), 42)", base.Add(10*time.Minute).Unix())
 
 	from, to := base.Unix(), now.Unix()
-	got, err := Range(context.Background(), d, "pool.tank.used_pct", from, to, 50, 30)
+	got, err := Range(context.Background(), d, "pool.tank.used_pct", from, to, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestRange_Vacio(t *testing.T) {
 	if err := db.Migrate(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Range(context.Background(), d, "pool.tank.used_pct", 100, 200, 50, 30)
+	got, err := Range(context.Background(), d, "pool.tank.used_pct", 100, 200, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestRollupYRangeDiario(t *testing.T) {
 	// Range con rango largo (50 días) combina daily + raw y no rompe.
 	from := now.AddDate(0, 0, -50).Unix()
 	to := now.Unix()
-	pts, err := Range(context.Background(), d, "pool.tank.used_pct", from, to, 100, 30)
+	pts, err := Range(context.Background(), d, "pool.tank.used_pct", from, to, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestRangeCortoNoUsaDaily(t *testing.T) {
 		now.AddDate(0, 0, -60).Format("2006-01-02")); err != nil {
 		t.Fatal(err)
 	}
-	pts, err := Range(context.Background(), d, "pool.tank.used_pct", now.Add(-2*24*time.Hour).Unix(), now.Unix(), 100, 30)
+	pts, err := Range(context.Background(), d, "pool.tank.used_pct", now.Add(-2*24*time.Hour).Unix(), now.Unix(), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
