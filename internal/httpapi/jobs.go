@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -138,7 +139,18 @@ func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.act.AuditOnly(r.Context(), actor(r), "job.delete", j.Target, map[string]any{"id": id})
+	s.forgetJobFailed(r, fmt.Sprintf("job:%d", id))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// forgetJobFailed — despeja el aviso job_failed de un job borrado (#472).
+// Las tablas jobs y replication_jobs no usan AUTOINCREMENT: SQLite reutiliza
+// el id del último job borrado, y sin despejar, el primer fallo del job nuevo
+// refrescaría en silencio la alerta del viejo en vez de avisar.
+func (s *Server) forgetJobFailed(r *http.Request, source string) {
+	if s.alerter != nil {
+		s.alerter.ClearKind(r.Context(), source, scheduler.JobFailedKind)
+	}
 }
 
 // runJob — POST /api/jobs/{id}/run → 202 (ejecución en segundo plano;
