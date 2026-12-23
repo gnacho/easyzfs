@@ -118,34 +118,67 @@ ssd 450971566080 1748134858752 210 96 230686720 101187584
 	}
 }
 
+// Salida LITERAL de 'zpool history -i rpool' del host de producción
+// (zfs-2.4.4-pve1). La duración va ENTRE el timestamp y el comando y en
+// milisegundos, no como sufijo en segundos: el fixture anterior usaba
+// '(6.06s)', una forma que zpool no ha impreso en ninguna versión, así que
+// ninguna entrada real llegaba a tener duración y una de cada cuatro
+// mostraba '(4ms)' pegado al comando (#270).
 func TestParseHistory(t *testing.T) {
-	out := `History for 'tank':
-2026-07-01.03:12:05 zpool create tank raidz sdb sdc sdd (2.10s)
-2026-07-22.09:41:18 zpool checkpoint tank (0.61s)
-2026-07-29.06:00:00 zfs set compression=zstd tank/backups (0.04s)
-2026-07-30.06:00:01 zpool scrub tank (14250.80s)
-2026-08-01.06:00:02 zfs snapshot -r tank@easyzfs-auto-20260801-0600
-... 12 earlier entries ...
+	out := `History for 'rpool':
+2026-12-22.14:45:01 zfs snapshot -o com.sun:auto-snapshot-desc=- rpool@zfs-auto-snap_frequent-2026-12-22-1345
+2026-12-22.14:45:01 [txg:945956] destroy rpool@zfs-auto-snap_frequent-2026-12-22-1245 (13188)  
+2026-12-22.14:45:01 (5ms) ioctl destroy_snaps
+    input:
+        snaps:
+            rpool@zfs-auto-snap_frequent-2026-12-22-1245
+        defer
+
+2026-12-22.14:45:01 zfs destroy -d rpool@zfs-auto-snap_frequent-2026-12-22-1245
+2026-12-22.14:45:01 [txg:945957] set rpool/ROOT@zfs-auto-snap_frequent-2026-12-22-1345 (13592) com.sun:auto-snapshot-desc=-
+2026-12-22.14:45:01 (48ms) ioctl snapshot
+2025-06-28.22:52:19 [txg:4] create pool version 5000; software version zfs-2.2.7-0-ge269af1b3; uts proxmox 6.8.12-9-pve
 `
 	entries := parseHistory(out)
-	if len(entries) != 5 {
-		t.Fatalf("entradas = %d, esperaba 5 (%v)", len(entries), entries)
+	// Las líneas de continuación ('input:', 'snaps:', los nombres sangrados,
+	// 'defer') y la cabecera NO son entradas.
+	if len(entries) != 7 {
+		t.Fatalf("entradas = %d, esperaba 7 (%v)", len(entries), entries)
 	}
-	first := entries[0]
-	if first.Command != "zpool create tank raidz sdb sdc sdd" || first.DurationSec != 2.10 {
-		t.Errorf("primera = %+v", first)
+	cases := []struct {
+		i   int
+		cmd string
+		dur float64
+	}{
+		{0, "zfs snapshot -o com.sun:auto-snapshot-desc=- rpool@zfs-auto-snap_frequent-2026-12-22-1345", 0},
+		// El '(13188)' final es el id del dataset, NO una duración.
+		{1, "[txg:945956] destroy rpool@zfs-auto-snap_frequent-2026-12-22-1245 (13188)", 0},
+		// Duración en ms → segundos, y fuera del texto del comando.
+		{2, "ioctl destroy_snaps", 0.005},
+		{3, "zfs destroy -d rpool@zfs-auto-snap_frequent-2026-12-22-1245", 0},
+		{4, "[txg:945957] set rpool/ROOT@zfs-auto-snap_frequent-2026-12-22-1345 (13592) com.sun:auto-snapshot-desc=-", 0},
+		{5, "ioctl snapshot", 0.048},
 	}
-	// zpool history imprime en hora local; el parser convierte a UTC.
-	lt := first.Ts.In(time.Local)
-	if lt.Year() != 2026 || lt.Month() != 7 || lt.Day() != 1 || lt.Hour() != 3 {
-		t.Errorf("ts = %v", first.Ts)
+	for _, tc := range cases {
+		got := entries[tc.i]
+		if got.Command != tc.cmd {
+			t.Errorf("entrada %d: comando = %q, esperaba %q", tc.i, got.Command, tc.cmd)
+		}
+		if got.DurationSec != tc.dur {
+			t.Errorf("entrada %d: duración = %v, esperaba %v", tc.i, got.DurationSec, tc.dur)
+		}
 	}
-	last := entries[len(entries)-1]
-	if last.DurationSec != 0 || last.Command != "zfs snapshot -r tank@easyzfs-auto-20260801-0600" {
-		t.Errorf("última (sin duración) = %+v", last)
+	// zpool history imprime en hora local (localtime_r + '%F.%T'); el parser
+	// convierte a UTC.
+	lt := entries[0].Ts.In(time.Local)
+	if lt.Year() != 2026 || lt.Month() != 12 || lt.Day() != 22 || lt.Hour() != 14 || lt.Minute() != 45 {
+		t.Errorf("ts = %v", entries[0].Ts)
 	}
-	if entries[3].DurationSec != 14250.80 {
-		t.Errorf("duración scrub = %v", entries[3].DurationSec)
+	// Orden cronológico: la entrada de 2025 va al final tal y como llega, el
+	// parser NO reordena (zpool ya emite en orden; aquí se comprueba que el
+	// ring la conserva en su sitio).
+	if entries[6].Ts.In(time.Local).Year() != 2025 {
+		t.Errorf("última entrada = %+v", entries[6])
 	}
 }
 
@@ -155,7 +188,7 @@ func TestParseHistory(t *testing.T) {
 func TestParseHistoryStreamGrande(t *testing.T) {
 	var sb strings.Builder
 	for i := 0; i < 300000; i++ {
-		fmt.Fprintf(&sb, "2026-07-01.03:%02d:%02d zpool scrub tank (10.0s)\n", i/60%60, i%60)
+		fmt.Fprintf(&sb, "2026-07-01.03:%02d:%02d (10ms) ioctl scrub\n", i/60%60, i%60)
 	}
 	sb.WriteString("2026-08-02.22:00:00 zfs snapshot tank@final\n")
 	entries := parseHistoryStream(strings.NewReader(sb.String()))

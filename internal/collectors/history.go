@@ -22,12 +22,17 @@ import (
 // historyKeep — máximo de entradas cacheadas por pool.
 const historyKeep = 100
 
-// histRe — líneas 'YYYY-MM-DD.HH:MM:SS comando' (la fecha usa punto como
-// separador fecha/hora, p.ej. '2026-08-01.06:12:33 zpool scrub tank').
-var histRe = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})\.(\d{2}):(\d{2}):(\d{2})\s+(.*)$`)
-
-// histDurRe — sufijo de duración de 'zpool history -i': '... (6.06s)'.
-var histDurRe = regexp.MustCompile(`\((\d+(?:\.\d+)?)s\)\s*$`)
+// histRe — líneas 'YYYY-MM-DD.HH:MM:SS[ (Nms)] comando' (la fecha usa punto
+// como separador fecha/hora, p.ej. '2026-08-01.06:12:33 zpool scrub tank').
+//
+// La duración va ENTRE el timestamp y el comando, y siempre en milisegundos:
+// zpool la pega al buffer de la fecha con " (%lldms)" antes de imprimir el
+// comando (zpool_main.c, print_history_records), igual en 2.1, 2.2, 2.3 y
+// master. Solo la traen las entradas internas de 'zpool history -i'.
+//
+// Tiene que ir anclada a esa posición: las entradas internas acaban en un
+// '(N)' que NO es una duración ('[txg:946968] snapshot rpool/x@y (14521)').
+var histRe = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})\.(\d{2}):(\d{2}):(\d{2})(?: \((\d+)ms\))?\s+(.*)$`)
 
 // parseHistoryLine convierte una línea de 'zpool history -i' en entrada.
 // Líneas no reconocibles (huecos '...', continuaciones) devuelven ok=false.
@@ -42,11 +47,11 @@ func parseHistoryLine(line string) (model.HistoryEntry, bool) {
 	h, _ := strconv.Atoi(m[4])
 	mi, _ := strconv.Atoi(m[5])
 	s, _ := strconv.Atoi(m[6])
-	cmd := strings.TrimSpace(m[7])
+	cmd := strings.TrimSpace(m[8])
 	var dur float64
-	if dm := histDurRe.FindStringSubmatch(cmd); dm != nil {
-		dur, _ = strconv.ParseFloat(dm[1], 64)
-		cmd = strings.TrimSpace(histDurRe.ReplaceAllString(cmd, ""))
+	if m[7] != "" {
+		ms, _ := strconv.ParseFloat(m[7], 64)
+		dur = ms / 1000
 	}
 	return model.HistoryEntry{
 		Ts:          time.Date(y, time.Month(mo), d, h, mi, s, 0, time.Local).UTC(),
