@@ -452,6 +452,76 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.10.0
+
+Una versión de mantenimiento a fondo: más de cien correcciones desde la v2.9.37, una actualización automática semanal que vuelve atrás sola y un registro de cambios dentro de la app.
+
+**Notas de actualización**
+
+- **La actualización automática viene activada (#436)**: una vez por semana EasyZFS instala la última versión, comprueba que el servicio responde y, si no, vuelve al binario anterior. Una versión que falló se salta hasta que salga otra más nueva. Se desactiva con un interruptor en Ajustes.
+- **Los helpers de root van dentro del binario (#303, #304)** y se sincronizan en cada actualización, también en la semanal (#317). Ajustes avisa si los helpers del disco no son los de la versión en marcha.
+- **Se rechazan las modificaciones que llegan desde otro sitio en el navegador (#389)**: una petición con `Sec-Fetch-Site: same-site` o `cross-site` recibe `403 csrf`. Los scripts y demás clientes que no son navegador no se ven afectados, y el modo integrado queda fuera.
+- **Cambios en la API**: regenerar los códigos de recuperación del 2FA es `POST /api/me/2fa/recovery` (antes era un GET, #346). Desactivar o regenerar el 2FA pide el segundo factor (#379). `PUT /api/channels/webhook` sin `url` conserva el webhook actual y `""` lo borra (#502). Dos importaciones de copia a la vez reciben `409 import_in_progress` (#501).
+
+**Novedades**
+
+- Actualización automática semanal con comprobación de arranque, vuelta atrás e interruptor en Ajustes (#436).
+- Contadores de errores de lectura, escritura y checksum por dispositivo en la topología del pool (#257).
+- Alertas por errores de disco que están ocurriendo ahora, no por el total acumulado (#275), y por tareas programadas o réplicas que fallan (#473).
+- Las alertas de eventos ZFS se pueden desactivar en tres grupos (#455).
+- La réplica poda sus snapshots `ezrepl-*` en el destino según la retención (#475).
+- Temas de foro de Telegram con un `message_thread_id` opcional (#211).
+- Intervalo de lectura de temperatura de discos configurable (#331).
+- Registro de cambios dentro de la app con demos en vivo, y un acceso a la web en Acerca de (#439).
+
+**Alertas y notificaciones**
+
+- Un pool FAULTED no generaba ninguna alerta (#224), y el colector de eventos de ZFS tampoco (#262, #327, #357, #359, #367).
+- Una alerta que empeora (#366), o que se resuelve y vuelve (#399), se notifica otra vez. Lo mismo con los eventos de scrub o resilver repetidos y con un vdev que vuelve a fallar (#457). Una alerta activa ya no se cae del final de la lista (#247).
+- Los reintentos del webhook hacen lo que dicen (#233) y la URL ya no acaba en la DLQ ni en el journal (#394). Tampoco se sirve a quien no es admin (#342).
+- El correo llega a todos los destinatarios (#323), el texto plano usa `text/template` (#350), SMTP `tls` es TLS implícito y `starttls` es obligatorio (#425), y el cambio de mailer no tiene carreras (#363).
+- El JSON de ntfy va a la URL raíz y syslog se envía como notice (#423). Web Push ya no sigue redirecciones (#372) y usa un Topic estable (#427).
+
+**Pools, discos y lecturas**
+
+- Las temperaturas ya no se atribuyen al disco equivocado (#249, #272), y la temperatura en vivo llega a los vdevs by-id y con partición (#498).
+- Fecha real del último scrub (#253), progreso del scan según la versión de ZFS y scrubs en pausa (#277), conteos de errores abreviados del scrub (#459), resilver terminado en el estado de texto (#461) y, por fin, el estado de TRIM visible (#283).
+- Vdevs clasificados por tipo y clase (#221), vdevs auxiliares bien leídos (#261), la expansión de RAID-Z añade el disco por su ruta by-id (#471) y la comprobación de "el disco nuevo no es más pequeño" funciona (#282).
+- SMART: los registros se leen con las claves que emite `smartctl` (#264), el aumento de CRC se atribuye al disco correcto (#251) y una lectura fallida ya no convierte el CRC histórico en errores nuevos (#465).
+- Los discos montados, btrfs incluido, ya no se ofrecen como libres ni se pueden apagar (#285, #377, #392). Crear un pool ya no ofrece discos en uso (#487).
+- Tasa de aciertos del ARC del intervalo de muestreo (#337), se conserva el último rendimiento si falla `zpool iostat` (#467) y las funciones del kernel se miran según la versión del módulo cargado (#469).
+
+**Snapshots, réplicas y tareas programadas**
+
+- La retención de snapshots es por tarea y está acotada (#226, #396), y la poda solo borra los snapshots que creó el programador (#238).
+- Réplicas: snapshots y bookmarks con identidad de tarea (#228), la llave SSH se regenera en vez de fallar para siempre (#245, #387), `force_full` solo destruye el destino si de verdad ha divergido (#407) y un destino que falta se recrea en lugar de atascarse (#409).
+- Una sola ejecución por tarea a la vez (#352), y una tarea que coincide con la misma operación en curso se salta en vez de fallar (#477).
+- cron: editar una programación ya no deja una copia ejecutable en `/etc/cron.d` (#291, #431), las migraciones conservan la programación, el shell y las barras invertidas (#293, #297, #302, #412) y se rechazan las programaciones que cron no acepta (#306).
+- Temporizadores de systemd: el calendario se lee de la propiedad correcta (#266) y las marcas de tiempo llevan zona horaria (#287).
+- Rutas de `zfs diff` (#280), y el snapshot del dataset raíz ya no es siempre recursivo (#483).
+
+**Seguridad**
+
+- Los comandos solo se elevan si el sudoers lo permite (#236), y el helper de root rechaza rutas fuera de `/etc/cron.d` y caracteres de control (#300, #381).
+- El límite de intentos de inicio de sesión ya no se puede esquivar (#340, #344, #351). Cambiar la propia contraseña tiene límite y queda auditado (#383), y los códigos de recuperación funcionan en el paso de 2FA (#414).
+- Cambiar la clave de un dataset cifrado comprueba antes la frase actual (#418).
+- El registro de actividad recoge API keys, canales, actualizaciones y 2FA (#370).
+
+**Robustez**
+
+- Los tiempos máximos de los comandos se cumplen, también con sudo (#243, #420, #335).
+- Copias de seguridad: se rechazan las importaciones con las que EasyZFS no arrancaría (#385), systemd reinicia tras importar (#313), dos importaciones a la vez ya no pueden instalar una base sin verificar (#501) y una segunda copia en el mismo segundo ya no borra la primera (#405).
+- Actualizaciones: la vuelta atrás existe de verdad (#230), una actualización fallida retira `.pending-apply` (#416) y el asistente sigue una actualización que ya estaba en marcha (#452).
+- Ajustes rechaza los valores fuera de rango (#319), y los guardados de canales y ajustes ya no se pisan entre sí (#502).
+- Series y mantenimiento: no se purgan los datos en bruto si falla el resumen diario (#355), y el límite entre datos en bruto y diarios sale de los propios datos (#325, #218).
+
+**Interfaz web**
+
+- Vistas, modales, Ajustes y el panel muestran los errores de carga con Reintentar en lugar de quedarse en blanco o con el spinner para siempre (#441, #445, #479, #481, #489).
+- Los guardados rechazados en Ajustes y en las preferencias push se deshacen (#494, #496), una cuota mal escrita al crear un dataset se rechaza (#485) y el panel de 2FA ya no dice que está desactivado cuando falla la consulta (#492).
+- Solo un 401 `unauthorized` cierra la sesión (#447), y las vistas se recargan tras reconectar el SSE (#450).
+- El inicio de sesión distingue el límite de intentos de un paso de 2FA caducado (#443), y Datasets muestra los errores al montar, desmontar y promover (#438).
+
 ### v2.9.37
 
 - **Se rechazan los códigos TOTP repetidos al iniciar sesión y al activar 2FA (#199, CWE-294)**: un código TOTP se podía reproducir dentro de su ventana de validez de 30 s porque nada llevaba cuenta de qué códigos ya se habían aceptado. Cada cuenta recuerda ahora el último código consumido y lo rechaza hasta que cambia el paso de tiempo.
