@@ -55,17 +55,17 @@ func (s *Server) backupDownload(w http.ResponseWriter, r *http.Request) {
 	name := "easyzfs-backup-" + time.Now().Format("20060102-150405") + ".db"
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeContent(w, r, name, fi.ModTime(), mustOpen(tmpPath))
-}
-
-func mustOpen(path string) *os.File {
-	f, err := os.Open(path)
+	// El fichero se cierra al terminar (#428). Antes no se cerraba nunca y, como
+	// el defer de arriba lo desenlaza, cada exportación dejaba un descriptor
+	// abierto y una copia entera de la BD ocupando el /tmp privado de la
+	// unidad (tmpfs, es decir RAM) hasta reiniciar el servicio.
+	f, err := os.Open(tmpPath)
 	if err != nil {
-		// ServeContent con fichero nulo fallaría feo; mejor panic controlado
-		// (no debería ocurrir: acabamos de escribirlo)
-		panic(err)
+		writeErr(w, http.StatusInternalServerError, "backup_error", err.Error())
+		return
 	}
-	return f
+	defer f.Close()
+	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 
 // importExitCode — con qué código sale el proceso tras instalar la BD
