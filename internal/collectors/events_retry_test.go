@@ -110,7 +110,10 @@ func zpoolDeMentira(t *testing.T, guion ...string) (intentos func() int) {
 		porDefecto = "  *) sleep 0." + strings.TrimPrefix(ultimo, "vive:") + " ;;"
 	}
 	stub := "#!/bin/sh\n" +
-		"n=$(cat " + cuenta + " 2>/dev/null || echo 0); n=$((n+1)); echo $n > " + cuenta + "\n" +
+		// Escritura atómica (tmp + mv): con 'echo > fichero' el SIGKILL final de
+		// matarGrupo podía caer entre el vaciado y la escritura y dejar el
+		// contador vacío, que intentos() leía como 0 (medido: 16 de 3000).
+		"n=$(cat " + cuenta + " 2>/dev/null || echo 0); n=$((n+1)); echo $n > " + cuenta + ".$$ && mv " + cuenta + ".$$ " + cuenta + "\n" +
 		"case $n in\n" + strings.Join(casos, "\n") + "\n" + porDefecto + "\nesac\n" +
 		"exit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "zpool"), []byte(stub), 0o755); err != nil {
