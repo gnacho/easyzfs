@@ -1050,7 +1050,7 @@ export class MockProvider implements DataProvider {
   getPushPreferences = async () => {
     await delay();
     return {
-      preferences: (['pool_capacity', 'pool_status', 'scrub_errors', 'disk_temp', 'smart_status'] as PushAlertTipo[])
+      preferences: (['pool_capacity', 'pool_status', 'pool_missing', 'scrub_errors', 'disk_temp', 'smart_status'] as PushAlertTipo[])
         .map((tipo) => ({ tipo, enabled: true })),
     };
   };

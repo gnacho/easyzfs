@@ -39,7 +39,9 @@ type Preference struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// Preferences — las 5 preferencias del usuario (default true si no hay fila).
+// Preferences — una preferencia por tipo de Tipos (default true si no hay
+// fila). El frontend pinta TODAS las que devuelve esto, así que un tipo nuevo
+// aquí obliga a extender PushAlertTipo y su etiqueta (#273).
 func (s *Sender) Preferences(ctx context.Context, userID string) ([]Preference, error) {
 	rows, err := s.db.QueryContext(ctx,
 		"SELECT tipo, enabled FROM notification_preferences WHERE user_id=?", userID)

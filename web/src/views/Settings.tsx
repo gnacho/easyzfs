@@ -65,6 +65,7 @@ function isStandalone(): boolean {
 const TIPO_LABEL: Record<PushAlertTipo, I18nKey> = {
   pool_capacity: 's_pt_pool_capacity',
   pool_status: 's_pt_pool_status',
+  pool_missing: 's_pt_pool_missing',
   scrub_errors: 's_pt_scrub_errors',
   disk_temp: 's_pt_disk_temp',
   smart_status: 's_pt_smart_status',

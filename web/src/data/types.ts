@@ -583,7 +583,10 @@ export interface PushSubscriptionJSON {
 
 // Tipos de alerta configurables (casan con notification_preferences.tipo y
 // con el catálogo i18n del sender).
-export type PushAlertTipo = 'pool_capacity' | 'pool_status' | 'scrub_errors' | 'disk_temp' | 'smart_status';
+// Debe casar con push.Tipos del backend: la API devuelve una preferencia por
+// cada tipo del catálogo y Ajustes las pinta todas, así que un tipo que falte
+// aquí sale como un interruptor sin nombre (#273).
+export type PushAlertTipo = 'pool_capacity' | 'pool_status' | 'pool_missing' | 'scrub_errors' | 'disk_temp' | 'smart_status';
 
 export interface PushPreference {
   tipo: PushAlertTipo;
