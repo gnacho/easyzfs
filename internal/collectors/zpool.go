@@ -661,8 +661,8 @@ func (c *ZpoolCollector) fillCompressRatio(ctx context.Context, p *model.Pool, n
 
 type zpoolStatusJSON struct {
 	Pools map[string]struct {
-		Name      string              `json:"name"`
-		State     string              `json:"state"`
+		Name  string `json:"name"`
+		State string `json:"state"`
 		// Vdevs — SOLO el árbol de datos. 'zpool status -j' excluye de aquí
 		// los hijos con sesgo de asignación o marcados como log, y los
 		// repuestos y el L2ARC ni siquiera cuelgan de la raíz: el escritor
@@ -1009,10 +1009,6 @@ var (
 	reRaidzName = regexp.MustCompile(`^raidz[123]-\d+$`)
 	// reParity — nivel de paridad al principio de un nombre o tipo.
 	reParity = regexp.MustCompile(`^(raidz|draid)([123])`)
-	// reContainerName — nombre de vdev CONTENEDOR. Anclado a propósito: sin
-	// vdev_type (fallback de texto) es lo único que separa un contenedor de
-	// un disco cuya etiqueta contenga 'mirror', 'raidz' o 'spare'.
-	reContainerName = regexp.MustCompile(`^(anymirror|mirror|raidz[123]?|draid[123]?(:\d+[dcs])*|spare|replacing)(-\d+)?$`)
 )
 
 // parityLevel — nivel de paridad de un contenedor raidz/draid. OpenZFS pone
@@ -1049,7 +1045,7 @@ func vdevRole(name, vtype string) string {
 	case "":
 		// Fallback de texto: no hay vdev_type, solo el nombre de la columna
 		// NAME. Se exige forma de contenedor antes de clasificar.
-		if !reContainerName.MatchString(name) {
+		if !model.IsContainerVdevName(name) {
 			return ""
 		}
 		return roleFromContainerName(name)
@@ -1058,7 +1054,7 @@ func vdevRole(name, vtype string) string {
 }
 
 // roleFromContainerName — rol a partir de un nombre YA validado como
-// contenedor por reContainerName.
+// contenedor por model.IsContainerVdevName.
 func roleFromContainerName(name string) string {
 	switch {
 	case strings.HasPrefix(name, "raidz"):
@@ -1219,7 +1215,7 @@ var (
 	// dígito (como antes), pero no que sean enteros, porque zpool los
 	// abrevia a partir de 1024 ("1.02K"). Los contenedores raidz/mirror
 	// también los traen, pero solo se guardan los de las hojas.
-	vdevLineRe = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+(\d\S*)(?:\s+(\S+)(?:\s+(\S+))?)?`)
+	vdevLineRe  = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+(\d\S*)(?:\s+(\S+)(?:\s+(\S+))?)?`)
 	scrubDoneRe = regexp.MustCompile(`scrub .* with (\d+) errors on (.+)$`)
 	scrubPctRe  = regexp.MustCompile(`(\d+(?:\.\d+)?)%\s+done`)
 	scrubEtaRe  = regexp.MustCompile(`(\d+):(\d{2}):(\d{2}) to go`)

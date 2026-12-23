@@ -319,18 +319,53 @@ func (s *Service) VdevSize(ctx context.Context, pool, dev string) (uint64, error
 	if err != nil {
 		return 0, fmt.Errorf("vdev size: %w", err)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		f := strings.Split(line, "\t")
+	return vdevSizeFromList(string(out), dev), nil
+}
+
+// vdevSizeFromList — busca el tamaño de un vdev HOJA en la salida de
+// 'zpool list -Hp -v -o name,size'. Separado de la ejecución para poder
+// probarlo sin un pool delante, que es lo que faltaba para ver el bug de #281.
+//
+// Con -H, zpool imprime cada vdev con un tabulador delante del nombre:
+//
+//	if (scripted) (void) printf("\t%s", name);   /* cmd/zpool/zpool_main.c */
+//
+// así que una línea de vdev parte en TRES campos con el primero vacío, y solo
+// la del pool empieza por su nombre:
+//
+//	TheZBox\t47983374630912
+//	\traidz1-0\t47983374630912
+//	\tata-ST12000NM0127_ZJV28A7R\t12001328758784
+//
+// Leer el nombre de f[0] no casaba nunca con un dispositivo, así que la
+// función devolvía 0 siempre y la guarda que la usa ("el disco nuevo no puede
+// ser más pequeño que el sustituido") no llegó a dispararse jamás.
+//
+// Dos trampas más de esta salida:
+//   - La línea del pool se descarta a propósito: sin descartarla, un pool con
+//     el mismo nombre que un disco respondería con el tamaño del pool entero.
+//   - Con -H la sangría se aplana a un solo tabulador, así que contenedores
+//     ('raidz1-0') y hojas salen idénticos y hay que separarlos por el nombre.
+func vdevSizeFromList(out, dev string) uint64 {
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		// Sin tabulador inicial es la línea del pool, no un vdev.
+		if !strings.HasPrefix(line, "\t") {
+			continue
+		}
+		f := strings.Split(strings.TrimPrefix(line, "\t"), "\t")
 		if len(f) < 2 {
 			continue
 		}
-		name := strings.TrimPrefix(f[0], "/dev/")
-		if name == dev || f[0] == dev {
+		name := f[0]
+		if name == "" || model.IsContainerVdevName(name) {
+			continue
+		}
+		if name == dev || strings.TrimPrefix(name, "/dev/") == dev {
 			sz, _ := strconv.ParseUint(f[1], 10, 64)
-			return sz, nil
+			return sz
 		}
 	}
-	return 0, nil
+	return 0
 }
 
 // PowerOff — apaga un disco para extracción: 'udisksctl power-off' y, si no
