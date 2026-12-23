@@ -62,8 +62,9 @@ type Runner struct {
 	ops     *longops.Manager
 	h       *hub.Hub
 	hist    HistoryRecorder
-	dataDir string // dir de datos del daemon (para ssh/)
-	mock    bool   // MOCK=1: sin zfs/ssh reales (ops simuladas)
+	dataDir string               // dir de datos del daemon (para ssh/)
+	alerter scheduler.JobAlerter // aviso de replicación fallida (#472; nil: sin avisos)
+	mock    bool                 // MOCK=1: sin zfs/ssh reales (ops simuladas)
 
 	inFlight   map[int64]struct{}
 	inFlightMu sync.Mutex
@@ -84,6 +85,9 @@ const refreshTimeout = 10 * time.Second
 // job.finished: la UI relee al recibirlos y así ve los snapshots y el
 // dataset destino nuevos. Se fija antes de arrancar Run.
 func (r *Runner) SetRefresher(f func(context.Context)) { r.refresh = f }
+
+// SetAlerter — activa el aviso job_failed de las replicaciones (#472).
+func (r *Runner) SetAlerter(a scheduler.JobAlerter) { r.alerter = a }
 
 // NewRunner crea el runner de replicación.
 func NewRunner(st *Store, ops *longops.Manager, h *hub.Hub, hist HistoryRecorder, dataDir string, mock bool) *Runner {
@@ -226,6 +230,7 @@ func (r *Runner) execute(ctx context.Context, j Job) {
 			log.Printf("replication: history: %v", err)
 		}
 	}
+	scheduler.ReportJob(ctx, r.alerter, fmt.Sprintf("repl:%d", j.ID), "replication "+Target(&j), ok, detail)
 	// Sin nadie con la UI abierta no hay quien relea: no se espera.
 	if r.refresh != nil && !r.mock && r.h.SubscriberCount() > 0 {
 		rctx, cancel := context.WithTimeout(ctx, refreshTimeout)

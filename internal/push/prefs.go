@@ -22,7 +22,7 @@ import (
 // Tipos — catálogo de tipos de alerta configurables por el usuario (casan con
 // notification_preferences.tipo y con las claves del catálogo i18n).
 var Tipos = []string{"pool_capacity", "pool_status", "pool_missing", "scrub_errors", "disk_temp", "smart_status", "vdev_errors",
-	"zfs_errors", "zfs_io_delay", "zfs_progress"}
+	"zfs_errors", "zfs_io_delay", "zfs_progress", "job_failed"}
 
 // prefGrupos — tipos de preferencia que cubren varios kinds de los eventos
 // ZFS en tiempo real (colector events). Antes ninguno estaba en Tipos y no se

@@ -221,6 +221,9 @@ func main() {
 		sched.SetRefresher(rf.Refresh)
 		replRunner.SetRefresher(rf.Refresh)
 	}
+	// Un job o una replicación que falla avisa por todos los canales (#472).
+	sched.SetAlerter(alerter)
+	replRunner.SetAlerter(alerter)
 	go replRunner.Run(ctx)
 
 	// Copia de seguridad de la BD: colector por frecuencia horaria + handlers.

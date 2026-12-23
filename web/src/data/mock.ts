@@ -1060,7 +1060,7 @@ export class MockProvider implements DataProvider {
     await delay();
     return {
       preferences: (['pool_capacity', 'pool_status', 'pool_missing', 'scrub_errors', 'disk_temp', 'smart_status', 'vdev_errors',
-        'zfs_errors', 'zfs_io_delay', 'zfs_progress'] as PushAlertTipo[])
+        'zfs_errors', 'zfs_io_delay', 'zfs_progress', 'job_failed'] as PushAlertTipo[])
         .map((tipo) => ({ tipo, enabled: true })),
     };
   };

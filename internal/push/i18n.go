@@ -33,6 +33,7 @@ var catalogo = map[string]map[string]textos{
 		"resilver_start":     {"Resilver iniciado", "El pool {pool} ha empezado a reconstruirse."},
 		"resilver_finish":    {"Resilver terminado", "El pool {pool} ha terminado de reconstruirse."},
 		"scrub_finish":       {"Scrub terminado", "El pool {pool} ha terminado de verificarse."},
+		"job_failed":         {"Tarea fallida", "La tarea {task} ha fallado: {error}"},
 		"generic":            {"EasyZFS", "Tienes una alerta nueva."},
 	},
 	"en": {
@@ -53,6 +54,7 @@ var catalogo = map[string]map[string]textos{
 		"resilver_start":     {"Resilver started", "Pool {pool} has started rebuilding."},
 		"resilver_finish":    {"Resilver finished", "Pool {pool} has finished rebuilding."},
 		"scrub_finish":       {"Scrub finished", "Pool {pool} has finished scrubbing."},
+		"job_failed":         {"Job failed", "Job {task} failed: {error}"},
 		"generic":            {"EasyZFS", "You have a new alert."},
 	},
 }
