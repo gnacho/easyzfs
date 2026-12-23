@@ -336,10 +336,12 @@ function BackupCard({ settings, onSave }: {
   const [importFile, setImportFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const load = () => getProvider().getBackupStatus().then(setSt).catch(() => {});
+  // Sin estado, la tarjeta diría "Nunca" aunque haya copias: el fallo de
+  // carga se enseña en el error de la tarjeta (#444).
+  const load = () => getProvider().getBackupStatus().then(setSt).catch((e) => setErr(errorMessage(e, t)));
   useEffect(() => {
     let alive = true;
-    getProvider().getBackupStatus().then((s) => alive && setSt(s)).catch(() => {});
+    getProvider().getBackupStatus().then((s) => alive && setSt(s)).catch((e) => { if (alive) setErr(errorMessage(e, t)); });
     return () => { alive = false; };
   }, []);
 
@@ -1083,11 +1085,19 @@ function ChannelsPanel() {
   const [busy, setBusy] = useState<ChannelName | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const load = () => getProvider().getChannels().then(setCh).catch(() => {});
+  // Un fallo de carga se enseña con botón Reintentar: antes se tragaba y el
+  // spinner no se iba nunca (#444).
+  const [loadErr, setLoadErr] = useState('');
+  const load = () => getProvider().getChannels()
+    .then((c) => { setCh(c); setLoadErr(''); })
+    .catch((e) => setLoadErr(errorMessage(e, t)));
   useEffect(() => {
     let alive = true;
-    getProvider().getChannels().then((c) => alive && setCh(c)).catch(() => {});
+    getProvider().getChannels()
+      .then((c) => { if (alive) { setCh(c); setLoadErr(''); } })
+      .catch((e) => { if (alive) setLoadErr(errorMessage(e, t)); });
     return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const test = async (name: ChannelName) => {
@@ -1107,6 +1117,12 @@ function ChannelsPanel() {
 
   const done = () => { setEditing(null); setResult(null); void load(); };
 
+  if (!ch && loadErr) return (
+    <div role="alert">
+      <p className="form-err" style={{ marginBottom: 10 }}>{loadErr}</p>
+      <button className="btn sm" onClick={() => { setLoadErr(''); void load(); }}>{t('retry')}</button>
+    </div>
+  );
   if (!ch) return <Spinner label={t('loading')} />;
   return (
     <div className="card pad admin-card">
@@ -1171,6 +1187,9 @@ export default function Settings() {
   const [threshSaved, setThreshSaved] = useState<ThreshSnapshot | null>(null);
   const [threshMsg, setThreshMsg] = useState('');
   const [threshErr, setThreshErr] = useState('');
+  // Fallo de GET /api/settings: error con Reintentar en vez de spinner eterno (#444)
+  const [loadErr, setLoadErr] = useState('');
+  const [loadTick, setLoadTick] = useState(0);
 
   // El acento seleccionado depende del tema: en familias no-classic vale el
   // override por familia (easyzfs-accent-<familia>) o ninguno (usa el acento
@@ -1183,19 +1202,21 @@ export default function Settings() {
   useEffect(() => {
     let alive = true;
     getProvider().getSettings().then((s) => {
-      alive && setSettings(s);
+      if (!alive) return;
+      setSettings(s);
+      setLoadErr('');
       // Primera carga: lo que viene del servidor es la base de "guardado".
       setThreshSaved((cur) => cur ?? {
         cap_warn_pct: s.cap_warn_pct, cap_crit_pct: s.cap_crit_pct, ...tempsOf(s),
       });
-    }).catch(() => {});
+    }).catch((e) => { if (alive) setLoadErr(errorMessage(e, t)); });
     getProvider().getVersion().then((v) => alive && setVersion(v)).catch(() => {});
     if (isAdmin) getProvider().getUsers().then((u) => alive && setUsers(u)).catch(() => {});
     return () => { alive = false; };
     // dataVersion (no refresh, que es estable): recarga settings/users cuando
     // cualquier mutación global pide refresh() (#98: crear/borrar usuario).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, dataVersion]);
+  }, [isAdmin, dataVersion, loadTick]);
 
   // Instalación PWA: captura el evento y detecta cuando queda instalada
   useEffect(() => {
@@ -1234,6 +1255,14 @@ export default function Settings() {
     } catch (e) { const m = errorMessage(e, t); setThreshErr(m); notify(m, 'err'); }
   };
 
+  if (!settings && loadErr) return (
+    <section className="blk">
+      <div className="card pad" role="alert">
+        <p className="form-err" style={{ marginBottom: 10 }}>{loadErr}</p>
+        <button className="btn sm" onClick={() => { setLoadErr(''); setLoadTick((n) => n + 1); }}>{t('retry')}</button>
+      </div>
+    </section>
+  );
   if (!settings) return <Spinner label={t('loading')} />;
 
   // Validación de umbrales en cliente: capacidad 1-100 con warn < crit, y cada
@@ -1457,8 +1486,14 @@ export default function Settings() {
                         options={[{ v: 'auto', label: t('s_lang_auto') }, { v: 'es', label: 'Español' }, { v: 'en', label: 'English' }]}
                         onChange={(v) => {
                           const lang = v as 'auto' | 'es' | 'en';
+                          const prev = u.language;
                           setUsers((cur) => cur?.map((x) => (x.user === u.user ? { ...x, language: lang } : x)) ?? cur);
-                          getProvider().setUserLanguage(u.user, lang).catch(() => {});
+                          // Si el servidor lo rechaza, la fila vuelve a su valor: antes
+                          // se quedaba enseñando un idioma que no se guardó (#444).
+                          getProvider().setUserLanguage(u.user, lang).catch((e) => {
+                            setUsers((cur) => cur?.map((x) => (x.user === u.user ? { ...x, language: prev } : x)) ?? cur);
+                            notify(errorMessage(e, t), 'err');
+                          });
                         }} />
                       <button className="btn sm" onClick={() => openModal('passwd', { user: u.user })}>{t('s_passwd')}</button>
                       {u.user !== user?.user && (
