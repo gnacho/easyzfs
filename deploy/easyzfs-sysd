@@ -28,6 +28,9 @@ SYSTEMD_DIR="${ROOT}/etc/systemd/system"
 # porque rechaza los nombres con punto; esto no puede depender de qué cron haya
 # instalado (#288).
 BACKUP_DIR="${ROOT}/var/lib/easyzfs/cron-backups"
+# Los comandos migrados se guardan como script y la unidad los ejecuta con
+# /bin/sh. Ver cmd_cron_to_timer: ExecStart no pasa por shell (#301).
+MIGRATED_DIR="${ROOT}/var/lib/easyzfs/cron-migrated"
 
 die() { echo "easyzfs-sysd: $*" >&2; exit 1; }
 
@@ -348,17 +351,56 @@ cmd_cron_to_timer() { # cron-to-timer <fichero> <línea> <nombre>
   cmd="$(echo "$cmd" | cut -d' ' -f2-)"
   [ "$user" = "root" ] && user=""
   [ -n "$cmd" ] || die "comando vacío en la línea $n"
-  cmd="${cmd//%/%%}" # % es newline en cron y especificador en systemd
+
+  # cron ejecuta el comando CON shell; ExecStart no. Copiado tal cual, un
+  # `backup.sh > /var/log/b.log 2>&1` acababa pasándole a backup.sh dos
+  # argumentos llamados ">" y "/var/log/b.log", sin redirección ninguna, y la
+  # migración decía que había ido bien (#301). Lo mismo con |, &&, ;, globs,
+  # $(…) y comillas, que es la mitad de los crontabs que existen.
+  #
+  # El comando se guarda en un script y la unidad lo ejecuta con /bin/sh. La
+  # alternativa, ExecStart=/bin/sh -c '<comando>', obliga a escapar la cadena
+  # para el parser de systemd (comillas, $ y %) y cualquier fallo ahí vuelve a
+  # romper el comando en silencio; en un fichero va byte a byte.
+  #
+  # En cron, `\%` es un % literal (cron se come la barra) y un % SIN escapar
+  # termina el comando: lo que sigue se le pasa por entrada estándar. Lo
+  # primero se deshace aquí; lo segundo no tiene equivalente y se rechaza, que
+  # es mejor que traducirlo mal.
+  case "$(echo "$cmd" | sed 's/\\%//g')" in
+    *%*) die "la línea $n usa % sin escapar (en cron, el resto es entrada estándar): migra esta tarea a mano" ;;
+  esac
+  cmd="${cmd//\\%/%}"
+
+  local script="$MIGRATED_DIR/easyzfs-${name}.sh"
+  mkdir -p "$MIGRATED_DIR"
+  # 0755 y no 0700: cuando la línea de cron trae un usuario que no es root, el
+  # servicio lleva User= y ese usuario tiene que poder ATRAVESAR el directorio
+  # para que /bin/sh lea el script.
+  chmod 0755 "$MIGRATED_DIR"
+  printf '#!/bin/sh\n# Comando migrado desde %s línea %s por EasyZFS. Lo ejecuta easyzfs-%s.service.\n%s\n' \
+    "$f" "$n" "$name" "$cmd" | atomic_write "$script"
+  # Sin bit de ejecución en ningún caso: la unidad lo invoca como `sh script`,
+  # que solo necesita leerlo, y así funciona aunque /var/lib esté montado
+  # noexec. Si el servicio corre como otro usuario, ese usuario tiene que poder
+  # leerlo o la unidad falla con un permiso denegado en cada ejecución; si
+  # corre como root, no lo lee nadie más.
+  if [ -n "$user" ]; then
+    chmod 0644 "$script"
+  else
+    chmod 0600 "$script"
+  fi
 
   atomic_write "$SYSTEMD_DIR/easyzfs-${name}.service" <<EOF
 # Migrado desde cron por EasyZFS ($f línea $n; línea original comentada).
+# El comando vive en $script porque ExecStart no pasa por shell (#301).
 [Unit]
 Description=$name (migrado de cron por EasyZFS)
 
 [Service]
 Type=oneshot
 ${user:+User=$user}
-ExecStart=$cmd
+ExecStart=/bin/sh $script
 EOF
   atomic_write "$SYSTEMD_DIR/easyzfs-${name}.timer" <<EOF
 # Migrado desde cron por EasyZFS.
