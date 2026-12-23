@@ -104,8 +104,24 @@ type HistoryEntry struct {
 
 // ArcStats — tamaño del ARC y tasa de aciertos (contrato: GET /api/performance).
 type ArcStats struct {
-	SizeBytes uint64  `json:"size_bytes"`
-	HitPct    float64 `json:"hit_pct"`
+	SizeBytes uint64 `json:"size_bytes"`
+
+	// HitPct — aciertos del ÚLTIMO INTERVALO de muestreo, no el acumulado
+	// desde que se cargó el módulo. El cociente acumulado parece el mismo
+	// número y no lo es: con los contadores de un sistema con semanas de
+	// uptime hacen falta cientos de millones de fallos para moverlo un punto
+	// (#336).
+	HitPct float64 `json:"hit_pct"`
+
+	// HitSinceBoot — true mientras HitPct siga siendo el acumulado por no
+	// haber dos muestras todavía, igual que la primera línea de arcstat. La UI
+	// lo dice en vez de disimularlo.
+	HitSinceBoot bool `json:"hit_since_boot,omitempty"`
+
+	// Hits/Misses — contadores acumulados crudos. Fuera del contrato: solo
+	// existen para que el muestreador calcule el delta entre dos lecturas.
+	Hits   uint64 `json:"-"`
+	Misses uint64 `json:"-"`
 }
 
 // PoolPerf — throughput actual de un pool en bytes/s.

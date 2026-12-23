@@ -123,6 +123,7 @@ function AlertsPanel({ onClose }: { onClose: () => void }) {
 // ARC hit). Los campos son best-effort: una fila solo se pinta si el server
 // la reporta (/api/version). Se refresca cada 30 s.
 function SideStats() {
+  const { t } = useApp();
   const [v, setV] = useState<VersionInfo | null>(null);
   useEffect(() => {
     let alive = true;
@@ -164,7 +165,10 @@ function SideStats() {
       {v.arc_hit_pct != null && (
         <div className="ss-row">
           <span className="ss-k">ARC HIT</span>
-          <span className="ss-v g">{v.arc_hit_pct.toFixed(1)}%</span>
+          <span className="ss-v g">
+            {v.arc_hit_pct.toFixed(1)}%
+            {v.arc_hit_since_boot && <abbr title={t('perf_arc_hit_boot')} style={{ textDecoration: 'none', opacity: 0.6 }}> *</abbr>}
+          </span>
         </div>
       )}
     </div>
