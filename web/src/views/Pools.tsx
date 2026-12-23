@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { subscribeEvents } from '../data/events';
 import { useData } from '../ui/useData';
+import { vdevKey } from '../ui/format';
 import { useApp } from '../ui/store';
 import { LoadError, Spinner } from '../components/ui';
 import { PoolCard } from '../components/PoolCard';
@@ -26,7 +27,7 @@ export default function Pools() {
     }
     if (ev.type === 'disk.temp') {
       setData((cur) => cur?.map((p) => ({
-        ...p, vdevs: p.vdevs.map((v) => v.dev === ev.dev ? { ...v, temp_c: ev.temp_c } : v),
+        ...p, vdevs: p.vdevs.map((v) => vdevKey(v) === ev.dev ? { ...v, temp_c: ev.temp_c } : v),
       })) ?? cur);
     }
     if (ev.type === 'pool.status') reload();

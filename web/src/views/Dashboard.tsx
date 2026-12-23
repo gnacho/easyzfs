@@ -6,7 +6,7 @@ import { useData } from '../ui/useData';
 import { useApp, alertTargetView, errorMessage } from '../ui/store';
 import { getProvider } from '../data';
 import { useModal } from '../components/Modal';
-import { fmtBytes, fmtBytesPair, fmtDateTime, fmtInt, fmtPct, timeAgo } from '../ui/format';
+import { fmtBytes, fmtBytesPair, fmtDateTime, fmtInt, fmtPct, timeAgo, vdevKey } from '../ui/format';
 import { Meter, Spinner } from '../components/ui';
 import { PoolCard } from '../components/PoolCard';
 import { Donut } from '../components/Donut';
@@ -82,7 +82,7 @@ export default function Dashboard() {
     }
     if (ev.type === 'disk.temp') {
       pools.setData((cur) => cur?.map((p) => ({
-        ...p, vdevs: p.vdevs.map((v) => v.dev === ev.dev ? { ...v, temp_c: ev.temp_c } : v),
+        ...p, vdevs: p.vdevs.map((v) => vdevKey(v) === ev.dev ? { ...v, temp_c: ev.temp_c } : v),
       })) ?? cur);
     }
     if (ev.type === 'disk.smart') { disks.reload(); recs.reload(); }

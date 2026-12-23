@@ -127,3 +127,17 @@ export function parseSize(s: string): number {
   const mult: Record<string, number> = { '': 1, K: KiB, M: MiB, G: GiB, T: TiB };
   return Math.round(val * (mult[unit] ?? 0));
 }
+
+// vdevKey: nombre del disco físico de un vdev, igual que model.VdevKey en el
+// backend. Quita /dev/ y disk/by-id/ y el sufijo de partición (sdb1 -> sdb,
+// nvme0n1p2 -> nvme0n1). Con la ruta resuelta ('/dev/sda1') da el nombre de
+// kernel que traen los eventos disk.temp; comparar con 'dev' a secas fallaba
+// con vdevs by-id o con partición, que es lo normal en un host real (#497).
+export function vdevKey(v: { dev: string; path?: string }): string {
+  let s = (v.path || v.dev).replace(/^\/dev\//, '').replace(/^disk\/by-id\//, '');
+  const p = s.lastIndexOf('p');
+  if (p > 0 && /^\d+$/.test(s.slice(p + 1)) && !/^\d+$/.test(s.slice(0, p))) return s.slice(0, p);
+  const m = /^(xvd|sd|vd|hd)([a-z]+)\d+$/.exec(s);
+  if (m) s = m[1] + m[2];
+  return s;
+}
