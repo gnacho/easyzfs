@@ -60,16 +60,17 @@ func (m *Mantenimiento) maybeRun(ctx context.Context) {
 
 // purge — la limpieza propiamente dicha. Fallos: log y seguir (no críticos).
 func (m *Mantenimiento) purge(ctx context.Context) {
-	// 1. Agregar crudas viejas a series_daily ANTES de purgarlas (tendencia larga).
+	// 1. Agregar las crudas viejas a series_daily. El rollup ES la purga: agrega
+	// y borra en la misma transacción (#205). Aquí había después un
+	// PurgeSeries con la misma retención que, si el rollup iba bien, no borraba
+	// nada, y si fallaba borraba justo las crudas que no se habían agregado
+	// (#354, medido: 239 crudas fuera, 0 filas en series_daily). Si falla, las
+	// crudas se quedan un día más y la pasada de mañana lo reintenta desde el
+	// mismo estado.
 	if n, err := db.RollupSeriesToDaily(ctx, m.db, m.retentionDays); err != nil {
-		log.Printf("mantenimiento: rollup series→daily: %v", err)
+		log.Printf("mantenimiento: rollup series→daily (las crudas se conservan hasta mañana): %v", err)
 	} else if n > 0 {
-		log.Printf("mantenimiento: %d puntos de serie agregados a diario", n)
-	}
-	if n, err := db.PurgeSeries(ctx, m.db, m.retentionDays); err != nil {
-		log.Printf("mantenimiento: purga series: %v", err)
-	} else if n > 0 {
-		log.Printf("mantenimiento: %d puntos de serie purgados", n)
+		log.Printf("mantenimiento: %d puntos de serie agregados a diario y purgados", n)
 	}
 	if n, err := db.PurgeSeriesDaily(ctx, m.db, seriesDailyRetentionDays); err != nil {
 		log.Printf("mantenimiento: purga series_daily: %v", err)

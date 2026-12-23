@@ -306,16 +306,6 @@ const (
 	tsCutoff = "strftime(" + tsFormat + ", 'now', '-' || ? || ' days')"
 )
 
-// PurgeSeries borra series más viejas que retentionDays.
-func PurgeSeries(ctx context.Context, d *sql.DB, retentionDays int) (int64, error) {
-	res, err := d.ExecContext(ctx,
-		"DELETE FROM series WHERE ts < "+tsCutoff, retentionDays)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 // RollupSeriesToDaily agrega a series_daily (AVG/MIN/MAX por source y día)
 // todas las muestras crudas más viejas que retentionDays, y luego las borra.
 // UPSERT: re-agregar un día ya presente lo recalcula (idempotente).
