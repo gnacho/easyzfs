@@ -67,11 +67,62 @@ func mustOpen(path string) *os.File {
 	return f
 }
 
+// importExitCode — con qué código sale el proceso tras instalar la BD
+// importada. NO es 0 a propósito.
+//
+// La unidad instalada es `Restart=on-failure` (deploy/easyzfs.service, y así
+// está también en producción), y con esa política una salida limpia es una
+// salida correcta: systemd no relanza nada. Salir con 0 dejaba el servicio
+// PARADO justo después de restaurar una copia de seguridad, que es el momento
+// en que menos se distingue "la importación ha roto algo" de "la importación ha
+// ido bien y el servicio no está arrancado" (#312). Medido: exit 0 con
+// on-failure deja la unidad en `inactive / success / NRestarts=0`; exit 1 la
+// relanza.
+//
+// El arreglo va aquí y no en la unidad porque un host ya instalado conserva la
+// suya: EasyZFS no reescribe easyzfs.service al actualizarse (#290). Lo que sí
+// se actualiza solo es el binario.
+const importExitCode = 1
+
+// exitProcess — salida del proceso, sustituible en tests.
+var exitProcess = os.Exit
+
+// swapImportedDB — cierra la BD, instala la importada y sale para que systemd
+// relance el proceso. La anterior queda en <db>.pre-import.
+//
+// Va aparte del handler para poder comprobar en un test con qué código sale:
+// de ese código depende que el servicio vuelva.
+func swapImportedDB(dbPath, tmpPath string, closeDB func() error, exit func(int)) {
+	log.Println("backup: importando — cierre de BD y swap")
+	if closeDB != nil {
+		_ = closeDB()
+	}
+	preImport := dbPath + ".pre-import"
+	_ = os.Remove(preImport)
+	if err := os.Rename(dbPath, preImport); err != nil {
+		log.Printf("backup: import: no se pudo preservar la BD actual: %v", err)
+		exit(importExitCode)
+		return
+	}
+	// Limpiar restos WAL/SHM de la BD anterior (pertenecen al fichero viejo)
+	_ = os.Remove(dbPath + "-wal")
+	_ = os.Remove(dbPath + "-shm")
+	if err := os.Rename(tmpPath, dbPath); err != nil {
+		// Intentar restaurar la original antes de salir
+		_ = os.Rename(preImport, dbPath)
+		log.Printf("backup: import: no se pudo instalar la BD importada (restaurada la anterior): %v", err)
+		exit(importExitCode)
+		return
+	}
+	log.Println("backup: BD importada instalada; saliendo para que systemd relance el servicio")
+	exit(importExitCode)
+}
+
 // backupImport — POST /api/backup/import con el .db en el body (admin).
 // Verifica que es SQLite válido (magic + quick_check), lo deja preparado y
 // responde 202; una goroutine cierra la BD, hace el swap atómico y sale del
-// proceso (systemd lo relanza con la BD importada). La BD actual queda en
-// app.db.pre-import.
+// proceso para que systemd lo relance con la BD importada. La BD actual queda
+// en app.db.pre-import.
 func (s *Server) backupImport(w http.ResponseWriter, r *http.Request) {
 	const maxBytes = 4 << 30 // 4 GiB
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
@@ -102,25 +153,10 @@ func (s *Server) backupImport(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 
 	// Swap diferido: dar tiempo a que la respuesta salga, cerrar la BD,
-	// renombrar y salir (systemd Restart=always relanza el proceso).
+	// renombrar y salir con un código que systemd tome por fallo, que es la
+	// única forma de que Restart=on-failure relance el proceso (#312).
 	go func() {
 		time.Sleep(500 * time.Millisecond)
-		log.Println("backup: importando — cierre de BD y swap")
-		_ = s.db.Close()
-		preImport := dbPath + ".pre-import"
-		_ = os.Remove(preImport)
-		if err := os.Rename(dbPath, preImport); err != nil {
-			log.Fatalf("backup: import: no se pudo preservar la BD actual: %v", err)
-		}
-		// Limpiar restos WAL/SHM de la BD anterior (pertenecen al fichero viejo)
-		_ = os.Remove(dbPath + "-wal")
-		_ = os.Remove(dbPath + "-shm")
-		if err := os.Rename(tmpPath, dbPath); err != nil {
-			// Intentar restaurar la original antes de morir
-			_ = os.Rename(preImport, dbPath)
-			log.Fatalf("backup: import: no se pudo instalar la BD importada (restaurada la anterior): %v", err)
-		}
-		log.Println("backup: BD importada instalada; reiniciando proceso")
-		os.Exit(0)
+		swapImportedDB(dbPath, tmpPath, s.db.Close, exitProcess)
 	}()
 }
