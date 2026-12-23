@@ -275,7 +275,9 @@ function NewPoolModal({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const free = useMemo(() => (disks ?? []).filter((d) => d.pool === '—' || d.pool === ''), [disks]);
+  // Mismo criterio que añadir vdev y sustituir: sin pool y sin particiones
+  // montadas ni swap (#486).
+  const free = useMemo(() => (disks ?? []).filter((d) => (d.pool === '—' || d.pool === '') && !d.in_use), [disks]);
   const toggle = (dev: string) => setSel((s) => {
     const n = new Set(s);
     if (n.has(dev)) n.delete(dev); else n.add(dev);
