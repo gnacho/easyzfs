@@ -1220,15 +1220,68 @@ var (
 	// abrevia a partir de 1024 ("1.02K"). Los contenedores raidz/mirror
 	// también los traen, pero solo se guardan los de las hojas.
 	vdevLineRe = regexp.MustCompile(`^(\s+)(\S+)\s+(ONLINE|DEGRADED|FAULTED|UNAVAIL|OFFLINE|REMOVED)\s+(\d\S*)(?:\s+(\S+)(?:\s+(\S+))?)?`)
-	copiedRe    = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+copied`)
 	scrubDoneRe = regexp.MustCompile(`scrub .* with (\d+) errors on (.+)$`)
 	scrubPctRe  = regexp.MustCompile(`(\d+(?:\.\d+)?)%\s+done`)
 	scrubEtaRe  = regexp.MustCompile(`(\d+):(\d{2}):(\d{2}) to go`)
-	scannedRe   = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+scanned`)
-	issuedRe    = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+issued`)
 	trimDoneRe  = regexp.MustCompile(`trimmed .* with (\d+) errors on (.+)$`)
 	trimAmtRe   = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+trimmed`)
+
+	// Progreso de un scan. OpenZFS cambió la forma de estas líneas en 2.2 y
+	// hay que distinguirlas, porque la cifra pegada a la palabra significa
+	// cosas distintas en cada una (issue #276):
+	//
+	//   2.0/2.1:  "3.61T scanned at 150M/s, 8.02T issued at 200M/s, 16.0T total"
+	//   2.2+:     "3.61T / 16.0T scanned at 150M/s, 8.02T / 15.9T issued at 200M/s"
+	//
+	// Buscar "<tamaño> scanned" sin anclar devuelve lo examinado en la
+	// primera y el TOTAL en la segunda, que es cuando la tarjeta acaba
+	// diciendo que ha escaneado más bytes de los que tiene el pool.
+	//
+	// Se toman siempre las dos mismas cantidades que la vía JSON, examinado
+	// (pss_examined) y total (pss_to_examine), para que un mismo pool no
+	// reporte cosas distintas según la versión de ZFS que lo sirva.
+	scanPairRe  = regexp.MustCompile(`([\d.]+[KMGTPE]?B?)\s*/\s*([\d.]+[KMGTPE]?B?)\s+scanned`)
+	scanOldRe   = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+scanned`)
+	scanTotalRe = regexp.MustCompile(`([\d.]+[KMGTPE]B?|\d+B)\s+total`)
+	// Expansión de un raidz, con el mismo problema. Formas reales:
+	//   expansión (2.3+):  "2.40T / 5.26T copied at 180M/s, 45.67% done"
+	//   removal:           "2.40T copied out of 5.26T at 180M/s, 45.67% done"
+	copiedPairRe = regexp.MustCompile(`([\d.]+[KMGTPE]?B?)\s*/\s*([\d.]+[KMGTPE]?B?)\s+copied`)
+	copiedOutRe  = regexp.MustCompile(`([\d.]+[KMGTPE]?B?)\s+copied out of\s+([\d.]+[KMGTPE]?B?)`)
 )
+
+// scanBytes — examinado y total de una línea de progreso, en cualquiera de los
+// dos formatos. El segundo valor es 0 cuando la línea no lo trae.
+func scanBytes(line string) (done, total uint64) {
+	if m := scanPairRe.FindStringSubmatch(line); m != nil {
+		done, _ = parseHumanSize(m[1])
+		total, _ = parseHumanSize(m[2])
+		return done, total
+	}
+	if m := scanOldRe.FindStringSubmatch(line); m != nil {
+		done, _ = parseHumanSize(m[1])
+		// El total del formato viejo va al final de la misma línea; el valor
+		// de "issued" que hay en medio es otra cantidad y no sirve de total.
+		if mt := scanTotalRe.FindStringSubmatch(line); mt != nil {
+			total, _ = parseHumanSize(mt[1])
+		}
+	}
+	return done, total
+}
+
+// copiedBytes — lo mismo para la línea de expansión o de removal.
+func copiedBytes(line string) (done, total uint64) {
+	if m := copiedOutRe.FindStringSubmatch(line); m != nil {
+		done, _ = parseHumanSize(m[1])
+		total, _ = parseHumanSize(m[2])
+		return done, total
+	}
+	if m := copiedPairRe.FindStringSubmatch(line); m != nil {
+		done, _ = parseHumanSize(m[1])
+		total, _ = parseHumanSize(m[2])
+	}
+	return done, total
+}
 
 // parseStatusText — parseo defensivo del formato clásico de 'zpool status'.
 func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
@@ -1314,21 +1367,13 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 				se, _ := strconv.Atoi(m[3])
 				p.Scrub.EtaSec = int64(h*3600 + mi*60 + se)
 			}
-			if m := scannedRe.FindStringSubmatch(line); m != nil {
-				if n, ok := parseHumanSize(m[1]); ok {
-					p.Scrub.BytesDone = n
-				}
+			if done, total := scanBytes(line); done > 0 || total > 0 {
+				p.Scrub.BytesDone = done
+				p.Scrub.BytesTotal = total
 			}
-			if m := issuedRe.FindStringSubmatch(line); m != nil {
-				if n, ok := parseHumanSize(m[1]); ok {
-					p.Scrub.BytesTotal = n
-				}
-			}
-			// expansión: "1.23T copied at 100M/s, 45.67% done, 0:30:15 to go"
-			if m := copiedRe.FindStringSubmatch(line); m != nil {
-				if n, ok := parseHumanSize(m[1]); ok {
-					p.Scrub.BytesDone = n
-				}
+			if done, total := copiedBytes(line); done > 0 || total > 0 {
+				p.Scrub.BytesDone = done
+				p.Scrub.BytesTotal = total
 			}
 		}
 	}
@@ -1437,7 +1482,15 @@ func (c *ZpoolCollector) parseScanLine(line string, p *model.Pool) {
 	case strings.Contains(line, "expansion completed") || strings.Contains(line, "expanded "):
 		// "expansion completed" no trae fecha en la línea: queda desconocida.
 		p.Scrub = model.ScrubInfo{State: "done", Kind: "expand", Pct: 100}
-	case strings.Contains(line, "scrub in progress") || strings.Contains(line, "resilver in progress"):
+	case strings.Contains(line, "scrub in progress") || strings.Contains(line, "resilver in progress") ||
+		strings.Contains(line, "scrub paused since"):
+		// Un scrub en pausa sigue siendo un scrub a medias, con su
+		// porcentaje y sus bytes, y la propia app sabe pausarlo
+		// (POST /api/pools/{name}/scrub {"action":"pause"}). Sin esta rama
+		// ninguna casaba, el estado se quedaba vacío y el scan desaparecía
+		// de la vista como si no existiera (#276). No se le da un estado
+		// propio porque la vía JSON tampoco lo distingue: ahí la pausa es
+		// un SCANNING con scrub_pause distinto de cero.
 		kind := "scrub"
 		if strings.Contains(line, "resilver") {
 			kind = "resilver"
