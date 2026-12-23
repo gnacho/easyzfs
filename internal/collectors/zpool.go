@@ -1675,19 +1675,29 @@ func resolveDevPath(dev string) string {
 func (c *ZpoolCollector) listDatasets(ctx context.Context) ([]model.Dataset, error) {
 	out, err := executil.Run(ctx, 10*time.Second, "zfs", "list", "-Hp",
 		"-t", "filesystem,volume",
-		"-o", "name,type,compression,used,avail,quota,mountpoint,encryption,keystatus")
+		"-o", "name,type,compression,used,avail,quota,mountpoint,encryption,keystatus,mounted,origin")
 	if err != nil {
 		return nil, err
 	}
+	return parseDatasets(string(out)), nil
+}
+
+// parseDatasets — salida de listDatasets, una línea por dataset con las 11
+// columnas en ese orden.
+func parseDatasets(out string) []model.Dataset {
 	datasets := []model.Dataset{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		if line == "" {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		if len(f) < 9 {
-			log.Printf("zfs list: línea con %d campos (esperaba 9): %q", len(f), line)
+		if len(f) < 11 {
+			log.Printf("zfs list: línea con %d campos (esperaba 11): %q", len(f), line)
 			continue
+		}
+		origin := f[10]
+		if origin == "-" {
+			origin = ""
 		}
 		typ := "fs"
 		if f[1] == "volume" {
@@ -1703,9 +1713,11 @@ func (c *ZpoolCollector) listDatasets(ctx context.Context) ([]model.Dataset, err
 			Mountpoint:  f[6],
 			Encryption:  f[7],
 			KeyStatus:   f[8],
+			Mounted:     f[9],
+			Origin:      origin,
 		})
 	}
-	return datasets, nil
+	return datasets
 }
 
 // listSnapshots — 'zfs list -Hp -t snapshot' (creation en epoch con -p).

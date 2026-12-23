@@ -152,6 +152,12 @@ type Dataset struct {
 	Encryption string `json:"encryption"`
 	// KeyStatus — "available" | "unavailable" | "-" (sin cifrado).
 	KeyStatus string `json:"keystatus"`
+	// Mounted — "yes" | "no" | "-" (volúmenes). La vista solo ofrece montar o
+	// desmontar lo que aplica (#490).
+	Mounted string `json:"mounted"`
+	// Origin — snapshot del que es clon, "" si no lo es (solo un clon se puede
+	// promover).
+	Origin string `json:"origin"`
 }
 
 // DatasetProp — una propiedad de un dataset (GET /api/datasets/{name}/properties).

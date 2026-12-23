@@ -12,6 +12,13 @@ type keyMutator interface {
 	SetKeyStatus(name, status string)
 }
 
+// dsStateMutator — montaje y promoción simulados sobre la caché del mock, para
+// que la vista ofrezca la acción contraria tras ejecutarla (#490).
+type dsStateMutator interface {
+	SetMounted(name string, mounted bool)
+	ClearOrigin(name string)
+}
+
 // listDatasets — GET /api/datasets (caché del colector).
 func (s *Server) listDatasets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.pools.Datasets())
@@ -216,6 +223,9 @@ func (s *Server) patchDataset(w http.ResponseWriter, r *http.Request) {
 func (s *Server) promoteDataset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if s.cfg.Mock {
+		if m, ok := s.pools.(dsStateMutator); ok {
+			m.ClearOrigin(name)
+		}
 		s.act.AuditOnly(r.Context(), actor(r), "dataset.promote", name, nil)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -253,6 +263,9 @@ func (s *Server) renameDataset(w http.ResponseWriter, r *http.Request) {
 func (s *Server) mountDataset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if s.cfg.Mock {
+		if m, ok := s.pools.(dsStateMutator); ok {
+			m.SetMounted(name, true)
+		}
 		s.act.AuditOnly(r.Context(), actor(r), "dataset.mount", name, nil)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -269,6 +282,9 @@ func (s *Server) mountDataset(w http.ResponseWriter, r *http.Request) {
 func (s *Server) unmountDataset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if s.cfg.Mock {
+		if m, ok := s.pools.(dsStateMutator); ok {
+			m.SetMounted(name, false)
+		}
 		s.act.AuditOnly(r.Context(), actor(r), "dataset.unmount", name, nil)
 		w.WriteHeader(http.StatusNoContent)
 		return

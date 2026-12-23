@@ -242,6 +242,13 @@ func (m *Mock) SetKeyStatus(name, status string) {
 			if status == "unavailable" {
 				m.datasets[i].Mountpoint = "-"
 			}
+			if m.datasets[i].Type == "fs" {
+				if status == "available" {
+					m.datasets[i].Mounted = "yes"
+				} else {
+					m.datasets[i].Mounted = "no"
+				}
+			}
 		}
 	}
 	m.mu.Unlock()
@@ -251,9 +258,9 @@ func (m *Mock) SetKeyStatus(name, status string) {
 // AddDataset — alta simulada de dataset (MOCK=1).
 func (m *Mock) AddDataset(name, typ, compression string, encrypted bool) {
 	m.mu.Lock()
-	mount := "-" // volume
+	mount, mounted := "-", "-" // volume
 	if typ == "fs" {
-		mount = "/" + name
+		mount, mounted = "/"+name, "yes"
 	}
 	enc, ks := "off", "-"
 	if encrypted {
@@ -262,10 +269,37 @@ func (m *Mock) AddDataset(name, typ, compression string, encrypted bool) {
 	m.datasets = append(m.datasets, model.Dataset{
 		Name: name, Type: typ, Compression: compression,
 		UsedBytes: 1 << 20, AvailBytes: 5 * (1 << 40), Mountpoint: mount,
-		Encryption: enc, KeyStatus: ks,
+		Encryption: enc, KeyStatus: ks, Mounted: mounted,
 	})
 	m.mu.Unlock()
 	m.h.Publish("overview", map[string]any{"reason": "dataset.create"})
+}
+
+// SetMounted — montaje o desmontaje simulado de un sistema de ficheros (MOCK=1).
+func (m *Mock) SetMounted(name string, mounted bool) {
+	m.mu.Lock()
+	for i := range m.datasets {
+		if m.datasets[i].Name == name && m.datasets[i].Type == "fs" {
+			m.datasets[i].Mounted = "no"
+			if mounted {
+				m.datasets[i].Mounted = "yes"
+			}
+		}
+	}
+	m.mu.Unlock()
+	m.h.Publish("overview", map[string]any{"reason": "dataset.mount"})
+}
+
+// ClearOrigin — promoción simulada de un clon: deja de tener origen (MOCK=1).
+func (m *Mock) ClearOrigin(name string) {
+	m.mu.Lock()
+	for i := range m.datasets {
+		if m.datasets[i].Name == name {
+			m.datasets[i].Origin = ""
+		}
+	}
+	m.mu.Unlock()
+	m.h.Publish("overview", map[string]any{"reason": "dataset.promote"})
 }
 
 // SetDatasetProp — set de propiedad simulado (MOCK=1). Solo afecta a la
@@ -414,16 +448,18 @@ func (m *Mock) build() {
 		},
 	}
 	m.datasets = []model.Dataset{
-		{Name: "tank", Type: "fs", Compression: "lz4", UsedBytes: 6*uint64(tib) + 420*uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "/tank", Encryption: "off", KeyStatus: "-"},
-		{Name: "tank/docs", Type: "fs", Compression: "lz4", UsedBytes: 220 * uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 512 * uint64(gib), Mountpoint: "/tank/docs", Encryption: "off", KeyStatus: "-"},
-		{Name: "tank/fotos", Type: "fs", Compression: "lz4", UsedBytes: 3*uint64(tib) + 100*uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "/tank/fotos", Encryption: "off", KeyStatus: "-"},
-		{Name: "tank/backups", Type: "fs", Compression: "zstd", UsedBytes: 3*uint64(tib) + 40*uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 4 * uint64(tib), Mountpoint: "/tank/backups", Encryption: "off", KeyStatus: "-"},
+		{Name: "tank", Type: "fs", Compression: "lz4", UsedBytes: 6*uint64(tib) + 420*uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "/tank", Encryption: "off", KeyStatus: "-", Mounted: "yes"},
+		{Name: "tank/docs", Type: "fs", Compression: "lz4", UsedBytes: 220 * uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 512 * uint64(gib), Mountpoint: "/tank/docs", Encryption: "off", KeyStatus: "-", Mounted: "yes"},
+		{Name: "tank/fotos", Type: "fs", Compression: "lz4", UsedBytes: 3*uint64(tib) + 100*uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "/tank/fotos", Encryption: "off", KeyStatus: "-", Mounted: "yes"},
+		{Name: "tank/backups", Type: "fs", Compression: "zstd", UsedBytes: 3*uint64(tib) + 40*uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 4 * uint64(tib), Mountpoint: "/tank/backups", Encryption: "off", KeyStatus: "-", Mounted: "yes"},
 		// Cifrado nativo desbloqueado (clave cargada, montado).
-		{Name: "tank/secretos", Type: "fs", Compression: "zstd", UsedBytes: 42 * uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "/tank/secretos", Encryption: "aes-256-gcm", KeyStatus: "available"},
+		{Name: "tank/secretos", Type: "fs", Compression: "zstd", UsedBytes: 42 * uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "/tank/secretos", Encryption: "aes-256-gcm", KeyStatus: "available", Mounted: "yes"},
 		// Cifrado nativo bloqueado (sin clave: no montado; se desbloquea con unlock).
-		{Name: "tank/boveda", Type: "fs", Compression: "zstd", UsedBytes: 512 * uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "-", Encryption: "aes-256-gcm", KeyStatus: "unavailable"},
-		{Name: "ssd", Type: "fs", Compression: "lz4", UsedBytes: 420 * uint64(gib), AvailBytes: 1500 * uint64(gib), QuotaBytes: 0, Mountpoint: "/ssd", Encryption: "off", KeyStatus: "-"},
-		{Name: "ssd/vm", Type: "volume", Compression: "zstd", UsedBytes: 320 * uint64(gib), AvailBytes: 1500 * uint64(gib), QuotaBytes: 400 * uint64(gib), Mountpoint: "-", Encryption: "off", KeyStatus: "-"},
+		{Name: "tank/boveda", Type: "fs", Compression: "zstd", UsedBytes: 512 * uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "-", Encryption: "aes-256-gcm", KeyStatus: "unavailable", Mounted: "no"},
+		{Name: "ssd", Type: "fs", Compression: "lz4", UsedBytes: 420 * uint64(gib), AvailBytes: 1500 * uint64(gib), QuotaBytes: 0, Mountpoint: "/ssd", Encryption: "off", KeyStatus: "-", Mounted: "yes"},
+		{Name: "ssd/vm", Type: "volume", Compression: "zstd", UsedBytes: 320 * uint64(gib), AvailBytes: 1500 * uint64(gib), QuotaBytes: 400 * uint64(gib), Mountpoint: "-", Encryption: "off", KeyStatus: "-", Mounted: "-"},
+		// Clon de un snapshot: el único dataset que ofrece Promover (#490).
+		{Name: "tank/docs-restore", Type: "fs", Compression: "lz4", UsedBytes: 3 * uint64(gib), AvailBytes: 5 * uint64(tib), QuotaBytes: 0, Mountpoint: "/tank/docs-restore", Encryption: "off", KeyStatus: "-", Mounted: "yes", Origin: "tank/docs@auto-restore"},
 	}
 	now := time.Now().UTC()
 	mkSnap := func(ds, name string, age time.Duration, used uint64, kind string) model.Snapshot {
