@@ -54,7 +54,7 @@ func (m *Mock) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 		case <-time.After(12 * time.Second):
-			m.al.RaiseKind(ctx, "crit", "zed.ereport.fs.zfs.checksum", "disks:sdd",
+			m.al.RaiseKind(ctx, "crit", "zed.ereport.fs.zfs.checksum.tank.sdd", "disks:sdd",
 				"Errores de checksum en sdd (evento ZFS, pool tank)",
 				"zfs_checksum_error", map[string]any{"pool": "tank", "vdev": "sdd"})
 		}

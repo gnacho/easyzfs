@@ -448,8 +448,9 @@ func eventVdev(ev map[string]string) string {
 }
 
 // dispatch mapea un evento ZFS a alerta (o lo ignora: ver sinAlertaLog).
-// Source "zed.<class>": distinto del polling ("pool.<name>", "scrub.<name>")
-// para que el dedupe por source+message no colisione entre vías.
+// Source "zed.<class>.<pool>[.<disco>]": distinto del polling ("pool.<name>",
+// "scrub.<name>") para que el dedupe no colisione entre vías, y con el sujeto
+// dentro para que no colisione entre discos (#365).
 func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 	class := ev["class"]
 	if class == "" {
@@ -474,6 +475,20 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		devLabel = pool
 	}
 	params := map[string]any{"pool": pool, "vdev": devLabel}
+	// Fuentes con el sujeto dentro (#365). Con solo "zed.<class>", RaiseKind
+	// (que deduplica por source+kind) metía en UNA alerta los eventos de la
+	// misma clase de todos los discos y pools: medido, el FAULTED de sdc en
+	// 'backup' reescribía la alerta de sdb en 'tank', sin notificar y con el
+	// target apuntando aún a sdb. El prefijo zed. se mantiene para no chocar
+	// con el polling (pool.<name>, disk.<dev>).
+	srcPool := "zed." + class
+	if pool != "" {
+		srcPool += "." + pool
+	}
+	srcDisco := srcPool
+	if d := devShort(vdev); d != "" {
+		srcDisco += "." + d
+	}
 
 	switch class {
 	case "ereport.fs.zfs.io", "ereport.fs.zfs.checksum", "ereport.fs.zfs.data":
@@ -489,7 +504,7 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 			what = "datos"
 		}
 		where := devLabel
-		c.al.RaiseKind(ctx, "crit", "zed."+class, target,
+		c.al.RaiseKind(ctx, "crit", srcDisco, target,
 			"Errores de "+what+" en "+where+" (evento ZFS, pool "+pool+")",
 			kind, params)
 	case "ereport.fs.zfs.deadman", "ereport.fs.zfs.delay":
@@ -500,15 +515,15 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 			what = "E/S colgada (deadman)"
 		}
 		where := devLabel
-		c.al.RaiseKind(ctx, "warn", "zed."+class, target,
+		c.al.RaiseKind(ctx, "warn", srcDisco, target,
 			what+" en "+where+" (evento ZFS, pool "+pool+")",
 			kind, params)
 	case "sysevent.fs.zfs.resilver_start":
-		c.al.RaiseKind(ctx, "info", "zed."+class, poolTarget,
+		c.al.RaiseKind(ctx, "info", srcPool, poolTarget,
 			"Resilver iniciado en el pool "+pool,
 			"resilver_start", params)
 	case "sysevent.fs.zfs.resilver_finish":
-		c.al.RaiseKind(ctx, "info", "zed."+class, poolTarget,
+		c.al.RaiseKind(ctx, "info", srcPool, poolTarget,
 			"Resilver del pool "+pool+" terminado",
 			"resilver_finish", params)
 	case "sysevent.fs.zfs.scrub_finish":
@@ -518,7 +533,7 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		// aquí no existe y la alerta de "scrub con errores" nunca podía
 		// dispararse. Quien sí lo sabe es 'zpool status', y de eso se ocupa
 		// el polling. Aquí queda el aviso de fin, como en resilver_finish.
-		c.al.RaiseKind(ctx, "info", "zed."+class, poolTarget,
+		c.al.RaiseKind(ctx, "info", srcPool, poolTarget,
 			"Scrub del pool "+pool+" terminado",
 			"scrub_finish", params)
 	case "sysevent.fs.zfs.vdev_statechange":
@@ -530,7 +545,7 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		// a REMOVED o UNAVAIL y no generaba ningún aviso.
 		if lvl := model.StatusLevel(state); lvl != "" {
 			where := devLabel
-			c.al.RaiseKind(ctx, lvl, "zed."+class, target,
+			c.al.RaiseKind(ctx, lvl, srcDisco, target,
 				"El vdev "+where+" pasó a "+state+" (pool "+pool+")",
 				"vdev_state", map[string]any{"pool": pool, "vdev": devLabel, "state": state})
 		}

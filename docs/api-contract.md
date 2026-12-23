@@ -248,8 +248,13 @@ colector (campo `time`) y, tras una reconexión, lo que ya se procesó (`eid`,
 monótono). La frontera se fija una vez: lo ocurrido mientras el proceso estaba
 caído sí avisa.
 
-Mapea bloques a alertas con `source = "zed.<class>"` (distinto del polling,
-para que el dedupe source+message no colisione):
+Mapea bloques a alertas con `source = "zed.<class>.<pool>.<disco>"` en los
+eventos de disco y `"zed.<class>.<pool>"` en los de pool (resilver, fin de
+scrub). El prefijo `zed.` lo separa del polling; el sujeto, de los demás
+discos y pools: con solo `zed.<class>`, el dedupe por `(source, kind)` metía
+en una alerta los fallos de discos distintos, el segundo no notificaba y
+reescribía el mensaje del primero (#365). Las repeticiones del MISMO disco
+siguen deduplicándose.
 
 - `ereport.fs.zfs.io|checksum|data` → **crit**, target `disks:<dev>` (o `pools:<pool>`)
 - `ereport.fs.zfs.deadman|delay` → **warn**
