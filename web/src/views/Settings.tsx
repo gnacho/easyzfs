@@ -73,6 +73,9 @@ const TIPO_LABEL: Record<PushAlertTipo, I18nKey> = {
   disk_temp: 's_pt_disk_temp',
   smart_status: 's_pt_smart_status',
   vdev_errors: 's_pt_vdev_errors',
+  zfs_errors: 's_pt_zfs_errors',
+  zfs_io_delay: 's_pt_zfs_io_delay',
+  zfs_progress: 's_pt_zfs_progress',
 };
 
 // Opciones de hora 00–23 para el horario silencioso.
