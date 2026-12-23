@@ -135,12 +135,17 @@ case "$cmd" in
     done
     if [[ -n "$base" ]]; then
       if [[ -f "$FAKE_STATE/fail_incr" ]]; then
-        echo "cannot open '$base': bookmark does not exist" >&2
+        echo "warning: cannot send '$snap': incremental source ($base) does not exist" >&2
+        exit 1
+      fi
+      if [[ -f "$FAKE_STATE/fail_incr_msg" ]]; then
+        cat "$FAKE_STATE/fail_incr_msg" >&2
+        rm -f "$FAKE_STATE/fail_incr_msg"
         exit 1
       fi
       from=$(grep "^$base " "$bmfile" 2>/dev/null | tail -1 | cut -d' ' -f2)
       if [[ -z "$from" ]]; then
-        echo "cannot open '$base': bookmark does not exist" >&2
+        echo "warning: cannot send '$snap': incremental source ($base) does not exist" >&2
         exit 1
       fi
       echo "INCR $from $snap"
@@ -152,6 +157,7 @@ case "$cmd" in
       echo "FULL $snap"
     fi ;;
   recv)
+    if [[ "$1" == "-A" ]]; then rm -f "$FAKE_STATE/partial"; exit 0; fi
     if [[ "$1" == "-s" ]]; then shift; fi
     dest="$1"; f=$(deststate "$dest")
     read -r kind a b
@@ -164,6 +170,10 @@ case "$cmd" in
         fi
         echo "$a" > "$f" ;;
       INCR)
+        if [[ -f "$FAKE_STATE/partial" ]]; then
+          printf 'cannot receive incremental stream: destination %s contains partially-complete state from "zfs receive -s".\n' "$dest" >&2
+          exit 1
+        fi
         if [[ "$cur" != "$a" ]]; then
           echo "cannot receive incremental stream: most recent snapshot of $dest does not match incremental source ($cur vs $a)" >&2
           exit 1

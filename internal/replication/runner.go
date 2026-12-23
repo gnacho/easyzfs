@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -295,12 +296,43 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	if res.Status == longops.StatusCanceled {
 		return errors.New("cancelada por el usuario")
 	}
-	sendErr := opError(res)
 	if !incremental {
-		return fmt.Errorf("envío completo falló: %s", sendErr)
+		return fmt.Errorf("envío completo falló: %s", opError(res))
 	}
-	// Incremental falló: posible divergencia (bookmark/snapshot ausente o
-	// destino modificado). Sin force_full: error claro, sin tocar el destino.
+	// Un corte anterior dejó en el destino una recepción a medias (recv -s) y
+	// el incremental nuevo choca con ella. No es divergencia: se descarta lo
+	// parcial (zfs receive -A no toca los snapshots ya recibidos) y se
+	// reintenta UNA vez (#406, decisión del usuario).
+	if causaDeFallo(res) == fallaParcial {
+		log.Printf("replication: job %d: el destino tiene una recepción a medias; se descarta (zfs receive -A) y se reintenta", j.ID)
+		if err := r.abortPartial(ctx, j); err != nil {
+			return fmt.Errorf("el destino tiene una recepción a medias y no se pudo descartar (zfs receive -A %s): %w", j.DestDataset, err)
+		}
+		op, err = r.ops.StartDirect("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, base))
+		if err != nil {
+			return fmt.Errorf("lanzar replicación: %w", err)
+		}
+		res = r.waitOp(ctx, op.ID)
+		if res.Status == longops.StatusDone {
+			if err := r.postSuccess(ctx, j, snap); err != nil {
+				return err
+			}
+			ok = true
+			return nil
+		}
+		if res.Status == longops.StatusCanceled {
+			return errors.New("cancelada por el usuario")
+		}
+	}
+	sendErr := opError(res)
+	// Solo una divergencia real justifica destruir el destino. Disco lleno,
+	// SSH cortado o un timeout pasaban por aquí y force_full se llevaba la
+	// copia entera por un fallo pasajero (#406).
+	if causaDeFallo(res) != fallaDivergencia {
+		return fmt.Errorf("incremental falló (el destino no se ha tocado): %s", sendErr)
+	}
+	// Divergencia (base ausente o destino modificado). Sin force_full: error
+	// claro, sin tocar el destino.
 	if !j.ForceFull {
 		return fmt.Errorf("incremental falló (posible divergencia origen/destino); "+
 			"activa force_full en el job para reiniciar con un envío completo destruyendo el destino. Detalle: %s", sendErr)
@@ -365,6 +397,47 @@ func (r *Runner) prune(ctx context.Context, j *Job) {
 			log.Printf("replication: prune destroy %s: %v", s, err)
 		}
 	}
+}
+
+// abortPartial — 'zfs recv -A' del destino (local o vía SSH): descarta una
+// recepción interrumpida de 'zfs recv -s'. Solo borra el estado parcial.
+func (r *Runner) abortPartial(ctx context.Context, j *Job) error {
+	if j.DestType == "ssh" {
+		args := append(r.sshArgs(j), j.User+"@"+j.Host, "zfs", "recv", "-A", j.DestDataset)
+		_, err := executil.RunDirect(ctx, 60*time.Second, "ssh", args...)
+		return err
+	}
+	_, err := executil.Run(ctx, 60*time.Second, "zfs", "recv", "-A", j.DestDataset)
+	return err
+}
+
+// causaFallo — por qué falló un incremental, según lo que imprime libzfs.
+type causaFallo int
+
+const (
+	fallaOtra        causaFallo = iota // red, espacio, timeout...: no se toca el destino
+	fallaDivergencia                   // la base no existe o el destino cambió: force_full
+	fallaParcial                       // recepción a medias en el destino: recv -A y reintento
+)
+
+// reFuenteIncr — "incremental source (%s) does not exist" e "incremental
+// source %#llx no longer exists" (lib/libzfs/libzfs_sendrecv.c).
+var reFuenteIncr = regexp.MustCompile(`incremental source \S+ (does not exist|no longer exists)`)
+
+// causaDeFallo mira TODA la salida de la op, no solo la última línea: libzfs
+// parte sus mensajes en dos líneas ("does not\nmatch incremental source") y el
+// "broken pipe" del emisor puede llegar después del error del receptor.
+func causaDeFallo(op longops.Op) causaFallo {
+	txt := strings.Join(strings.Fields(strings.Join(op.Lines, " ")+" "+op.Error), " ")
+	switch {
+	case strings.Contains(txt, "partially-complete state"):
+		return fallaParcial
+	case strings.Contains(txt, "does not match incremental source"),
+		strings.Contains(txt, "has been modified since most recent snapshot"),
+		reFuenteIncr.MatchString(txt):
+		return fallaDivergencia
+	}
+	return fallaOtra
 }
 
 // destroyDest — 'zfs destroy -r' del destino (local o vía SSH) para force_full.
