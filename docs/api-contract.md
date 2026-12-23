@@ -113,7 +113,8 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
   - `pools[].raidz_vdevs` (`["raidz2-0"…]`) — vdevs raidz detectados en `zpool status`; objetivo válido del endpoint. El progreso de la expansión aparece en `pools[].scrub` con `kind:"expand"` (pct/eta_sec/bytes_done) y en el SSE `scrub.progress {kind:"expand"}`.
 
 ## Datasets
-- `GET /api/datasets` → `[{name, type:"fs"|"volume", compression, used_bytes, avail_bytes, quota_bytes, mountpoint, encryption, keystatus}]`
+- `GET /api/datasets` → `[{name, type:"fs"|"volume", compression, used_bytes, avail_bytes, quota_bytes, mountpoint, encryption, keystatus, mounted, origin}]`
+  - `mounted` - `"yes"` | `"no"` | `"-"` (volúmenes). `origin` - snapshot del que el dataset es clon, `""` si no lo es. La vista solo ofrece Montar/Desmontar/Promover cuando aplican, y nunca Borrar/Renombrar sobre el dataset raíz de un pool (#490).
   - `encryption` (lote D) — valor efectivo de la propiedad (`"off"` sin cifrado; `"aes-256-gcm"`… cifrado, propio o heredado). `keystatus` — `"available"` (clave cargada, desbloqueado) | `"unavailable"` (bloqueado) | `"-"` (sin cifrado).
 - `POST /api/datasets` `{pool, name, type:"fs"|"volume", compression:"lz4"|"zstd"|"off", quota_bytes, volsize_bytes?, encryption?, passphrase?}` → 201. Con `encryption:true` crea con cifrado nativo AES-256-GCM (`-o encryption=aes-256-gcm -o keyformat=passphrase -o keylocation=prompt`); la passphrase (mín. 8) viaja SOLO en el body y se pasa a zfs por stdin — jamás en URL, argv, logs ni audit_log.
 - `PATCH /api/datasets/{name}` `{quota_bytes?, compression?}` → 204

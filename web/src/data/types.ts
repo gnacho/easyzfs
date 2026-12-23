@@ -345,6 +345,8 @@ export interface Dataset {
   mountpoint: string;
   encryption: string;  // valor efectivo: "off" | "aes-256-gcm" | …
   keystatus: string;   // "available" | "unavailable" | "-"
+  mounted?: string;    // "yes" | "no" | "-" (volúmenes); ausente = desconocido
+  origin?: string;     // snapshot del que es clon; "" si no lo es
 }
 
 // Una propiedad de dataset (GET /api/datasets/{name}/properties).

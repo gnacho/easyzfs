@@ -63,10 +63,18 @@ export default function Datasets() {
           <tbody>
             {(data ?? []).map((d, di) => {
               const rewriting = running.has(d.name);
-              const canRewrite = isAdmin && !!caps?.rewrite && d.type === 'fs' &&
+              const canRewrite = isAdmin && !!caps?.rewrite && d.type === 'fs' && d.mounted !== 'no' &&
                 !!d.mountpoint && d.mountpoint !== '—' && d.mountpoint !== '-' && d.mountpoint !== 'none' && d.mountpoint !== 'legacy';
               const encrypted = !!d.encryption && d.encryption !== 'off' && d.encryption !== '-';
               const unlocked = d.keystatus === 'available';
+              // Solo las acciones que ZFS aceptaría (#490). Sin el dato (mounted u
+              // origin ausentes) se ofrecen, como antes.
+              const isRoot = !d.name.includes('/');
+              const mountable = d.type === 'fs' && !(encrypted && !unlocked) &&
+                d.mountpoint !== 'none' && d.mountpoint !== 'legacy';
+              const canMount = mountable && d.mounted !== 'yes';
+              const canUnmount = d.type === 'fs' && d.mounted !== 'no';
+              const canPromote = d.origin === undefined || d.origin !== '';
               return (
               <tr className="clickable" key={d.name}
                 onClick={() => openModal('propsds', { ds: d })}>
@@ -127,30 +135,30 @@ export default function Datasets() {
                       {t('ds_rewrite')}
                     </button>
                   )}{' '}
-                  {isAdmin && (
+                  {isAdmin && !isRoot && (
                     <button className="btn sm danger" onClick={(e) => { e.stopPropagation(); openModal('delds', { name: d.name }); }}>
                       {t('delete')}
                     </button>
                   )}
-                  {isAdmin && (
+                  {isAdmin && canMount && (
                     <button className="btn sm" title={t('ds_mount')}
                       onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().mountDataset(d.name), t('toast_ds_mounted')); }}>
                       {t('ds_mount')}
                     </button>
                   )}
-                  {isAdmin && (
+                  {isAdmin && canUnmount && (
                     <button className="btn sm" title={t('ds_unmount')}
                       onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().unmountDataset(d.name), t('toast_ds_unmounted')); }}>
                       {t('ds_unmount')}
                     </button>
                   )}
-                  {isAdmin && (
+                  {isAdmin && !isRoot && (
                     <button className="btn sm" title={t('ds_rename')}
                       onClick={(e) => { e.stopPropagation(); openModal('renameds', { name: d.name }); }}>
                       {t('ds_rename')}
                     </button>
                   )}
-                  {isAdmin && (
+                  {isAdmin && canPromote && (
                     <button className="btn sm" title={t('ds_promote_hint')}
                       onClick={(e) => { e.stopPropagation(); dsAct(() => getProvider().promoteDataset(d.name), t('toast_ds_promoted')); }}>
                       {t('ds_promote')}
