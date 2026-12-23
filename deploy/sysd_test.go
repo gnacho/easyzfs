@@ -165,6 +165,10 @@ func TestCronSetGuardas(t *testing.T) {
 		"caracteres raros":      {"cron-set", "/etc/cron.d/zfs-tasks", "2", "0 5 15 * *; rm -rf /"},
 		"linea no numerica":     {"cron-set", "/etc/cron.d/zfs-tasks", "2a", "0 5 15 * *"},
 		"operacion desconocida": {"destroy-everything", "/etc/cron.d/zfs-tasks"},
+		// #380: grep -qE va línea a línea; con un salto de línea aprobaba.
+		"salto de linea final": {"cron-set", "/etc/cron.d/zfs-tasks", "2", "0 5 15 * *\n"},
+		"retorno de carro":     {"cron-set", "/etc/cron.d/zfs-tasks", "2", "0 5 15 * *\r"},
+		"nombre con salto":     {"cron-to-timer", "/etc/cron.d/zfs-tasks", "2", "scrub\n"},
 	}
 	for nombre, args := range casos {
 		t.Run(nombre, func(t *testing.T) {
@@ -232,5 +236,26 @@ func TestCronToTimerCreaLaUnidadA0644(t *testing.T) {
 		if got := st.Mode().Perm(); got != 0o644 {
 			t.Errorf("%s con modo %04o, quería 0644", u, got)
 		}
+	}
+}
+
+// #380: ni unidades ni directorios de override con un salto de línea en el
+// nombre. Antes se creaban 'easyzfs-scrub\n.timer' y 'x.timer\n.d/'.
+func TestSysdNoCreaUnidadesConSaltoDeLinea(t *testing.T) {
+	casos := map[string][]string{
+		"cron-to-timer": {"cron-to-timer", "/etc/cron.d/zfs-tasks", "2", "scrub\n"},
+		"timer-set":     {"timer-set", "x.timer\n", "daily"},
+		"calendario":    {"timer-set", "x.timer", "daily\nUnit=otra.service"},
+	}
+	for nombre, args := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			raiz := sysdFixture(t, "zfs-tasks", cronD)
+			if out, err := sysd(t, raiz, args...); err == nil {
+				t.Errorf("aceptado, esperaba rechazo:\n%s", out)
+			}
+			if got := ficheros(t, filepath.Join(raiz, "etc/systemd/system")); len(got) != 0 {
+				t.Errorf("creó %q en /etc/systemd/system", got)
+			}
+		})
 	}
 }
