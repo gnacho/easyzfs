@@ -429,10 +429,11 @@ func sysdHelper() string {
 // resolviera la ruta por su cuenta, el test no probaría nada.
 func sysdRoot() string { return os.Getenv("EASYZFS_SYSD_ROOT") }
 
-var (
-	reCronSched = regexp.MustCompile(`^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9A-Za-z*,/\-]+( +[0-9A-Za-z*,/\-]+){4})$`)
-	reTaskName  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
-)
+// El horario de cron ya no se valida con una clase de caracteres: lo hace
+// model.ValidCronSchedule, que comprueba rangos y significado. La regex de antes
+// daba por bueno "0 25 * * *", cron descartaba la entrada y la tarea dejaba de
+// ejecutarse sin que nada lo dijera (#305).
+var reTaskName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 
 // verifyCronTarget — confirma que la línea que se va a reescribir sigue siendo
 // la tarea que el usuario tenía delante.
@@ -489,8 +490,11 @@ func (s *Service) SysTaskSetSchedule(ctx context.Context, actor string, task mod
 		}
 		return nil
 	}
-	if !reCronSched.MatchString(schedule) {
-		return ErrInvalidInput
+	// El mensaje del validador viaja con el error: ante cinco campos, "entrada
+	// inválida" a secas no le dice al administrador cuál está mal. actionErr lo
+	// traduce a 400 porque ErrInvalidInput sigue envuelto.
+	if err := model.ValidCronSchedule(schedule); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 	if task.Line < 1 || !strings.HasPrefix(task.Origin, "/etc/") {
 		return ErrInvalidInput
