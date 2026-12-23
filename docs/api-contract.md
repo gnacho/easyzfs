@@ -207,9 +207,17 @@ porque dos jobs pueden replicar el mismo origen a destinos distintos: con un
 nombre por origen cada uno repuntaba la base del incremental del otro y el
 destino lo rechazaba (#227). Los jobs anteriores a ese cambio siguen aceptando
 el bookmark heredado `ezrepl-last` como base mientras no exista el suyo.
-Si el incremental falla (divergencia): con
-`force_full` se destruye el destino y se reintenta completo UNA vez; sin él,
-`last_error` lo explica y no se toca el destino. La ejecución va por el runner
+Si el incremental falla, se mira por qué (#406), sobre toda la salida del
+pipeline y con los mensajes de libzfs. **Divergencia** (`incremental source …
+does not exist`/`no longer exists`, `does not match incremental source`,
+`has been modified since most recent snapshot`): con `force_full` se destruye
+el destino y se reintenta completo UNA vez; sin él, `last_error` lo explica y
+no se toca el destino. **Recepción a medias** (`partially-complete state`, tras
+un corte con `recv -s`): se descarta con `zfs recv -A <destino>` (local o por
+SSH), que no toca los snapshots ya recibidos, y se reintenta el incremental UNA
+vez, con o sin `force_full`. **Cualquier otro fallo** (sin espacio, SSH
+cortado, timeout): el job falla con el error y el destino no se toca nunca,
+aunque tenga `force_full`. La ejecución va por el runner
 longops (`type:"replication"`, pipeline `bash -c 'set -o pipefail; zfs send -v
 … | [ssh …] zfs recv -s …'`) y el resultado queda en el job (`last_run`,
 `last_ok`, `last_error`, `last_bookmark`) y en `job_history` (tipo
