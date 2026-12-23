@@ -10,7 +10,10 @@ import (
 	"easyzfs/internal/db"
 )
 
-// arnesSeries — BD con 40 días de crudas, una por hora.
+// arnesSeries — BD con 40 días de crudas, una por hora, desplazadas media hora.
+// Sin el desplazamiento una muestra cae EXACTAMENTE en ahora-30d: el rollup la
+// deja (su 'now' aún no ha pasado de segundo) y el recuento posterior, con un
+// 'now' un segundo mayor, ya la cuenta como vieja. Con -race en CI pasaba.
 func arnesSeries(t *testing.T) *sql.DB {
 	t.Helper()
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -23,7 +26,7 @@ func arnesSeries(t *testing.T) *sql.DB {
 	}
 	ahora := time.Now().UTC()
 	for h := 0; h < 40*24; h++ {
-		ts := ahora.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339)
+		ts := ahora.Add(-time.Duration(h)*time.Hour - 30*time.Minute).Format(time.RFC3339)
 		if _, err := d.Exec(`INSERT INTO series(source, ts, value) VALUES('pool.tank.used_pct', ?, 50)`, ts); err != nil {
 			t.Fatal(err)
 		}
