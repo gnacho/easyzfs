@@ -127,6 +127,11 @@ func (c *PerfCollector) collect(ctx context.Context) {
 	arc := c.readARC(ctx)
 	pools := c.iostat(ctx)
 	c.mu.Lock()
+	if pools == nil {
+		// iostat falló: se conserva el último rendimiento por pool en vez de
+		// vaciarlo hasta la pasada siguiente (#466).
+		pools = c.perf.Pools
+	}
 	c.perf = model.Performance{Arc: arc, Pools: pools}
 	c.mu.Unlock()
 }
