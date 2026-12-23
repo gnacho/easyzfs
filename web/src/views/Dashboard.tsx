@@ -119,7 +119,7 @@ export default function Dashboard() {
           <div className="dash-kpi">
             <div className="klbl">{t('kpi_cap')}</div>
             <div className="kval">{cap!.used} <small>{t('pool_of')} {cap!.total}</small></div>
-            <Meter pct={pct} />
+            <Meter pct={pct} warnAt={o.cap_warn_pct} critAt={o.cap_crit_pct} />
             <div className="kfoot">{fmtPct(pct)} {t('kpi_cap_used')}</div>
           </div>
           <div className="dash-kpi">

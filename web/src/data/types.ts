@@ -233,6 +233,9 @@ export interface Overview {
   cap_used_bytes: number;
   cap_total_bytes: number;
   snapshots_total: number;
+  // Umbrales de capacidad de Ajustes (#453); ausentes = 80/90.
+  cap_warn_pct?: number;
+  cap_crit_pct?: number;
   jobs_active: number;
   last_scrub: { pool: string; ts: string; errors: number };
   alerts: Alert[];
@@ -278,6 +281,9 @@ export interface Vdev {
 export interface Pool {
   name: string;
   status: PoolStatus;
+  // Umbrales de capacidad de Ajustes (#453); ausentes = 80/90.
+  cap_warn_pct?: number;
+  cap_crit_pct?: number;
   topo: string;
   used_bytes: number;
   total_bytes: number;

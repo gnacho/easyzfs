@@ -159,7 +159,7 @@ export function PoolCard({ pool, onChanged }: { pool: Pool; onChanged: () => voi
       </div>
 
       <div className="pool-bar">
-        <div className={`segbar ${pct >= 90 ? 'crit' : pct >= 80 ? 'warn' : ''}`}
+        <div className={`segbar ${pct >= (pool.cap_crit_pct ?? 90) ? 'crit' : pct >= (pool.cap_warn_pct ?? 80) ? 'warn' : ''}`}
           role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
           <i style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
         </div>

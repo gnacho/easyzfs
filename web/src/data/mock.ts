@@ -361,6 +361,7 @@ export class MockProvider implements DataProvider {
       pools_online: this.pools.filter((p) => p.status === 'ONLINE').length,
       cap_used_bytes: used, cap_total_bytes: total,
       snapshots_total: this.totalSnaps(),
+      cap_warn_pct: this.settings.cap_warn_pct, cap_crit_pct: this.settings.cap_crit_pct,
       jobs_active: this.jobs.filter((j) => j.enabled).length,
       last_scrub: { pool: tank.name, ts: tank.scrub.ts, errors: tank.scrub.errors },
       alerts: this.alerts.slice(0, 3).map((a) => ({ ...a })),
@@ -461,7 +462,7 @@ export class MockProvider implements DataProvider {
   };
 
   // ---- Pools ----
-  getPools = async () => { await delay(); return this.pools.map((p) => ({ ...p, vdevs: p.vdevs.map((v) => ({ ...v })), scrub: { ...p.scrub } })); };
+  getPools = async () => { await delay(); return this.pools.map((p) => ({ ...p, cap_warn_pct: this.settings.cap_warn_pct, cap_crit_pct: this.settings.cap_crit_pct, vdevs: p.vdevs.map((v) => ({ ...v })), scrub: { ...p.scrub } })); };
   getMissingPools = async () => { await delay(); return []; };
   forgetMissingPool = async (_name: string) => { await delay(); };
   createPool = async (r: CreatePoolReq) => {
