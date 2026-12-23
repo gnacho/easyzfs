@@ -39,6 +39,10 @@ export function fetchPublicDemo(): Promise<PublicDemo> {
   return publicDemoPromise;
 }
 
+export function isSessionExpired(code: string | undefined): boolean {
+  return code === undefined || code === 'unauthorized';
+}
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(BASE + path, {
     method,
@@ -51,12 +55,16 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   let json: unknown = undefined;
   try { json = text ? JSON.parse(text) : undefined; } catch { /* respuesta no JSON */ }
   if (!res.ok) {
-    // Sesión expirada: cualquier 401 fuera del propio login/logout fuerza
+    // Sesión expirada: un 401 de sesión fuera del propio login/logout fuerza
     // volver a la pantalla de login (lo gestiona el store). Se excluyen
     // /login (credenciales incorrectas no son sesión expirada) y /logout
     // (evita bucles al cerrar una sesión ya caducada).
-    if (res.status === 401 && path !== '/login' && path !== '/logout') notifyAuthExpired();
     const e = json as { error?: string; message?: string } | undefined;
+    // Solo el middleware de sesión responde "unauthorized". Los 401 con otro
+    // código (bad_credentials al cambiar la contraseña, bad_code en el 2FA)
+    // son un fallo de lo tecleado con la sesión viva: cerrarla echaba al
+    // usuario por una errata (#446). Un 401 sin JSON (un proxy) sí cuenta.
+    if (res.status === 401 && path !== '/login' && path !== '/logout' && isSessionExpired(e?.error)) notifyAuthExpired();
     throw new ApiError(res.status, e?.error ?? 'http_error', e?.message ?? `HTTP ${res.status}`);
   }
   return json as T;
