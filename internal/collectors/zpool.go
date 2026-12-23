@@ -53,6 +53,10 @@ type ZpoolCollector struct {
 	stale      bool
 	prevStatus map[string]string
 	prevPct    map[string]int
+	// prevDoneTs - Ts del último scan terminado ya publicado, por pool. Un scan
+	// que empieza y acaba entre dos recolectas deja prevPct en 100, como el
+	// anterior; solo su fecha lo delata (#463).
+	prevDoneTs map[string]time.Time
 	lastSeries map[string]time.Time
 	// prevVdevErrs — contadores READ/WRITE/CKSUM de la pasada anterior, por
 	// pool y dispositivo. Ver applyVdevErrDeltas.
@@ -129,6 +133,7 @@ func NewZpoolCollector(d *sql.DB, h *hub.Hub, al *alerts.Alerter,
 		presenceFn:     presenceFn,
 		prevStatus:     map[string]string{},
 		prevPct:        map[string]int{},
+		prevDoneTs:     map[string]time.Time{},
 		prevVdevErrs:   map[string]vdevErrs{},
 		lastSeries:     map[string]time.Time{},
 		lastPropsAt:    map[string]time.Time{},
@@ -1773,11 +1778,12 @@ func (c *ZpoolCollector) publishChanges(pools []model.Pool) {
 			})
 			c.prevPct[p.Name] = pct
 		}
-		if p.Scrub.State == "done" && c.prevPct[p.Name] != 100 {
+		if p.Scrub.State == "done" && (c.prevPct[p.Name] != 100 || !c.prevDoneTs[p.Name].Equal(p.Scrub.Ts)) {
 			c.h.Publish("scrub.progress", map[string]any{
 				"pool": p.Name, "pct": 100.0, "eta_sec": int64(0), "kind": p.Scrub.Kind,
 			})
 			c.prevPct[p.Name] = 100
+			c.prevDoneTs[p.Name] = p.Scrub.Ts
 			changed = true
 		}
 	}
