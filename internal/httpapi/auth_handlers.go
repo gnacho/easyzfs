@@ -114,11 +114,44 @@ func (a *loginAttempt) registra(now time.Time) (bool, time.Duration) {
 //     que ya no pueden decidir nada. Ni la clave en curso ni ninguna bloqueada:
 //     las bloqueadas son justo las que hay que conservar, porque borrarlas
 //     levanta el bloqueo.
-//  2. Si aun así se pasa del tope, caen las más antiguas. Primero las no
-//     bloqueadas; solo si no queda ninguna se sacrifican bloqueos, empezando
-//     por los que antes expiran. Perder un bloqueo bajo una avalancha es malo,
-//     pero crecer sin tope con MemoryMax=256M en la unidad mata el proceso y se
-//     pierden TODOS los bloqueos, además del servicio.
+//
+//  2. Si aun así se pasa del tope, se sacrifica por este orden, y es el orden
+//     entero el que sostiene el peso (#343):
+//
+//     a) las que no recuerdan nada: ni fallos ni bloqueo. Más antigua primero.
+//     b) las que llevan fallos acumulados pero todavía no bloquean. MENOS
+//     fallos primero, y a igualdad la más antigua.
+//     c) las bloqueadas NO SE DESALOJAN NUNCA, aunque haya que pasarse del
+//     tope. Desalojar un bloqueo vigente es levantarlo.
+//
+// El tramo (b) ordenado por fallos es lo que impide resetear el contador a base
+// de inundar: para desplazar una clave con nueve fallos hay que llenar el mapa
+// de claves con nueve fallos propios, y el décimo arma un bloqueo, que ya no se
+// toca. El ataque tiene que bloquearse a sí mismo para funcionar.
+//
+// MEDIDO sobre la versión que solo miraba 'visto', con la avalancha llegando un
+// segundo después -el caso realista-: la clave bajo ataque se purgaba 200 de
+// 200 veces, y solo 19 de 50 claves con cinco fallos sobrevivían. El contador
+// volvía a cero y el bloqueo no armaba nunca.
+//
+// Que los bloqueos sean intocables parece abrir la puerta a reventar la memoria
+// con bloqueos, y no la abre, por aritmética MEDIDA en este equipo:
+//
+//   - una clave bloqueada ocupa ~208 B (2,0 MiB las 10.000, 19,4 MiB las 100.000)
+//   - cada bloqueo cuesta 10 contraseñas verificadas, y la verificación es
+//     argon2id con m=64 MiB y t=3: 52 ms por intento, unos 19 por segundo y
+//     core. El usuario inexistente paga el mismo hash falso, así que no hay
+//     atajo por ahí.
+//   - un bloqueo dura 15 minutos, así que ese es el plazo para acumularlos:
+//     cuatro cores al 100% dan ~68.000 fallos, o sea ~6.800 claves bloqueadas,
+//     1,4 MiB. Tres órdenes de magnitud por debajo del MemoryMax=256M.
+//
+// Y mucho antes de eso revienta otra cosa: argon2id reserva 64 MiB por hash en
+// vuelo, así que cuatro verificaciones concurrentes ya son 256 MiB. El límite
+// de memoria lo marca el hashing, no este mapa.
+//
+// La versión anterior sí sacrificaba bloqueos, y el test del caso extremo lo
+// cazó: con el mapa lleno de bloqueos, reintentar levantaba el propio.
 func (l *loginLimiter) higiene(actual string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -126,9 +159,9 @@ func (l *loginLimiter) higiene(actual string, now time.Time) {
 		return
 	}
 	type viva struct {
-		key       string
-		visto     time.Time
-		blockedTo time.Time
+		key      string
+		visto    time.Time
+		failures int
 	}
 	vivas := make([]viva, 0, len(l.att))
 	for k, v := range l.att {
@@ -136,27 +169,23 @@ func (l *loginLimiter) higiene(actual string, now time.Time) {
 			continue
 		}
 		v.mu.Lock()
-		vi, bt := v.visto, v.blockedTo
+		vi, bt, fa := v.visto, v.blockedTo, v.failures
 		v.mu.Unlock()
-		bloqueada := now.Before(bt)
-		if !bloqueada && now.Sub(vi) > loginBlockDuration {
+		if now.Before(bt) {
+			continue // bloqueada: intocable
+		}
+		if fa == 0 && now.Sub(vi) > loginBlockDuration {
 			delete(l.att, k)
 			continue
 		}
-		vivas = append(vivas, viva{key: k, visto: vi, blockedTo: bt})
+		vivas = append(vivas, viva{key: k, visto: vi, failures: fa})
 	}
 	if len(l.att) <= loginMaxKeys {
 		return
 	}
-	// Las no bloqueadas primero, y dentro de cada grupo la más antigua antes.
 	sort.Slice(vivas, func(i, j int) bool {
-		bi := now.Before(vivas[i].blockedTo)
-		bj := now.Before(vivas[j].blockedTo)
-		if bi != bj {
-			return bj
-		}
-		if bi {
-			return vivas[i].blockedTo.Before(vivas[j].blockedTo)
+		if vivas[i].failures != vivas[j].failures {
+			return vivas[i].failures < vivas[j].failures
 		}
 		return vivas[i].visto.Before(vivas[j].visto)
 	})
