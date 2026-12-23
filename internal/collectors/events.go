@@ -518,11 +518,17 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		c.al.RaiseKind(ctx, "warn", srcDisco, target,
 			what+" en "+where+" (evento ZFS, pool "+pool+")",
 			kind, params)
+	// Inicio/fin de resilver y fin de scrub son sucesos sueltos, no una
+	// condición que dure: se despeja la fila antes de levantarla para que
+	// cada uno avise aunque el anterior siga sin reconocer (#456). Repetir
+	// el MISMO evento lo descarta antes fresh(), por eid.
 	case "sysevent.fs.zfs.resilver_start":
+		c.al.ClearKind(ctx, srcPool, "resilver_start")
 		c.al.RaiseKind(ctx, "info", srcPool, poolTarget,
 			"Resilver iniciado en el pool "+pool,
 			"resilver_start", params)
 	case "sysevent.fs.zfs.resilver_finish":
+		c.al.ClearKind(ctx, srcPool, "resilver_finish")
 		c.al.RaiseKind(ctx, "info", srcPool, poolTarget,
 			"Resilver del pool "+pool+" terminado",
 			"resilver_finish", params)
@@ -533,6 +539,7 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 		// aquí no existe y la alerta de "scrub con errores" nunca podía
 		// dispararse. Quien sí lo sabe es 'zpool status', y de eso se ocupa
 		// el polling. Aquí queda el aviso de fin, como en resilver_finish.
+		c.al.ClearKind(ctx, srcPool, "scrub_finish")
 		c.al.RaiseKind(ctx, "info", srcPool, poolTarget,
 			"Scrub del pool "+pool+" terminado",
 			"scrub_finish", params)
@@ -548,6 +555,10 @@ func (c *EventsCollector) dispatch(ctx context.Context, ev map[string]string) {
 			c.al.RaiseKind(ctx, lvl, srcDisco, target,
 				"El vdev "+where+" pasó a "+state+" (pool "+pool+")",
 				"vdev_state", map[string]any{"pool": pool, "vdev": devLabel, "state": state})
+		} else if state != "" {
+			// De vuelta a ONLINE: fin del incidente. Si el disco vuelve a
+			// fallar, es uno nuevo y tiene que avisar (#456).
+			c.al.ClearKind(ctx, srcDisco, "vdev_state")
 		}
 	default:
 		c.sinAlertaLog(class, pool)

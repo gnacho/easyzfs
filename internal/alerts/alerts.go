@@ -253,6 +253,14 @@ func (a *Alerter) clearKind(ctx context.Context, source, kind string) {
 	}
 }
 
+// ClearKind — versión exportada de clearKind para los colectores que saben
+// cuándo termina una condición o que emiten sucesos sueltos (#456): con la
+// fila despejada, el siguiente RaiseKind del mismo (source, kind) la reabre y
+// notifica, en vez de refrescarla en silencio.
+func (a *Alerter) ClearKind(ctx context.Context, source, kind string) {
+	a.clearKind(ctx, source, kind)
+}
+
 // clearMargin — histéresis para dar por despejadas capacidad y temperatura:
 // 5 puntos (o 5 °C) por debajo del umbral de aviso. Sin ella, un valor que
 // oscila sobre el umbral notificaría en cada cruce.
