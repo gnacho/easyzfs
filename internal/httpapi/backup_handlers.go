@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"easyzfs/internal/backup"
+	"easyzfs/internal/db"
 )
 
 // backupStatus — GET /api/backup/status → Status (admin).
@@ -144,6 +145,13 @@ func (s *Server) backupImport(w http.ResponseWriter, r *http.Request) {
 
 	// Verificación: magic SQLite + quick_check con una apertura read-only.
 	if err := backup.CheckSQLite(tmpPath); err != nil {
+		os.Remove(tmpPath)
+		writeErr(w, http.StatusBadRequest, "invalid_backup", err.Error())
+		return
+	}
+	// Y que sea una base con la que EasyZFS arranque (#384): si no, el
+	// servicio se quedaba caído tras el swap y solo se arreglaba por SSH.
+	if err := db.CheckImportable(r.Context(), tmpPath); err != nil {
 		os.Remove(tmpPath)
 		writeErr(w, http.StatusBadRequest, "invalid_backup", err.Error())
 		return

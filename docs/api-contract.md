@@ -40,7 +40,7 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 
 ### Copia de seguridad de la BD (solo admin; `internal/backup`)
 - `GET /api/backup/status` → estado de las copias automáticas. `POST /api/backup/run` → 201 + fichero ("forzar ahora"). `GET /api/backup/download` → `.db` servido desde un `VACUUM INTO` a un temporal.
-- `POST /api/backup/import` con el `.db` en el body (máx. 4 GiB) → **202** y el servicio **se reinicia solo**. Se comprueba que es SQLite (magic + `quick_check`) antes de tocar nada; la BD anterior queda en `<db>.pre-import` y los `-wal`/`-shm` viejos se borran (son del fichero anterior).
+- `POST /api/backup/import` con el `.db` en el body (máx. 4 GiB) → **202** y el servicio **se reinicia solo**. Se comprueba que es SQLite (magic + `quick_check`) y que es una base de EasyZFS con la que el servicio arrancaría (tabla `migrations` con versión entre 1 y la de este binario, y tabla `users`; si no, **400** `invalid_backup` con el motivo, #384) antes de tocar nada; la BD anterior queda en `<db>.pre-import` y los `-wal`/`-shm` viejos se borran (son del fichero anterior).
   - El proceso sale con **código distinto de 0 a propósito**: la unidad instalada es `Restart=on-failure`, así que una salida limpia la dejaría **parada** y EasyZFS no volvería justo después de restaurar una copia (#312). No se arregla cambiando la unidad porque un host ya instalado conserva la suya (#290); lo que se actualiza solo es el binario.
 
 ## Actualizaciones (solo admin; `internal/updater`)
