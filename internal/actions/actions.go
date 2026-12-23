@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,12 +24,17 @@ import (
 
 // Errores de dominio mapeados a códigos HTTP en httpapi.
 var (
-	ErrInvalidName   = errors.New("nombre inválido (solo [a-zA-Z0-9_.-/])")
-	ErrInvalidDev    = errors.New("dispositivo inválido")
-	ErrInvalidTopo   = errors.New("topología inválida")
-	ErrInvalidAction = errors.New("acción inválida")
-	ErrInvalidInput  = errors.New("entrada inválida")
+	ErrInvalidName      = errors.New("nombre inválido (solo [a-zA-Z0-9_.-/])")
+	ErrInvalidDev       = errors.New("dispositivo inválido")
+	ErrInvalidTopo      = errors.New("topología inválida")
+	ErrInvalidAction    = errors.New("acción inválida")
+	ErrInvalidInput     = errors.New("entrada inválida")
 	ErrSnapshotNotFound = errors.New("el snapshot no existe; refresca la lista")
+	// La lista de tareas del sistema se sirve de una caché que se refresca
+	// cada 5 minutos, y el usuario además tarda lo suyo en el formulario. Si
+	// el fichero cambió por fuera, el número de línea ya no apunta a la misma
+	// tarea y reescribirla tocaría OTRO trabajo de cron (#289).
+	ErrSysTaskStale = errors.New("la tarea ha cambiado en el fichero; recarga la lista y vuelve a intentarlo")
 )
 
 // Whitelists de nombres (lección 6 + ejecución segura del skill).
@@ -410,22 +416,61 @@ func (s *Service) IdentifyDisk(ctx context.Context, actor, dev string) error {
 
 // sysdHelper — única vía de escritura sobre /etc/cron* y /etc/systemd.
 // EASYZFS_SYSD_HELPER permite sobreescribir la ruta (tests).
-var sysdHelper = func() string {
+func sysdHelper() string {
 	if h := os.Getenv("EASYZFS_SYSD_HELPER"); h != "" {
 		return h
 	}
 	return "/usr/local/libexec/easyzfs-sysd"
-}()
+}
+
+// sysdRoot — prefijo de las rutas de /etc, el mismo EASYZFS_SYSD_ROOT que
+// entiende el helper. Vacío en producción. Existe para que la comprobación de
+// identidad y la escritura miren el MISMO árbol en los tests; si cada lado
+// resolviera la ruta por su cuenta, el test no probaría nada.
+func sysdRoot() string { return os.Getenv("EASYZFS_SYSD_ROOT") }
 
 var (
 	reCronSched = regexp.MustCompile(`^(@(yearly|annually|monthly|weekly|daily|midnight|hourly)|[0-9A-Za-z*,/\-]+( +[0-9A-Za-z*,/\-]+){4})$`)
 	reTaskName  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 )
 
+// verifyCronTarget — confirma que la línea que se va a reescribir sigue siendo
+// la tarea que el usuario tenía delante.
+//
+// El objetivo llega validado contra la caché del colector (el cliente no puede
+// inventárselo), pero la caché tiene hasta 5 minutos y el formulario los que
+// haga falta. Sin esta comprobación, una línea insertada por encima en ese rato
+// hace que el helper reescriba el horario de OTRO trabajo conservando su
+// comando, devuelva 202 y deje en la auditoría el nombre del que el usuario
+// quería. Se relee el fichero aquí, que es donde está el estado, en lugar de
+// pasarle el dato al helper: su línea de órdenes es un contrato entre dos
+// artefactos que se versionan por separado y no se actualizan juntos (#290).
+//
+// Fail-closed a propósito: si el fichero no se puede leer no se puede afirmar
+// que la línea sea la correcta, y esto es la antesala de una escritura en /etc
+// como root.
+func verifyCronTarget(task model.SysTimer) error {
+	data, err := os.ReadFile(filepath.Join(sysdRoot(), task.Origin))
+	if err != nil {
+		return fmt.Errorf("%w (%v)", ErrSysTaskStale, err)
+	}
+	lines := strings.Split(string(data), "\n")
+	if task.Line < 1 || task.Line > len(lines) {
+		return ErrSysTaskStale
+	}
+	// hasUser=true: la whitelist del helper son /etc/crontab y /etc/cron.d/*, y
+	// ambos llevan campo de usuario.
+	_, command, ok := model.ParseCronLine(lines[task.Line-1], true)
+	if !ok || command != task.Command {
+		return ErrSysTaskStale
+	}
+	return nil
+}
+
 // SysTaskSetSchedule — cambia la periodicidad de una tarea del sistema.
 // Cron: schedule de 5 campos o @atajo. Systemd: OnCalendar (valida el helper
 // con systemd-analyze). La identidad de la tarea la valida el handler contra
-// la caché del colector.
+// la caché del colector, y verifyCronTarget contra el fichero.
 func (s *Service) SysTaskSetSchedule(ctx context.Context, actor string, task model.SysTimer, schedule string) error {
 	s.audit(ctx, actor, "systask.schedule", task.Name,
 		map[string]any{"source": task.Source, "origin": task.Origin, "line": task.Line, "schedule": schedule}, true)
@@ -439,7 +484,7 @@ func (s *Service) SysTaskSetSchedule(ctx context.Context, actor string, task mod
 		if strings.TrimSpace(schedule) == "" {
 			return ErrInvalidInput
 		}
-		if _, err := executil.Run(ctx, 30*time.Second, sysdHelper, "timer-set", task.Name, schedule); err != nil {
+		if _, err := executil.Run(ctx, 30*time.Second, sysdHelper(), "timer-set", task.Name, schedule); err != nil {
 			return fmt.Errorf("cambiar timer: %w", err)
 		}
 		return nil
@@ -450,7 +495,10 @@ func (s *Service) SysTaskSetSchedule(ctx context.Context, actor string, task mod
 	if task.Line < 1 || !strings.HasPrefix(task.Origin, "/etc/") {
 		return ErrInvalidInput
 	}
-	if _, err := executil.Run(ctx, 30*time.Second, sysdHelper, "cron-set",
+	if err := verifyCronTarget(task); err != nil {
+		return err
+	}
+	if _, err := executil.Run(ctx, 30*time.Second, sysdHelper(), "cron-set",
 		task.Origin, strconv.Itoa(task.Line), schedule); err != nil {
 		return fmt.Errorf("cambiar cron: %w", err)
 	}
@@ -465,9 +513,12 @@ func (s *Service) SysTaskMigrate(ctx context.Context, actor string, task model.S
 	if !reTaskName.MatchString(newName) {
 		return ErrInvalidName
 	}
+	if err := verifyCronTarget(task); err != nil {
+		return err
+	}
 	s.audit(ctx, actor, "systask.migrate", task.Name,
 		map[string]any{"origin": task.Origin, "line": task.Line, "unit": "easyzfs-" + newName + ".timer"}, true)
-	if _, err := executil.Run(ctx, 30*time.Second, sysdHelper, "cron-to-timer",
+	if _, err := executil.Run(ctx, 30*time.Second, sysdHelper(), "cron-to-timer",
 		task.Origin, strconv.Itoa(task.Line), newName); err != nil {
 		return fmt.Errorf("migrar a systemd: %w", err)
 	}

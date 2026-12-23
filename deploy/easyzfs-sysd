@@ -21,6 +21,13 @@ ROOT="${EASYZFS_SYSD_ROOT:-}"
 CRONTAB="${ROOT}/etc/crontab"
 CROND_DIR="${ROOT}/etc/cron.d"
 SYSTEMD_DIR="${ROOT}/etc/systemd/system"
+# Los backups NO pueden vivir junto al fichero editado: en /etc/cron.d una copia
+# sigue siendo un crontab válido y cronie la ejecuta (solo descarta nombres que
+# empiezan por . o #, acaban en ~ o llevan sufijo RPM), así que el trabajo
+# quedaba duplicado con su horario viejo para siempre. Debian sí la ignora
+# porque rechaza los nombres con punto; esto no puede depender de qué cron haya
+# instalado (#288).
+BACKUP_DIR="${ROOT}/var/lib/easyzfs/cron-backups"
 
 die() { echo "easyzfs-sysd: $*" >&2; exit 1; }
 
@@ -65,7 +72,10 @@ valid_line_no() {
   local f="$1" n="$2"
   [[ "$n" =~ ^[0-9]+$ ]] || die "línea no numérica: $n"
   [ "$n" -ge 1 ] || die "línea fuera de rango: $n"
-  local total; total="$(wc -l < "$f")"
+  # wc -l cuenta saltos de línea, no líneas: un fichero sin salto final
+  # declaraba una línea de menos y su última entrada, que el colector sí lista
+  # como editable, no se podía editar nunca (#289).
+  local total; total="$(awk "END{print NR}" "$f")"
   [ "$n" -le "$total" ] || die "línea $n fuera de rango (fichero tiene $total)"
   local content; content="$(sed -n "${n}p" "$f" | sed 's/^[[:space:]]*//')"
   [ -n "$content" ] || die "la línea $n está vacía"
@@ -86,9 +96,18 @@ valid_name() {
   echo "$1" | grep -qE '^[a-z0-9][a-z0-9-]*$' || die "nombre no válido (a-z 0-9 -): $1"
 }
 
-backup_once() {
+# backup_file — copia el fichero antes de tocarlo, FUERA de /etc. Una por
+# edición: son ficheros de menos de 1 KB y así no se pierde ningún estado
+# intermedio.
+backup_file() {
   local f="$1"
-  [ -f "$f.easyzfs-bak" ] || cp -a "$f" "$f.easyzfs-bak"
+  mkdir -p "$BACKUP_DIR"
+  chmod 0700 "$BACKUP_DIR"
+  local dest="${BACKUP_DIR}/$(basename "$f").$(date +%Y%m%d-%H%M%S)"
+  # Dos ediciones en el mismo segundo no se pisan.
+  local n=1
+  while [ -e "$dest" ]; do dest="${dest}.$n"; n=$((n + 1)); done
+  cp -a "$f" "$dest"
 }
 
 atomic_write() { # atomic_write <dest> (lee stdin)
@@ -164,7 +183,7 @@ cmd_cron_set() { # cron-set <fichero> <línea> <schedule>
   valid_cron_file "$f"
   valid_cron_schedule "$sched"
   valid_line_no "$f" "$n"
-  backup_once "$f"
+  backup_file "$f"
   local old; old="$(sed -n "${n}p" "$f")"
   local newline rest
   if [[ "$old" =~ ^[[:space:]]*@ ]]; then
@@ -248,7 +267,7 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
-  backup_once "$f"
+  backup_file "$f"
   local tmp; tmp="$(mktemp)"
   awk -v n="$n" -v u="$unit" '{if(NR==n) print "# easyzfs-migrated→" u ": " $0; else print}' "$f" > "$tmp"
   cat "$tmp" | atomic_write "$f"

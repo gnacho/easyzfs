@@ -443,6 +443,10 @@ func actionErr(w http.ResponseWriter, err error) {
 		return
 	case errors.Is(err, actions.ErrSnapshotNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, actions.ErrSysTaskStale):
+		// 409: el objetivo existía cuando se listó y ya no es el mismo. No es
+		// culpa de la petición (400) ni un fallo al ejecutar (500).
+		writeErr(w, http.StatusConflict, "stale", err.Error())
 	case strings.Contains(err.Error(), "inválid"):
 		writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
 	default:
