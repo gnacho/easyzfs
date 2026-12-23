@@ -734,15 +734,15 @@ type zpoolStatusJSON struct {
 		L2Cache   map[string]jsonVdev `json:"l2cache"`
 		Spares    map[string]jsonVdev `json:"spares"`
 		ScanStats *struct {
-			Function      string  `json:"function"` // "SCRUB" | "RESILVER"
-			State         string  `json:"state"`
-			Percentage    float64 `json:"percentage"` // puede faltar en resilver
-			ToExamine     string  `json:"to_examine"`
-			Examined      string  `json:"examined"`
-			PassStart     flexInt `json:"pass_start"` // epoch
-			TotalSecsLeft flexInt `json:"total_secs_left"`
-			Errors        flexInt `json:"errors"`
-			EndTime       string  `json:"end_time"`
+			Function      string       `json:"function"` // "SCRUB" | "RESILVER"
+			State         string       `json:"state"`
+			Percentage    float64      `json:"percentage"` // puede faltar en resilver
+			ToExamine     string       `json:"to_examine"`
+			Examined      string       `json:"examined"`
+			PassStart     flexInt      `json:"pass_start"` // epoch
+			TotalSecsLeft flexInt      `json:"total_secs_left"`
+			Errors        nicenumCount `json:"errors"` // "1.02K" a partir de 1024 (#458)
+			EndTime       string       `json:"end_time"`
 		} `json:"scan_stats"`
 		CheckpointStats *struct {
 			State string `json:"state"` // "EXISTS" | "DISCARDING"
@@ -832,6 +832,19 @@ func errGrowth(cur, prev uint64) uint64 {
 func errCount(s string) uint64 {
 	n, _ := parseHumanSize(s)
 	return n
+}
+
+// nicenumCount — contador que zpool pasa por zfs_nicenum en base 1024 sin
+// '-p': exacto por debajo de 1024 y abreviado por encima ("1.02K"). Es el
+// caso de scan_stats.errors: con flexInt, un scrub con 1045 errores se leía
+// como 0 y no levantaba scrub_errors (#458). Acepta también número JSON por
+// si la salida viene con --json-int.
+type nicenumCount uint64
+
+// UnmarshalJSON implementa json.Unmarshaler (tolerante: no reconocido = 0).
+func (n *nicenumCount) UnmarshalJSON(b []byte) error {
+	*n = nicenumCount(errCount(strings.Trim(string(b), `"`)))
+	return nil
 }
 
 // flexInt tolera números JSON como número o string ("0").
