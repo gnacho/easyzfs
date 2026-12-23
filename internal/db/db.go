@@ -193,6 +193,11 @@ var migrations = []string{
 	// la validación solo acepta steps estrictamente posteriores y el avance se
 	// hace con un UPDATE condicionado (atómico frente a peticiones paralelas).
 	`ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0;`,
+	// v25: fin de episodio de una alerta (#398). La fila activa se marca
+	// cuando su condición desaparece (pool ONLINE, temperatura bajo el
+	// umbral...). Si vuelve con la fila aún sin reconocer, es un episodio
+	// nuevo y se notifica; antes se refrescaba en silencio.
+	`ALTER TABLE alerts ADD COLUMN cleared_at TEXT;`,
 }
 
 // Open abre la BD con WAL, busy_timeout y una sola conexión escritora.
