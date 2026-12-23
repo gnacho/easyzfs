@@ -170,6 +170,10 @@ case "$cmd" in
         fi
         echo "$a" > "$f" ;;
       INCR)
+        if [[ ! -f "$f" ]]; then
+          echo "cannot receive incremental stream: destination '$dest' does not exist" >&2
+          exit 1
+        fi
         if [[ -f "$FAKE_STATE/partial" ]]; then
           printf 'cannot receive incremental stream: destination %s contains partially-complete state from "zfs receive -s".\n' "$dest" >&2
           exit 1

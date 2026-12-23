@@ -303,7 +303,7 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	// el incremental nuevo choca con ella. No es divergencia: se descarta lo
 	// parcial (zfs receive -A no toca los snapshots ya recibidos) y se
 	// reintenta UNA vez (#406, decisión del usuario).
-	if causaDeFallo(res) == fallaParcial {
+	if causaDeFallo(res, j.DestDataset) == fallaParcial {
 		log.Printf("replication: job %d: el destino tiene una recepción a medias; se descarta (zfs receive -A) y se reintenta", j.ID)
 		if err := r.abortPartial(ctx, j); err != nil {
 			return fmt.Errorf("el destino tiene una recepción a medias y no se pudo descartar (zfs receive -A %s): %w", j.DestDataset, err)
@@ -325,22 +325,32 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 		}
 	}
 	sendErr := opError(res)
+	causa := causaDeFallo(res, j.DestDataset)
 	// Solo una divergencia real justifica destruir el destino. Disco lleno,
 	// SSH cortado o un timeout pasaban por aquí y force_full se llevaba la
 	// copia entera por un fallo pasajero (#406).
-	if causaDeFallo(res) != fallaDivergencia {
+	if causa != fallaDivergencia && causa != fallaSinDestino {
 		return fmt.Errorf("incremental falló (el destino no se ha tocado): %s", sendErr)
 	}
-	// Divergencia (base ausente o destino modificado). Sin force_full: error
-	// claro, sin tocar el destino.
+	// Divergencia (base ausente o destino modificado) o destino desaparecido.
+	// Sin force_full: error claro, sin tocar el destino.
 	if !j.ForceFull {
+		if causa == fallaSinDestino {
+			return fmt.Errorf("el destino %s no existe; "+
+				"activa force_full en el job para recrearlo con un envío completo. Detalle: %s", j.DestDataset, sendErr)
+		}
 		return fmt.Errorf("incremental falló (posible divergencia origen/destino); "+
 			"activa force_full en el job para reiniciar con un envío completo destruyendo el destino. Detalle: %s", sendErr)
 	}
-	// Con force_full: destruir destino y reintentar completo UNA vez.
+	// Con force_full: destruir destino (si existe) y reintentar completo UNA
+	// vez. Sin destino no hay nada que destruir: 'zfs destroy -r' fallaba y el
+	// job se quedaba parado para siempre (#408). Si tampoco está el padre
+	// (pool de backup sin importar), recv falla sin crear nada.
 	log.Printf("replication: job %d: incremental falló (%s); reintentando completo con force_full", j.ID, sendErr)
-	if err := r.destroyDest(ctx, j); err != nil {
-		return fmt.Errorf("force_full: no se pudo destruir el destino: %w", err)
+	if causa == fallaDivergencia {
+		if err := r.destroyDest(ctx, j); err != nil {
+			return fmt.Errorf("force_full: no se pudo destruir el destino: %w", err)
+		}
 	}
 	op2, err := r.ops.StartDirect("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, ""))
 	if err != nil {
@@ -418,6 +428,7 @@ const (
 	fallaOtra        causaFallo = iota // red, espacio, timeout...: no se toca el destino
 	fallaDivergencia                   // la base no existe o el destino cambió: force_full
 	fallaParcial                       // recepción a medias en el destino: recv -A y reintento
+	fallaSinDestino                    // el destino no existe: force_full = envío completo sin destroy (#408)
 )
 
 // reFuenteIncr — "incremental source (%s) does not exist" e "incremental
@@ -427,9 +438,13 @@ var reFuenteIncr = regexp.MustCompile(`incremental source \S+ (does not exist|no
 // causaDeFallo mira TODA la salida de la op, no solo la última línea: libzfs
 // parte sus mensajes en dos líneas ("does not\nmatch incremental source") y el
 // "broken pipe" del emisor puede llegar después del error del receptor.
-func causaDeFallo(op longops.Op) causaFallo {
+// dest es el destino del job: solo su ausencia cuenta, no la de otro dataset
+// que aparezca en el texto.
+func causaDeFallo(op longops.Op, dest string) causaFallo {
 	txt := strings.Join(strings.Fields(strings.Join(op.Lines, " ")+" "+op.Error), " ")
 	switch {
+	case strings.Contains(txt, "destination '"+dest+"' does not exist"):
+		return fallaSinDestino
 	case strings.Contains(txt, "partially-complete state"):
 		return fallaParcial
 	case strings.Contains(txt, "does not match incremental source"),
