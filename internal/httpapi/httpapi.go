@@ -290,13 +290,31 @@ func (s *Server) rateGuard(next http.Handler) http.Handler {
 // csrfGuard — si CSRF_CHECK=1, valida Origin/Referer contra Host en mutaciones
 // (POST/PUT/PATCH/DELETE). Por defecto DESACTIVADO (SameSite=Lax es suficiente en
 // LAN); activar solo si se expone a internet con COOKIE_SECURE=1 y TLS.
+//
+// Antes de eso, SIEMPRE (#388): SameSite=Lax solo frena lo cross-site, y una
+// página del mismo sitio en otro origen (otro puerto del mismo host, otro
+// subdominio) recibía la cookie y podía mandar un POST text/plain sin
+// preflight. Medido: creaba un admin, con y sin CSRF_CHECK (que compara solo
+// el hostname). Fetch Metadata lo dice el navegador: la UI manda same-origin;
+// curl y los scripts no mandan la cabecera y no se ven afectados. En modo
+// integrado no hay cookie que robar (firma del Monitor), así que no aplica.
 func (s *Server) csrfGuard(next http.Handler) http.Handler {
 	check := os.Getenv("CSRF_CHECK")
-	if check != "1" && check != "true" {
-		return next // desactivado por defecto → sin sobrecarga
-	}
+	originCheck := check == "1" || check == "true"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !s.cfg.Integrated() {
+			switch site := r.Header.Get("Sec-Fetch-Site"); site {
+			case "same-site", "cross-site":
+				writeErr(w, http.StatusForbidden, "csrf",
+					"petición rechazada: viene de otro origen ("+site+")")
+				return
+			}
+		}
+		if !originCheck {
 			next.ServeHTTP(w, r)
 			return
 		}
