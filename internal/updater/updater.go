@@ -77,6 +77,11 @@ type Status struct {
 	// de que la unit guardase la copia se queda vacío hasta reinstalar: la UI
 	// no debe ofrecer un rollback que no existe (#229).
 	RollbackVersion string `json:"rollbackVersion,omitempty"`
+	// AutoUpdate - auto-update semanal: interruptor, timer instalado y última
+	// pasada (#434). nil sin directorio de actualización.
+	AutoUpdate *AutoUpdate `json:"autoUpdate,omitempty"`
+	// UpdateFailed - última versión que no arrancó y se retiró sola (#434).
+	UpdateFailed *UpdateFailure `json:"updateFailed,omitempty"`
 }
 
 // Progress — paso actual durante un apply.
@@ -94,6 +99,7 @@ type Updater struct {
 	// Rutas de las units systemd de reinicio. Inyectables para tests.
 	restartPathUnit    string
 	restartServiceUnit string
+	weeklyTimer        string // timer del auto-update semanal (#434)
 
 	// staleHelpers — helpers root que no son los de esta versión. Inyectable
 	// porque mirar /usr/local/libexec de verdad hace que el resultado del test
@@ -126,6 +132,7 @@ func New(current, dataDir, ghToken string) *Updater {
 		ghToken:            ghToken,
 		restartPathUnit:    restartPathUnit,
 		restartServiceUnit: restartServiceUnit,
+		weeklyTimer:        weeklyTimerUnit,
 		staleHelpers:       deploy.StaleHelpers,
 		subs:               make(map[chan Status]struct{}),
 	}
@@ -301,7 +308,7 @@ func (u *Updater) Status() Status {
 
 // statusLocked construye el Status sin adquirir el mutex. Llamar con mu.
 func (u *Updater) statusLocked() Status {
-	s := Status{Current: u.current, Latest: u.currentLatest, Available: u.currentAvailable, InProgress: u.inProgress, ReleaseNotes: u.currentNotes, ReleaseURL: u.currentURL, RestartConfigured: u.isRestartConfigured(), DevBuild: u.currentDevBuild, RollbackVersion: u.rollbackTarget()}
+	s := Status{Current: u.current, Latest: u.currentLatest, Available: u.currentAvailable, InProgress: u.inProgress, ReleaseNotes: u.currentNotes, ReleaseURL: u.currentURL, RestartConfigured: u.isRestartConfigured(), DevBuild: u.currentDevBuild, RollbackVersion: u.rollbackTarget(), AutoUpdate: u.AutoUpdateState(), UpdateFailed: u.LastFailure()}
 	if u.inProgress && u.progressStep != "" {
 		s.Progress = &Progress{Step: u.progressStep, Percentage: u.progressPct}
 	}

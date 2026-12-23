@@ -22,6 +22,12 @@
 #     script) viajan dentro del binario y se sincronizan desde aquí, que es
 #     donde hay root. Ver sync_helpers más abajo (#290).
 #
+#  4. Tras reiniciar se comprueba que la versión nueva arranca de verdad: la
+#     app escribe su versión en <upd_dir>/.alive cuando ya escucha. Si no
+#     aparece a tiempo, se vuelve a poner la copia (failback) y se apunta la
+#     versión que falló en .update-failed, que el auto-update semanal no
+#     vuelve a intentar hasta que salga otra (#434).
+#
 # Uso: easyzfs-apply.sh <directorio-de-actualización> <binario-instalado>
 set -eu
 
@@ -33,6 +39,15 @@ PREV="${UPD_DIR}/easyzfs.prev"
 PREV_VER="${PREV}.version"
 
 log() { echo "easyzfs-apply: $*"; }
+
+ALIVE="${UPD_DIR}/.alive"
+FAILED="${UPD_DIR}/.update-failed"
+# Cuánto se espera a que la versión nueva escuche, y cuánto tiene que seguir
+# viva después. Arrancar incluye migrar la base de datos, así que el margen es
+# amplio: un failback por impaciencia sobre una versión buena es peor que
+# esperar. Solo los tests los cambian.
+HEALTH_TIMEOUT="${EASYZFS_APPLY_HEALTH_TIMEOUT:-180}"
+HEALTH_SETTLE="${EASYZFS_APPLY_HEALTH_SETTLE:-5}"
 
 # runnable - 0 si el fichero es un programa que el kernel sabe cargar.
 #
@@ -87,6 +102,7 @@ if [ "$MODE" = apply ]; then
   # se sabe cuál es, pero la copia sirve igual.
   if cp -a "$INSTALL_BIN" "${PREV}.tmp" 2>/dev/null; then
     mv -f "${PREV}.tmp" "$PREV"
+    BACKED_UP=1
     # Solo se escribe si se conoce: un binario anterior a -version no la sabe
     # decir, y la interfaz prefiere no decir nada antes que inventar un número.
     if PREV_V="$("$PREV" -version 2>/dev/null)" && [ -n "$PREV_V" ]; then
@@ -160,6 +176,73 @@ if [ "$MODE" = rollback ]; then
   # La copia se consume: ya está instalada, así que dejarla anunciaría un
   # rollback que no llevaría a ninguna parte.
   rm -f "$PREV" "$PREV_VER"
+  systemctl restart easyzfs.service
+  exit 0
 fi
 
+# wait_alive <versión> - 0 si el servicio llega a escuchar con esa versión y
+# sigue activo un rato después. La prueba la escribe la propia app (.alive) al
+# abrir el puerto; que systemd diga "active" no basta, porque lo dice en cuanto
+# lanza el proceso, aunque muera un segundo después.
+wait_alive() {
+  i=0
+  while [ "$i" -lt "$HEALTH_TIMEOUT" ]; do
+    if [ "$(sed 's/^v//' "$ALIVE" 2>/dev/null)" = "$1" ]; then
+      [ "$HEALTH_SETTLE" -gt 0 ] && sleep "$HEALTH_SETTLE"
+      systemctl is-active --quiet easyzfs.service
+      return $?
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+# record_failure <versión> <desde> - para la interfaz y para el auto-update.
+record_failure() {
+  {
+    printf 'version=%s\n' "$1"
+    printf 'from=%s\n' "$2"
+    printf 'at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "${FAILED}.tmp" && chmod 0644 "${FAILED}.tmp" && mv -f "${FAILED}.tmp" "$FAILED"
+}
+
+rm -f "$ALIVE"
 systemctl restart easyzfs.service
+
+WANT="$(printf '%s' "$NEW_VER" | sed 's/^v//')"
+if [ "$NEW_VER" = desconocida ]; then
+  # Solo un binario anterior a -version llega aquí, y ese tampoco escribe
+  # .alive: esperar sería volver atrás sin motivo.
+  log "versión instalada desconocida: no se comprueba el arranque"
+  exit 0
+fi
+if wait_alive "$WANT"; then
+  rm -f "$FAILED"
+  log "la versión ${WANT} está en marcha"
+  exit 0
+fi
+
+FROM="$(cat "$PREV_VER" 2>/dev/null || echo desconocida)"
+log "FALLO: la versión ${WANT} no ha arrancado en ${HEALTH_TIMEOUT}s"
+# Solo se vuelve a la copia hecha en ESTA pasada: una más vieja que hubiera
+# quedado de antes no es el binario que funcionaba hace un minuto.
+if [ "${BACKED_UP:-0}" != 1 ] || [ ! -s "$PREV" ] || ! runnable "$PREV"; then
+  record_failure "$WANT" "$FROM"
+  log "sin copia de esta pasada: no se puede volver atrás"
+  exit 1
+fi
+install -m 0755 "$PREV" "$INSTALL_BIN"
+sync_helpers "$INSTALL_BIN"
+record_failure "$WANT" "$FROM"
+# La copia ya está instalada: dejarla anunciaría un rollback a la misma versión.
+rm -f "$PREV" "$PREV_VER" "$ALIVE"
+systemctl restart easyzfs.service
+if [ "$FROM" = desconocida ]; then
+  log "failback: reinstalada la copia (versión desconocida, no se espera su arranque)"
+elif wait_alive "$(printf '%s' "$FROM" | sed 's/^v//')"; then
+  log "failback: de vuelta en ${FROM}"
+else
+  log "AVISO: failback a ${FROM} hecho, pero tampoco ha respondido a tiempo"
+fi
+exit 1

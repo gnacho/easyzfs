@@ -83,12 +83,14 @@ export function UpdateWizard({ onClose }: UpdateWizardProps) {
 
   useEffect(() => closeStream, [closeStream]);
 
-  // Recarga cuando responde un proceso distinto (uptime_sec menor). Tope de
-  // 90 s por si el restart se atasca.
+  // Recarga cuando responde un proceso distinto (uptime_sec menor), sea la
+  // versión nueva o la anterior repuesta por el failback de apply.sh (#434).
+  // Tope de 240 s: por encima de los 180 s que apply.sh espera a la versión
+  // nueva antes de volver atrás, para no recargar contra un servidor caído.
   const waitAndReload = useCallback(() => {
     if (phaseRef.current === 'restarting') return;
     setPhaseBoth('restarting');
-    const deadline = Date.now() + 90_000;
+    const deadline = Date.now() + 240_000;
     const id = window.setInterval(async () => {
       try {
         const v = await getProvider().getVersion();

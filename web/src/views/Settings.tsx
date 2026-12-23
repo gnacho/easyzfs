@@ -22,7 +22,7 @@ import { useReleaseCheck, refreshUpdateState, RELEASES_URL } from '../ui/release
 import { FAMILY_ACCENTS, getAccent, setAccent, getDensity, setDensity, getReduceMotion, setReduceMotion, currentFamilyAccentId } from '../ui/theme';
 import type { Density, ThemeFamily, ThemeMode } from '../ui/theme';
 import type { I18nKey } from '../ui/i18n';
-import type {
+import type { AutoUpdate, UpdateFailure,
   BackupStatus, ChannelInfo, ChannelName, ChannelPatch, ChannelsStatus, Lang, PushAlertTipo, PushPreference,
   Settings as SettingsData, UpdateStatus,
 } from '../data/types';
@@ -134,11 +134,20 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
   // /update/status es local y cacheado (no sale a la red), así que se consulta
   // al montar solo para saber si hay copia a la que volver.
   const [rbVersion, setRbVersion] = useState<string | undefined>(undefined);
+  // Auto-update semanal (#434): interruptor, última pasada y, si la hubo, la
+  // última versión que no arrancó y se retiró sola.
+  const [auto, setAuto] = useState<AutoUpdate | undefined>(undefined);
+  const [failed, setFailed] = useState<UpdateFailure | undefined>(undefined);
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoErr, setAutoErr] = useState(false);
   useEffect(() => {
     if (!showRollback) return;
     void (async () => {
       try {
-        setRbVersion((await getProvider().getUpdateStatus()).rollbackVersion);
+        const st = await getProvider().getUpdateStatus();
+        setRbVersion(st.rollbackVersion);
+        setAuto(st.autoUpdate);
+        setFailed(st.updateFailed);
       } catch { /* sin updater (sin DATA_DIR) o sin permiso: nada que ofrecer */ }
       // El plan trae también los avisos de despliegue (helpers root que no son
       // los de esta versión, #290). Se piden al montar y no solo al pulsar
@@ -157,6 +166,25 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
   // 'unknown' y los textos no pueden llevar número: "Volver a vunknown" no es
   // una frase.
   const rbUnk = rbv === 'unknown';
+
+  const toggleAuto = async (enabled: boolean) => {
+    if (!auto) return;
+    setAutoBusy(true); setAutoErr(false);
+    const prev = auto;
+    setAuto({ ...auto, enabled }); // optimista: el interruptor no espera a la red
+    try {
+      setAuto(await getProvider().setAutoUpdate(enabled));
+    } catch {
+      setAuto(prev);
+      setAutoErr(true);
+    } finally {
+      setAutoBusy(false);
+    }
+  };
+  const autoLine = !auto ? '' : !auto.installed ? t('au_not_installed')
+    : !auto.enabled ? t('au_off')
+    : auto.last ? t('au_last', { when: timeAgo(auto.last.at, t), what: t(`au_r_${auto.last.result}`, { v: auto.last.version ?? '' }) })
+    : t('au_never');
 
   const rollback = async () => {
     setRb('working');
@@ -262,6 +290,28 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
       {rb === 'done' && (
         <div className="upd-line" style={{ marginTop: 8, fontSize: 12.5 }}>
           <span className="upd-status">{rbUnk ? t('ab_rb_done_unk') : t('ab_rb_done', { v: rbv ?? '' })}</span>
+        </div>
+      )}
+      {/* Actualización automática semanal (#434). Activa por defecto; si el
+          timer no está en el host el interruptor no haría nada y se dice. */}
+      {showRollback && auto && (
+        <div className="upd-line" style={{ marginTop: 8, fontSize: 12.5 }}>
+          <span className="upd-status">
+            <b>{t('au_title')}</b>
+            <span className="muted" style={{ display: 'block' }}>
+              {autoErr ? t('au_err') : autoLine}
+            </span>
+          </span>
+          <span className="upd-actions">
+            <Switch checked={auto.enabled} ariaLabel={t('au_title')}
+              disabled={autoBusy || !auto.installed} onChange={(v) => { void toggleAuto(v); }} />
+          </span>
+        </div>
+      )}
+      {showRollback && failed && (
+        <div className="d" role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--warn)' }}>
+          <IconWarn size={12} />{' '}
+          {failed.from ? t('au_failed', { v: failed.version, from: failed.from }) : t('au_failed_unk', { v: failed.version })}
         </div>
       )}
     </div>

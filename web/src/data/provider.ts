@@ -3,7 +3,7 @@ import type {
   ActivityItem, Alert, APIKeyCreated, APIKeyInfo, BackupFile, BackupStatus, ChannelName, ChannelPatch, ChannelsStatus, CreateDatasetReq, CreateJobReq, CreatePoolReq, CreateReplicationReq, CreateSnapshotReq, CreateUserReq,
   Dataset, DatasetProp, DatasetPropsResp, DiffEntry, Disk, DiskSmartLogResp, DiskSmartResp, Job, JobHistoryItem, Lang, LoginResult, LongOp, MissingPool, Overview, Performance, Pool, PoolHistoryEntry, PushAlertTipo, PushPreference, PushQuietHours, PushSubscriptionJSON, SeriesResp,
   Recommendation, ReplicationJob, ReplicationSSHKey, ReplicationTestResult, SessionUser, Settings,
-  SnapshotGroup, SystemTimer, SystemTimersResp, TwoFARecovery, TwoFASetup, TwoFAStatus, UpdateJobReq, UpdateReplicationReq, UpdateStatus, UserInfo, VersionInfo,
+  SnapshotGroup, SystemTimer, SystemTimersResp, TwoFARecovery, TwoFASetup, TwoFAStatus, UpdateJobReq, UpdateReplicationReq, UpdateStatus, AutoUpdate, UserInfo, VersionInfo,
 } from './types';
 
 export interface DataProvider {
@@ -24,6 +24,7 @@ export interface DataProvider {
   getUpdatePlan(): Promise<{canApply: boolean; checks: {id:string;status:string;title:string;summary:string}[]}>;
   applyUpdate(): Promise<void>;
   rollbackUpdate(): Promise<void>;
+  setAutoUpdate(enabled: boolean): Promise<AutoUpdate>;
 
   // Copia de seguridad de la BD
   getBackupStatus(): Promise<BackupStatus>;

@@ -138,6 +138,27 @@ func (s *Server) postUpdateRollback(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "restarting": true})
 }
 
+// putUpdateAuto — PUT /api/update/auto {enabled} (admin). Activa o desactiva
+// el auto-update semanal (#434): solo escribe o borra la marca que lee el
+// script del timer. Devuelve el estado resultante.
+func (s *Server) putUpdateAuto(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if body.Enabled == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "falta enabled")
+		return
+	}
+	if err := s.updater.SetAutoUpdate(*body.Enabled); err != nil {
+		writeErr(w, http.StatusInternalServerError, "update_auto_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.updater.AutoUpdateState())
+}
+
 // wireUpdater registra las rutas de actualización si el updater está disponible.
 func (s *Server) wireUpdater(a *http.ServeMux) {
 	if s.updater == nil {
@@ -149,6 +170,7 @@ func (s *Server) wireUpdater(a *http.ServeMux) {
 	a.HandleFunc("GET /api/update/plan", s.auth.RequireAdmin(s.getUpdatePlan))
 	a.HandleFunc("GET /api/updates/history", s.auth.RequireAdmin(s.getUpdateHistory))
 	a.HandleFunc("POST /api/update/apply", s.auth.RequireAdmin(s.postUpdateApply))
+	a.HandleFunc("PUT /api/update/auto", s.auth.RequireAdmin(s.audited("update.auto", "", s.putUpdateAuto)))
 	a.HandleFunc("POST /api/update/rollback", s.auth.RequireAdmin(s.audited("update.rollback", "", s.postUpdateRollback)))
 }
 

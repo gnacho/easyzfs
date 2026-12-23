@@ -103,7 +103,19 @@ export interface UpdateStatus {
   // binario anterior y NO se debe ofrecer el rollback: la copia la guarda la
   // unit al aplicar una actualización, así que hasta la primera no existe (#229).
   rollbackVersion?: string;
+  autoUpdate?: AutoUpdate;          // auto-update semanal (#434)
+  updateFailed?: UpdateFailure;     // última versión que no arrancó y se retiró sola
 }
+
+// Auto-update semanal (#434). enabled = interruptor de Ajustes; installed = el
+// timer existe en el host (lo pone el instalador); last = última pasada.
+export type AutoRunResult = 'uptodate' | 'updated' | 'failed' | 'disabled' | 'skipped' | 'error';
+export interface AutoUpdate {
+  enabled: boolean;
+  installed: boolean;
+  last?: { at: string; result: AutoRunResult; version?: string; detail?: string };
+}
+export interface UpdateFailure { version: string; from?: string; at?: string }
 
 // Capacidades derivadas de la versión de OpenZFS (feature-gating, lote A).
 export interface Capabilities {

@@ -294,10 +294,11 @@ func TestWeeklyAutoUpdateDecision(t *testing.T) {
 		want        string
 		wantPrompts string // preguntas mostradas al usuario
 	}{
-		{"instalación nueva: pregunta y el usuario acepta",
-			host{autoUpdate: "", systemctl: true, enabled: "not-found", reply: "s\n"}, "0", "1", "1"},
-		{"instalación nueva: pregunta y el usuario rechaza",
-			host{autoUpdate: "", systemctl: true, enabled: "not-found", reply: "n\n"}, "0", "0", "1"},
+		// #434: ya no se pregunta. Activo por defecto, se desactiva en Ajustes.
+		{"instalación nueva interactiva: activo sin preguntar",
+			host{autoUpdate: "", systemctl: true, enabled: "not-found", reply: "n\n"}, "0", "1", "0"},
+		{"instalación nueva con --no-auto-update: no se instala",
+			host{autoUpdate: "0", systemctl: true, enabled: "not-found"}, "0", "0", "0"},
 		{"instalación nueva con --yes: se activa sin preguntar",
 			host{autoUpdate: "", yes: true, systemctl: true, enabled: "not-found"}, "0", "1", "0"},
 		{"reinstalación con el timer activado: lo conserva sin preguntar",

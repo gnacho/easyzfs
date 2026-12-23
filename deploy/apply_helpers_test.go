@@ -70,9 +70,7 @@ func (e *applyEnv) writeExeConHelpers(path, version string, hs []helperFalso) {
 func (e *applyEnv) runScript(script string) (string, error) {
 	e.t.Helper()
 	cmd := exec.Command(script, e.updDir, e.bin)
-	cmd.Env = append(os.Environ(),
-		"PATH="+e.pathDir+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"SYSTEMCTL_LOG="+e.sysLog)
+	cmd.Env = e.scriptEnv()
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
