@@ -396,6 +396,7 @@ export interface ReplicationJob {
   raw: boolean;        // zfs send -w (obligatorio en datasets cifrados)
   force_full: boolean; // reinicia con envío completo destruyendo el destino al divergir
   schedule: string;
+  retention: string;   // edad máxima de sus snapshots en el destino ('1m'...)
   enabled: boolean;
   last_bookmark: string;
   last_run: string | null;
@@ -414,12 +415,14 @@ export interface CreateReplicationReq {
   raw?: boolean;
   force_full?: boolean;
   schedule: string;
+  retention?: string;
 }
 export interface UpdateReplicationReq {
   enabled?: boolean;
   schedule?: string;
   force_full?: boolean;
   raw?: boolean;
+  retention?: string;
 }
 export interface ReplicationSSHKey {
   public_key: string;

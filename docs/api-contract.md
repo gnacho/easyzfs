@@ -235,8 +235,8 @@ que los jobs. **Todo** lo interpolado en el pipeline pasa whitelists estrictas
 `ReplicationJob = { id, source, dest_type ("local"|"ssh"), dest_dataset, host, user, port, raw, force_full, schedule, enabled, last_bookmark, last_run, last_ok, last_error, next_run? }`
 
 - `GET /api/replication` → `[ReplicationJob]` (con `next_run` calculado).
-- `POST /api/replication` (admin) `{source, dest_type, dest_dataset, host?, user?, port?, raw?, force_full?, schedule}` → 201 `{id}` · 400 `invalid_input` / `invalid_schedule`.
-- `PATCH /api/replication/{id}` (admin) `{enabled?, schedule?, force_full?, raw?}` → 204 · 404 `not_found`.
+- `POST /api/replication` (admin) `{source, dest_type, dest_dataset, host?, user?, port?, raw?, force_full?, schedule, retention?}` → 201 `{id}` (`retention` = edad máxima de los snapshots `ezrepl-*-j<id>` en el destino, formato de tareas `1w|1m|3m|1y`, por defecto `1m`; el más reciente se conserva siempre) · 400 `invalid_input` / `invalid_schedule`.
+- `PATCH /api/replication/{id}` (admin) `{enabled?, schedule?, force_full?, raw?, retention?}` → 204 · 404 `not_found`.
 - `DELETE /api/replication/{id}` (admin) `{confirm:"<source>"}` → 204 (solo la definición: no toca snapshots, bookmark ni destino).
 - `POST /api/replication/{id}/run` (admin) → 202 · 404 `not_found` · 409 `already_running` (una ejecución por job).
 - `GET /api/replication/sshkey` → `{public_key, instructions}`: clave pública ed25519 del daemon (se genera al primer uso en `<datadir>/ssh/id_ed25519`, 0600; la privada jamás sale del servidor). Las conexiones usan `BatchMode=yes`, `StrictHostKeyChecking=accept-new` y `UserKnownHostsFile=<datadir>/ssh/known_hosts`.

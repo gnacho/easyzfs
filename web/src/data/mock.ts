@@ -884,14 +884,14 @@ export class MockProvider implements DataProvider {
     {
       id: 1, source: 'tank/fotos', dest_type: 'local', dest_dataset: 'tank/backups/fotos',
       host: '', user: '', port: 22, raw: false, force_full: false,
-      schedule: 'daily@06:30', enabled: true,
+      schedule: 'daily@06:30', retention: '1m', enabled: true,
       last_bookmark: 'ezrepl-20260801-063000', last_run: iso(daysAgo(0, 6)),
       last_ok: true, last_error: '', next_run: iso(daysAgo(-1, 6)),
     },
     {
       id: 2, source: 'tank/documentos', dest_type: 'ssh', dest_dataset: 'bak/documentos',
       host: 'nas-backup.lan', user: 'zfsrepl', port: 22, raw: true, force_full: false,
-      schedule: 'hourly@:20', enabled: true,
+      schedule: 'hourly@:20', retention: '1w', enabled: true,
       last_bookmark: 'ezrepl-20260730-112000', last_run: iso(daysAgo(0, 3)),
       last_ok: false,
       last_error: 'ssh: Permission denied (publickey) — instala la clave pública del servidor en el destino',
@@ -906,7 +906,8 @@ export class MockProvider implements DataProvider {
     this.replJobs.push({
       id: this.replSeq++, source: r.source, dest_type: r.dest_type, dest_dataset: r.dest_dataset,
       host: r.host ?? '', user: r.user ?? '', port: r.port ?? 22,
-      raw: !!r.raw, force_full: !!r.force_full, schedule: r.schedule, enabled: true,
+      raw: !!r.raw, force_full: !!r.force_full, schedule: r.schedule,
+      retention: r.retention ?? '1m', enabled: true,
       last_bookmark: '', last_run: null, last_ok: null, last_error: '', next_run: iso(daysAgo(-1)),
     });
   };

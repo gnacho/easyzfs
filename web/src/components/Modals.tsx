@@ -1709,9 +1709,10 @@ export function describeSchedule(sc: string, t: TFunc): string {
 }
 
 // Campos de frecuencia compartidos entre "nueva tarea" y "editar programación"
-function ScheduleFields({ s, set, showRetention, retention, setRetention, t }: {
+function ScheduleFields({ s, set, showRetention, retention, setRetention, retLabel, retHint, t }: {
   s: SchedState; set: (v: SchedState) => void;
   showRetention: boolean; retention: string; setRetention: (v: string) => void;
+  retLabel?: string; retHint?: string;
   t: TFunc;
 }) {
   return (<>
@@ -1741,13 +1742,14 @@ function ScheduleFields({ s, set, showRetention, retention, setRetention, t }: {
       <input id="sch-time" type="time" value={s.time} onChange={(e) => set({ ...s, time: e.target.value })} />
     </>)}
     {showRetention && (<>
-      <label htmlFor="sch-ret">{t('nt_ret')}</label>
+      <label htmlFor="sch-ret">{retLabel ?? t('nt_ret')}</label>
       <select id="sch-ret" value={retention} onChange={(e) => setRetention(e.target.value)}>
         <option value="1w">{t('nt_ret_1w')}</option>
         <option value="1m">{t('nt_ret_1m')}</option>
         <option value="3m">{t('nt_ret_3m')}</option>
         <option value="1y">{t('nt_ret_1y')}</option>
       </select>
+      {retHint && <p className="desc" style={{ marginTop: 2, fontSize: 12 }}>{retHint}</p>}
     </>)}
   </>);
 }
@@ -1885,6 +1887,7 @@ function NewReplModal({ onClose }: { onClose: () => void }) {
   const [port, setPort] = useState('22');
   const [raw, setRaw] = useState(false);
   const [force, setForce] = useState(false);
+  const [retention, setRetention] = useState('1m');
   const [sched, setSched] = useState<SchedState>({ freq: 'daily', minute: '15', time: '03:00', weekday: 'sun', monthday: 1 });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -1916,7 +1919,7 @@ function NewReplModal({ onClose }: { onClose: () => void }) {
         host: destType === 'ssh' ? host.trim() : undefined,
         user: destType === 'ssh' ? user.trim() : undefined,
         port: destType === 'ssh' ? (parseInt(port, 10) || 22) : undefined,
-        raw, force_full: force, schedule: buildSchedule(sched),
+        raw, force_full: force, schedule: buildSchedule(sched), retention,
       });
       refresh(); onClose();
       notify(t('toast_repl_created'), 'ok');
@@ -1981,8 +1984,9 @@ function NewReplModal({ onClose }: { onClose: () => void }) {
           <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> {t('repl_force')}
         </label>
         <p className="desc" style={{ marginTop: 2, fontSize: 12 }}>{t('repl_force_hint')}</p>
-        <ScheduleFields s={sched} set={setSched} showRetention={false}
-          retention="" setRetention={() => { }} t={t} />
+        <ScheduleFields s={sched} set={setSched} showRetention
+          retention={retention} setRetention={setRetention}
+          retLabel={t('repl_ret')} retHint={t('repl_ret_hint')} t={t} />
         {err && <p className="form-err" role="alert">{err}</p>}
         <div className="m-actions">
           <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
@@ -1998,6 +2002,7 @@ function EditReplModal({ job, onClose }: { job: ReplicationJob; onClose: () => v
   const [sched, setSched] = useState<SchedState>(() => parseSchedule(job.schedule));
   const [raw, setRaw] = useState(job.raw);
   const [force, setForce] = useState(job.force_full);
+  const [retention, setRetention] = useState(job.retention || '1m');
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -2007,7 +2012,7 @@ function EditReplModal({ job, onClose }: { job: ReplicationJob; onClose: () => v
     setBusy(true); setErr('');
     try {
       await getProvider().updateReplicationJob(job.id, {
-        schedule: buildSchedule(sched), raw, force_full: force,
+        schedule: buildSchedule(sched), raw, force_full: force, retention,
       });
       refresh(); onClose();
       notify(t('toast_saved'), 'ok');
@@ -2029,8 +2034,9 @@ function EditReplModal({ job, onClose }: { job: ReplicationJob; onClose: () => v
         <p className="desc mono" style={{ fontSize: 12.5 }}>
           {job.source} → {job.dest_type === 'ssh' ? `${job.user}@${job.host}:${job.dest_dataset}` : job.dest_dataset}
         </p>
-        <ScheduleFields s={sched} set={setSched} showRetention={false}
-          retention="" setRetention={() => { }} t={t} />
+        <ScheduleFields s={sched} set={setSched} showRetention
+          retention={retention} setRetention={setRetention}
+          retLabel={t('repl_ret')} retHint={t('repl_ret_hint')} t={t} />
         <label className="checklabel" style={{ marginTop: 12 }}>
           <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> {t('repl_raw')}
         </label>

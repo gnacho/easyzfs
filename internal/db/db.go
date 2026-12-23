@@ -198,6 +198,9 @@ var migrations = []string{
 	// umbral...). Si vuelve con la fila aún sin reconocer, es un episodio
 	// nuevo y se notifica; antes se refrescaba en silencio.
 	`ALTER TABLE alerts ADD COLUMN cleared_at TEXT;`,
+	// v26: retención de los snapshots ezrepl-* en el DESTINO de cada job de
+	// replicación (#474). Antes nadie los borraba y se acumulaban sin límite.
+	`ALTER TABLE replication_jobs ADD COLUMN retention TEXT NOT NULL DEFAULT '1m';`,
 }
 
 // Open abre la BD con WAL, busy_timeout y una sola conexión escritora.
