@@ -748,11 +748,27 @@ type zpoolStatusJSON struct {
 			TotalSecsLeft flexInt      `json:"total_secs_left"`
 			Errors        nicenumCount `json:"errors"` // "1.02K" a partir de 1024 (#458)
 			EndTime       string       `json:"end_time"`
+			// RebuildStats - reconstrucciones secuenciales (zpool attach -s /
+			// replace -s), una por vdev de primer nivel. No pasan por el scan
+			// de DSL: con solo un rebuild en marcha, scan_stats no trae
+			// function ni state, solo esto (#462).
+			RebuildStats map[string]jsonRebuild `json:"rebuild_stats"`
 		} `json:"scan_stats"`
 		CheckpointStats *struct {
 			State string `json:"state"` // "EXISTS" | "DISCARDING"
 		} `json:"checkpoint_stats"`
 	} `json:"pools"`
+}
+
+// jsonRebuild - una entrada de scan_stats.rebuild_stats. Muestra real de
+// OpenZFS 2.4.4 en testdata/zpool_status_rebuild_active.json.
+type jsonRebuild struct {
+	State     string       `json:"state"` // "ACTIVE" | "CANCELED" | "COMPLETE"
+	StartTime string       `json:"start_time"`
+	EndTime   string       `json:"end_time"`
+	Scanned   string       `json:"scanned"`
+	ToScan    string       `json:"to_scan"`
+	Errors    nicenumCount `json:"errors"`
 }
 
 type jsonVdev struct {
@@ -966,8 +982,73 @@ func (c *ZpoolCollector) parseStatusJSON(out []byte, p *model.Pool) bool {
 			p.Scrub = model.ScrubInfo{State: "done", Kind: kind, Pct: 100,
 				Ts: parseZfsTime(ss.EndTime), Errors: int64(ss.Errors)}
 		}
+		p.Scrub = preferScan(p.Scrub, rebuildScan(ss.RebuildStats))
 	}
 	return true
+}
+
+// rebuildScan - las reconstrucciones secuenciales como un scan "resilver",
+// que es como las llama zpool status. Si hay alguna en marcha se suman sus
+// bytes (dRAID puede tener varias); si no, la terminada más reciente. Las
+// canceladas no se muestran, igual que un scrub cancelado.
+func rebuildScan(rbs map[string]jsonRebuild) model.ScrubInfo {
+	var act, done model.ScrubInfo
+	var start time.Time
+	for _, rb := range rbs {
+		switch rb.State {
+		case "ACTIVE":
+			act.State, act.Kind = "running", "resilver"
+			act.Errors += int64(rb.Errors)
+			if n, ok := parseHumanSize(rb.Scanned); ok {
+				act.BytesDone += n
+			}
+			if n, ok := parseHumanSize(rb.ToScan); ok {
+				act.BytesTotal += n
+			}
+			if t := parseZfsTime(rb.StartTime); !t.IsZero() && (start.IsZero() || t.Before(start)) {
+				start = t
+			}
+		case "COMPLETE":
+			done = preferScan(done, model.ScrubInfo{State: "done", Kind: "resilver", Pct: 100,
+				Ts: parseZfsTime(rb.EndTime), Errors: int64(rb.Errors)})
+		}
+	}
+	if act.State == "" {
+		return done
+	}
+	act.Ts = time.Now().UTC()
+	if act.BytesTotal > 0 {
+		act.Pct = float64(act.BytesDone) * 100 / float64(act.BytesTotal)
+		if act.Pct > 100 {
+			act.Pct = 100
+		}
+	}
+	if !start.IsZero() && act.Pct > 0.05 && act.Pct < 100 {
+		if el := time.Since(start).Seconds(); el > 0 {
+			act.EtaSec = int64(el * (100 - act.Pct) / act.Pct)
+		}
+	}
+	return act
+}
+
+// preferScan - cuál de dos scans enseñar cuando zpool informa de varios: el
+// scan de DSL y los rebuilds van por separado, y tras un rebuild ZFS lanza un
+// scrub por su cuenta, así que zpool status imprime dos líneas 'scan:' (#462).
+// Uno en marcha gana a uno terminado; entre dos en marcha se queda el
+// primero; entre dos terminados, el más reciente.
+func preferScan(a, b model.ScrubInfo) model.ScrubInfo {
+	ar, br := a.State == "running", b.State == "running"
+	switch {
+	case ar:
+		return a
+	case br:
+		return b
+	case b.State == "done" && (a.State != "done" || b.Ts.After(a.Ts)):
+		return b
+	case a.State == "":
+		return b
+	}
+	return a
 }
 
 // parseHumanSize — tamaños de zpool status ("35.2T", "34.0G", "0B", "748K").
@@ -1307,8 +1388,12 @@ var (
 	// secuencial), todos con "with %llu errors on <ctime>". Antes exigía
 	// "scrub ", y el resilver terminado se quedaba sin errores ni fecha (#460).
 	scrubDoneRe = regexp.MustCompile(`(?:scrub|resilvered) .* with (\d+) errors on (.+)$`)
-	scrubPctRe  = regexp.MustCompile(`(\d+(?:\.\d+)?)%\s+done`)
-	scrubEtaRe  = regexp.MustCompile(`(\d+):(\d{2}):(\d{2}) to go`)
+	// scanRunningRe - scan en marcha. El rebuild secuencial lo imprime
+	// print_rebuild_status_impl como "resilver (<vdev>) in progress since
+	// <ctime>" (#462).
+	scanRunningRe = regexp.MustCompile(`(?:scrub|resilver)(?: \([^)]*\))? in progress`)
+	scrubPctRe    = regexp.MustCompile(`(\d+(?:\.\d+)?)%\s+done`)
+	scrubEtaRe    = regexp.MustCompile(`(\d+):(\d{2}):(\d{2}) to go`)
 	// reTrimVdev — estado de TRIM en la columna de un vdev HOJA de
 	// 'zpool status -t'. Lo imprime print_status_trim() como
 	// "  (%d%% trimmed%s)", donde el sufijo es ", started at <ctime>",
@@ -1382,8 +1467,9 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 	roles := map[string]bool{}
 	curRole := "stripe"
 	inConfig := false
-	inAux := false   // ya se ha visto una cabecera de sección (logs, cache…)
-	replIndent := -1 // indentación del contenedor 'replacing-N' activo (-1 = no)
+	inAux := false        // ya se ha visto una cabecera de sección (logs, cache…)
+	replIndent := -1      // indentación del contenedor 'replacing-N' activo (-1 = no)
+	progresoScan := false // las líneas que siguen son del scan en marcha que se muestra
 	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "config:") {
 			inConfig = true
@@ -1449,8 +1535,16 @@ func (c *ZpoolCollector) parseStatusText(out string, p *model.Pool) {
 			continue
 		}
 		if strings.HasPrefix(strings.TrimSpace(line), "scan:") {
+			// Puede haber varias líneas 'scan:' (scan de DSL + rebuilds):
+			// cada una se lee aparte y se queda la que diga preferScan. Las
+			// líneas de progreso que siguen solo cuentan si son de esa.
+			prev := p.Scrub
+			p.Scrub = model.ScrubInfo{}
 			c.parseScanLine(line, p)
-		} else if p.Scrub.State == "running" {
+			nuevo := p.Scrub
+			p.Scrub = preferScan(prev, nuevo)
+			progresoScan = nuevo.State == "running" && prev.State != "running"
+		} else if progresoScan {
 			// la línea de progreso va separada del 'scan:' en algunos formatos
 			if m := scrubPctRe.FindStringSubmatch(line); m != nil {
 				p.Scrub.Pct, _ = strconv.ParseFloat(m[1], 64)
@@ -1594,8 +1688,7 @@ func (c *ZpoolCollector) parseScanLine(line string, p *model.Pool) {
 	case strings.Contains(line, "expansion completed") || strings.Contains(line, "expanded "):
 		// "expansion completed" no trae fecha en la línea: queda desconocida.
 		p.Scrub = model.ScrubInfo{State: "done", Kind: "expand", Pct: 100}
-	case strings.Contains(line, "scrub in progress") || strings.Contains(line, "resilver in progress") ||
-		strings.Contains(line, "scrub paused since"):
+	case scanRunningRe.MatchString(line) || strings.Contains(line, "scrub paused since"):
 		// Un scrub en pausa sigue siendo un scrub a medias, con su
 		// porcentaje y sus bytes, y la propia app sabe pausarlo
 		// (POST /api/pools/{name}/scrub {"action":"pause"}). Sin esta rama
