@@ -207,6 +207,12 @@ var migrations = []string{
 	// aunque nadie lo eligiera: se apaga una vez. Se puede volver a encender
 	// con PUT /api/settings. En una base nueva no hay fila y no hace nada.
 	`UPDATE settings SET json = json_set(json, '$.demo_enabled', json('false')) WHERE id = 1;`,
+	// v28: reconocer una alerta la silencia hasta que su condición se
+	// despeje (#368), y eso se mira en las filas reconocidas sin cleared_at.
+	// Antes clearKind no tocaba las reconocidas, así que todas las antiguas
+	// están sin despejar: se dan por despejadas para que un ack viejo no
+	// silencie nada.
+	`UPDATE alerts SET cleared_at = COALESCE(acked_at, datetime('now')) WHERE acked_at IS NOT NULL AND cleared_at IS NULL;`,
 }
 
 // Open abre la BD con WAL, busy_timeout y una sola conexión escritora.

@@ -221,6 +221,32 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 			}
 			return
 		}
+		// Sin fila activa. Si el admin reconoció la última y la condición no
+		// se ha despejado desde entonces, sigue silenciada (#368): se
+		// refresca callada en vez de abrir otra y volver a notificar.
+		if err == sql.ErrNoRows && silenciable[kind] {
+			var prev, prevMeta string
+			err := a.db.QueryRowContext(ctx,
+				"SELECT id, level, meta FROM alerts WHERE source=? AND kind=? AND acked_at IS NOT NULL AND cleared_at IS NULL ORDER BY id DESC LIMIT 1",
+				source, kind).Scan(&id, &prev, &prevMeta)
+			if err == nil {
+				// Una escalada no estaba en lo reconocido: alerta nueva y
+				// aviso, como con una fila activa (#364).
+				escala := gravedad(level) > gravedad(prev) ||
+					(kind == "pool_status" && paramStatus(prevMeta) != fmt.Sprint(params["status"]))
+				if !escala {
+					if gravedad(level) < gravedad(prev) {
+						level = prev
+					}
+					if _, err := a.db.ExecContext(ctx,
+						"UPDATE alerts SET ts=?, level=?, message=?, meta=? WHERE id=?",
+						time.Now().UTC().Format(time.RFC3339), level, message, meta, id); err != nil {
+						log.Printf("alerts: refresh reconocida: %v", err)
+					}
+					return
+				}
+			}
+		}
 	} else {
 		var exists int
 		err := a.db.QueryRowContext(ctx,
@@ -242,12 +268,24 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 	a.notificar(id, now, level, source, target, message, kind, params)
 }
 
+// silenciable - kinds con señal de "despejado" (clearKind/ClearKind). Para
+// ellos, reconocer una alerta la silencia hasta que la condición se despeje
+// (#368). Los sucesos sin esa señal (errores nuevos de vdev, scrub con
+// errores, ereports de ZED) se quedarían callados para siempre, así que
+// siguen como antes: tras el ack, el siguiente aviso abre alerta nueva.
+var silenciable = map[string]bool{
+	"pool_capacity": true, "pool_status": true, "pool_missing": true,
+	"disk_temp": true, "smart_status": true, "vdev_state": true,
+	"job_failed": true,
+}
+
 // clearKind — la condición de (source, kind) ya no se da: marca el fin del
-// episodio en la fila activa, si la hay (#398). La fila sigue visible y sin
-// reconocer; lo que cambia es que si la condición vuelve, se notifica.
+// episodio en la fila activa, si la hay (#398), y en la reconocida que la
+// silenciaba (#368). La fila activa sigue visible y sin reconocer; lo que
+// cambia es que si la condición vuelve, se notifica.
 func (a *Alerter) clearKind(ctx context.Context, source, kind string) {
 	if _, err := a.db.ExecContext(ctx,
-		"UPDATE alerts SET cleared_at=? WHERE source=? AND kind=? AND acked_at IS NULL AND cleared_at IS NULL",
+		"UPDATE alerts SET cleared_at=? WHERE source=? AND kind=? AND cleared_at IS NULL",
 		time.Now().UTC().Format(time.RFC3339), source, kind); err != nil {
 		log.Printf("alerts: clear %s/%s: %v", source, kind, err)
 	}
