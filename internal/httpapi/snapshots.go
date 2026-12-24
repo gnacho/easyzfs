@@ -4,6 +4,8 @@ package httpapi
 import (
 	"net/http"
 	"strings"
+
+	"easyzfs/internal/actions"
 )
 
 // listSnapshots — GET /api/snapshots?dataset= (agrupado por dataset).
@@ -23,6 +25,8 @@ func (s *Server) listSnapshots(w http.ResponseWriter, r *http.Request) {
 }
 
 // diffSnapshots — GET /api/snapshots/diff?from=<full>&to=<full> → [DiffEntry].
+// Como mucho actions.DiffMaxEntries; si había más, la cabecera
+// X-Diff-Truncated: true lo dice (el cuerpo sigue siendo el array, #375).
 func (s *Server) diffSnapshots(w http.ResponseWriter, r *http.Request) {
 	from := r.URL.Query().Get("from")
 	to := r.URL.Query().Get("to")
@@ -30,10 +34,16 @@ func (s *Server) diffSnapshots(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_input", "from y to son requeridos (dataset@snapshot)")
 		return
 	}
-	entries, err := s.act.SnapshotDiff(r.Context(), from, to)
+	entries, truncated, err := s.act.SnapshotDiff(r.Context(), from, to)
 	if err != nil {
 		actionErr(w, err)
 		return
+	}
+	if truncated {
+		w.Header().Set("X-Diff-Truncated", "true")
+	}
+	if entries == nil {
+		entries = []actions.DiffEntry{}
 	}
 	writeJSON(w, http.StatusOK, entries)
 }
