@@ -139,7 +139,7 @@ Números: bytes en enteros (el front formatea a TiB/GiB con coma es-ES). Fechas:
 - `DELETE /api/snapshots/{full}` `{confirm}` → 204 (`full` = `tank/docs@snap`, URL-encoded)
 - `POST /api/snapshots/{full}/rollback` `{confirm}` → 202
 - `POST /api/snapshots/{full}/clone` `{target, mountpoint?}` → 201
-- `GET /api/snapshots/diff?from=<full>&to=<full>` → `[{type, file_type?, path, new_path?}]`, un elemento por cambio entre los dos snapshots.
+- `GET /api/snapshots/diff?from=<full>&to=<full>` → `[{type, file_type?, path, new_path?}]`, un elemento por cambio entre los dos snapshots. Como mucho 10.000 elementos: si había más, la respuesta lleva la cabecera `X-Diff-Truncated: true` y el cuerpo sigue siendo el array con los primeros (#375). Sin cambios, `[]`.
   - `type` — `+` creado, `-` borrado, `M` modificado, `R` renombrado.
   - `file_type` — qué era el objeto: `F` fichero, `/` directorio, `@` enlace simbólico, `|` FIFO, `=` socket, `B` bloque, `C` carácter, `>` puerta, `P` puerto, `?` desconocido.
   - `new_path` — solo en los `R`, con la ruta nueva.

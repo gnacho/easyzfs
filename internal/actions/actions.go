@@ -5,11 +5,14 @@
 package actions
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -948,22 +951,77 @@ func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, jobI
 	return deleted, nil
 }
 
+// DiffMaxEntries - tope de cambios que devuelve SnapshotDiff (#375).
+const DiffMaxEntries = 10000
+
 // SnapshotDiff — 'zfs diff -FHt <older> <newer>': lista los cambios entre
 // dos snapshots de un mismo dataset. Lectura pura (sin audit ni confirm).
-func (s *Service) SnapshotDiff(ctx context.Context, older, newer string) ([]DiffEntry, error) {
+// Lee la salida línea a línea y para en DiffMaxEntries (truncated=true),
+// cortando el proceso: con millones de ficheros cambiados, la salida entera,
+// las entradas y el JSON llegaban a estar en memoria a la vez (#375).
+func (s *Service) SnapshotDiff(ctx context.Context, older, newer string) (entries []DiffEntry, truncated bool, err error) {
 	oldDS, oldSnap, ok := strings.Cut(older, "@")
 	if !ok || !reDataset.MatchString(oldDS) || !reSnapName.MatchString(oldSnap) {
-		return nil, ErrInvalidName
+		return nil, false, ErrInvalidName
 	}
 	newDS, newSnap, ok := strings.Cut(newer, "@")
 	if !ok || !reDataset.MatchString(newDS) || !reSnapName.MatchString(newSnap) {
-		return nil, ErrInvalidName
+		return nil, false, ErrInvalidName
 	}
-	out, err := executil.Run(ctx, 30*time.Second, "zfs", "diff", "-FHt", older, newer)
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := executil.NewCommand(cctx, "zfs", "diff", "-FHt", older, newer)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("diff entre snapshots: %w", err)
+		return nil, false, fmt.Errorf("diff entre snapshots: %w", err)
 	}
-	return parseDiffLines(string(out)), nil
+	if err := cmd.Start(); err != nil {
+		return nil, false, fmt.Errorf("diff entre snapshots: %w", err)
+	}
+	entries, truncated, readErr := readDiff(stdout, DiffMaxEntries)
+	if truncated {
+		cancel() // el resto de la salida no se va a leer
+	}
+	werr := cmd.Wait()
+	if truncated {
+		return entries, true, nil
+	}
+	if cctx.Err() == context.DeadlineExceeded {
+		return nil, false, fmt.Errorf("diff entre snapshots: zfs: %w tras 30s", executil.ErrTimeout)
+	}
+	if werr != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			if len(msg) > 200 {
+				msg = msg[:200] + "..."
+			}
+			return nil, false, fmt.Errorf("diff entre snapshots: zfs: %s", msg)
+		}
+		return nil, false, fmt.Errorf("diff entre snapshots: zfs: %w", werr)
+	}
+	if readErr != nil {
+		return nil, false, fmt.Errorf("diff entre snapshots: %w", readErr)
+	}
+	return entries, false, nil
+}
+
+// readDiff - lee la salida de 'zfs diff -FHt' por líneas hasta max entradas.
+// truncated indica que quedaba al menos una más sin leer.
+func readDiff(r io.Reader, max int) (entries []DiffEntry, truncated bool, err error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1<<20) // dos rutas de hasta 4 KiB escapadas caben de sobra
+	for sc.Scan() {
+		e, ok := parseDiffLine(sc.Text())
+		if !ok {
+			continue
+		}
+		if len(entries) == max {
+			return entries, true, nil
+		}
+		entries = append(entries, e)
+	}
+	return entries, false, sc.Err()
 }
 
 // parseDiffLines — columnas de 'zfs diff -FHt'. Separado de la ejecución para
@@ -991,22 +1049,21 @@ func (s *Service) SnapshotDiff(ctx context.Context, older, newer string) ([]Diff
 //     seguro partir por tabuladores porque zfs escapa los caracteres de
 //     control de las rutas salvo con -h (no_mangle), que no se le pasa.
 func parseDiffLines(out string) []DiffEntry {
-	var entries []DiffEntry
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		if line == "" {
-			continue
-		}
-		f := strings.Split(line, "\t")
-		if len(f) < 4 {
-			continue
-		}
-		e := DiffEntry{Type: f[1], FileType: f[2], Path: f[3]}
-		if e.Type == "R" && len(f) > 4 {
-			e.NewPath = f[4]
-		}
-		entries = append(entries, e)
-	}
+	entries, _, _ := readDiff(strings.NewReader(out), int(^uint(0)>>1))
 	return entries
+}
+
+// parseDiffLine - una línea de 'zfs diff -FHt' (ver parseDiffLines).
+func parseDiffLine(line string) (DiffEntry, bool) {
+	f := strings.Split(line, "\t")
+	if len(f) < 4 {
+		return DiffEntry{}, false
+	}
+	e := DiffEntry{Type: f[1], FileType: f[2], Path: f[3]}
+	if e.Type == "R" && len(f) > 4 {
+		e.NewPath = f[4]
+	}
+	return e, true
 }
 
 // --- SMART ---
