@@ -201,6 +201,12 @@ var migrations = []string{
 	// v26: retención de los snapshots ezrepl-* en el DESTINO de cada job de
 	// replicación (#474). Antes nadie los borraba y se acumulaban sin límite.
 	`ALTER TABLE replication_jobs ADD COLUMN retention TEXT NOT NULL DEFAULT '1m';`,
+	// v27: el botón "Entrar en modo demo" del login deja de tener interruptor
+	// en Ajustes y pasa a desactivado por defecto (#514). Save guarda la
+	// estructura entera, así que las bases existentes tienen un true escrito
+	// aunque nadie lo eligiera: se apaga una vez. Se puede volver a encender
+	// con PUT /api/settings. En una base nueva no hay fila y no hace nada.
+	`UPDATE settings SET json = json_set(json, '$.demo_enabled', json('false')) WHERE id = 1;`,
 }
 
 // Open abre la BD con WAL, busy_timeout y una sola conexión escritora.

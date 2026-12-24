@@ -132,7 +132,7 @@ func Defaults() Settings {
 		Webhook:             "",
 		NotifyScrubErrors:   true,
 		NotifySmartChange:   true,
-		DemoEnabled:         true,
+		DemoEnabled:         false, // el botón demo del login, por API desde #514
 		BackupEnabled:       true,
 		BackupFreqHours:     24,
 		BackupRetentionDays: 3,

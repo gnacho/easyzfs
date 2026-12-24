@@ -1,7 +1,7 @@
 // Vista Ajustes (layout 3-Ago-2026, spec del usuario):
 //   Fila 1: Datos y umbrales (50%, admin) + Apariencia (50%) — misma altura
 //   Fila 2: Mi sesión + Alertas push (preset todas/importante/ninguna)
-//   Zona admin fila 1: Modo demo | Copia de seguridad | Notificaciones
+//   Zona admin fila 1: Copia de seguridad | Notificaciones | Actualización automática
 //   Zona admin fila 2: Usuarios | Actividad (misma altura, "ver más")
 //   Acerca de: ancho completo (4 tiles + fila PWA/check-updates admin + sistema)
 // "Comprobar actualizaciones": botón manual (admin) + check pasivo semanal
@@ -141,19 +141,15 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
   // /update/status es local y cacheado (no sale a la red), así que se consulta
   // al montar solo para saber si hay copia a la que volver.
   const [rbVersion, setRbVersion] = useState<string | undefined>(undefined);
-  // Auto-update semanal (#434): interruptor, última pasada y, si la hubo, la
-  // última versión que no arrancó y se retiró sola.
-  const [auto, setAuto] = useState<AutoUpdate | undefined>(undefined);
+  // Última versión que no arrancó y se retiró sola (auto-update semanal,
+  // #434). El interruptor va aparte, a la derecha de la barra (#514).
   const [failed, setFailed] = useState<UpdateFailure | undefined>(undefined);
-  const [autoBusy, setAutoBusy] = useState(false);
-  const [autoErr, setAutoErr] = useState(false);
   useEffect(() => {
     if (!showRollback) return;
     void (async () => {
       try {
         const st = await getProvider().getUpdateStatus();
         setRbVersion(st.rollbackVersion);
-        setAuto(st.autoUpdate);
         setFailed(st.updateFailed);
       } catch { /* sin updater (sin DATA_DIR) o sin permiso: nada que ofrecer */ }
       // El plan trae también los avisos de despliegue (helpers root que no son
@@ -173,25 +169,6 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
   // 'unknown' y los textos no pueden llevar número: "Volver a vunknown" no es
   // una frase.
   const rbUnk = rbv === 'unknown';
-
-  const toggleAuto = async (enabled: boolean) => {
-    if (!auto) return;
-    setAutoBusy(true); setAutoErr(false);
-    const prev = auto;
-    setAuto({ ...auto, enabled }); // optimista: el interruptor no espera a la red
-    try {
-      setAuto(await getProvider().setAutoUpdate(enabled));
-    } catch {
-      setAuto(prev);
-      setAutoErr(true);
-    } finally {
-      setAutoBusy(false);
-    }
-  };
-  const autoLine = !auto ? '' : !auto.installed ? t('au_not_installed')
-    : !auto.enabled ? t('au_off')
-    : auto.last ? t('au_last', { when: timeAgo(auto.last.at, t), what: t(`au_r_${auto.last.result}`, { v: auto.last.version ?? '' }) })
-    : t('au_never');
 
   const rollback = async () => {
     setRb('working');
@@ -258,7 +235,7 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
       {mostrados.length > 0 && state !== 'checking' && (
         <div style={{ marginTop: 6 }}>
           {mostrados.map((c) => (
-            <div key={c.id} className="d" style={{ fontSize: 12, opacity: c.status === 'pass' ? .7 : 1, color: c.status === 'fail' ? 'var(--err)' : c.status === 'warn' ? 'var(--warn)' : 'inherit' }}>
+            <div key={c.id} className="d upd-note" style={{ fontSize: 12, opacity: c.status === 'pass' ? .7 : 1, color: c.status === 'fail' ? 'var(--err)' : c.status === 'warn' ? 'var(--warn)' : 'inherit' }}>
               {c.status === 'fail' ? <IconError size={12} /> : c.status === 'warn' ? <IconWarn size={12} /> : <IconCheck size={12} />}{' '}{c.summary}
             </div>
           ))}
@@ -299,28 +276,59 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
           <span className="upd-status">{rbUnk ? t('ab_rb_done_unk') : t('ab_rb_done', { v: rbv ?? '' })}</span>
         </div>
       )}
-      {/* Actualización automática semanal (#434). Activa por defecto; si el
-          timer no está en el host el interruptor no haría nada y se dice. */}
-      {showRollback && auto && (
-        <div className="upd-line" style={{ marginTop: 8, fontSize: 12.5 }}>
-          <span className="upd-status">
-            <b>{t('au_title')}</b>
-            <span className="muted" style={{ display: 'block' }}>
-              {autoErr ? t('au_err') : autoLine}
-            </span>
-          </span>
-          <span className="upd-actions">
-            <Switch checked={auto.enabled} ariaLabel={t('au_title')}
-              disabled={autoBusy || !auto.installed} onChange={(v) => { void toggleAuto(v); }} />
-          </span>
-        </div>
-      )}
       {showRollback && failed && (
-        <div className="d" role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--warn)' }}>
+        <div className="d upd-note" role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--warn)' }}>
           <IconWarn size={12} />{' '}
           {failed.from ? t('au_failed', { v: failed.version, from: failed.from }) : t('au_failed_unk', { v: failed.version })}
         </div>
       )}
+    </div>
+  );
+}
+
+// AutoUpdateSwitch - interruptor de la actualización automática semanal
+// (#434), a la derecha de la barra de administración. Estaba dentro del widget
+// de comprobar actualizaciones, que crecía hacia abajo y descuadraba la fila
+// (#514). La última pasada va en el tooltip y en la etiqueta accesible; si el
+// timer no está en el host, el interruptor no haría nada y se desactiva.
+function AutoUpdateSwitch() {
+  const { t } = useApp();
+  const [auto, setAuto] = useState<AutoUpdate | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(false);
+  useEffect(() => {
+    void (async () => {
+      try {
+        setAuto((await getProvider().getUpdateStatus()).autoUpdate);
+      } catch { /* sin updater (sin DATA_DIR) o sin permiso: no se enseña */ }
+    })();
+  }, []);
+  if (!auto) return null;
+
+  const toggle = async (enabled: boolean) => {
+    setBusy(true); setErr(false);
+    const prev = auto;
+    setAuto({ ...auto, enabled }); // optimista: el interruptor no espera a la red
+    try {
+      setAuto(await getProvider().setAutoUpdate(enabled));
+    } catch {
+      setAuto(prev);
+      setErr(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const detail = err ? t('au_err')
+    : !auto.installed ? t('au_not_installed')
+    : !auto.enabled ? t('au_off')
+    : auto.last ? t('au_last', { when: timeAgo(auto.last.at, t), what: t(`au_r_${auto.last.result}`, { v: auto.last.version ?? '' }) })
+    : t('au_never');
+
+  return (
+    <div className="ab-right" title={detail}>
+      <span style={err ? { color: 'var(--err)' } : undefined}>{t('au_title')}</span>
+      <Switch checked={auto.enabled && auto.installed} ariaLabel={`${t('au_title')}. ${detail}`}
+        disabled={busy || !auto.installed} onChange={(v) => { void toggle(v); }} />
     </div>
   );
 }
@@ -1486,12 +1494,8 @@ export default function Settings() {
               <IconChev className="chev" />
             </button>
 
-            {/* 4. Modo demo a la derecha */}
-            <div className="ab-right">
-              <span>{t('s_demo_enable')}</span>
-              <Switch checked={settings.demo_enabled} ariaLabel={t('s_demo_enable')}
-                onChange={(v) => { void saveSettings({ demo_enabled: v }); }} />
-            </div>
+            {/* 4. Actualización automática semanal a la derecha (#514) */}
+            <AutoUpdateSwitch />
           </div>
 
           {/* Paneles desplegables */}

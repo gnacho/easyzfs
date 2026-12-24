@@ -311,6 +311,10 @@ aside.sidebar.collapsed .sideactions a{justify-content:center;padding:9px 0;flex
 /* Widget compacto "Comprobar actualizaciones" (AdminBar y Acerca de) */
 .upd-widget{display:flex;flex-direction:column;min-width:0}
 .upd-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+/* Avisos del widget: icono y texto en la misma línea, y rutas o URLs largas
+   partidas en vez de salirse de la tarjeta en móvil (#514). */
+.upd-note{display:flex;gap:5px;align-items:baseline;overflow-wrap:anywhere}
+.upd-note svg{flex-shrink:0;align-self:center}
 .upd-status{font-size:13px;color:var(--text2)}
 .upd-actions{display:flex;gap:8px;flex-wrap:wrap}
 /* Acerca de: tira PWA + comprobar actualizaciones en la misma horizontal */
@@ -720,6 +724,7 @@ table.data td.num{font-family:var(--font-mono);font-size:13.5px}
 .switch .track::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--text2);transition:.2s}
 .switch input:checked+.track{background:var(--accent);border-color:transparent}
 .switch input:checked+.track::after{transform:translateX(20px);background:var(--on-accent)}
+.switch input:disabled+.track{opacity:.45;cursor:not-allowed}
 
 /* barra modo demo */
 .demobar{
