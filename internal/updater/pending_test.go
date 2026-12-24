@@ -38,20 +38,44 @@ func TestStageCorrectoDejaPendingYFlag(t *testing.T) {
 	}
 }
 
-// #415: el aviso nombra la versión que corre, no la registrada en el intento.
-func TestConsumePendingNombraLaVersionEnEjecucion(t *testing.T) {
+// El apply que instaló la versión que corre se confirma una vez.
+func TestConsumePendingConfirmaElApplyQueInstaloLaVersion(t *testing.T) {
 	u := newTestUpdater(t) // corre 2.9.38
-	if err := u.WritePendingApply("2.9.36", "2.9.37"); err != nil {
+	if err := u.WritePendingApply("2.9.36", "v2.9.38"); err != nil {
 		t.Fatal(err)
 	}
 	p := u.ConsumePendingApply()
-	if p == nil {
-		t.Fatal("ConsumePendingApply devolvió nil con la versión cambiada")
+	if p == nil || p.FromVersion != "2.9.36" || p.ToVersion != "2.9.38" {
+		t.Fatalf("got %+v, want from=2.9.36 to=2.9.38", p)
 	}
-	if p.FromVersion != "2.9.36" || p.ToVersion != "2.9.38" {
-		t.Errorf("got from=%s to=%s, want from=2.9.36 to=2.9.38", p.FromVersion, p.ToVersion)
+	if u.ConsumePendingApply() != nil {
+		t.Error("se confirmó dos veces")
+	}
+}
+
+// #415 y #397: un registro de un apply que no terminó, con la versión cambiada
+// después por otra vía, no se anuncia como actualización (ni con la versión
+// registrada ni con la que corre) y se borra.
+func TestConsumePendingViejoDeOtraVersionNoSeAnuncia(t *testing.T) {
+	u := newTestUpdater(t) // corre 2.9.38
+	if err := u.WritePendingApply("2.9.33", "2.9.34"); err != nil {
+		t.Fatal(err)
+	}
+	if p := u.ConsumePendingApply(); p != nil {
+		t.Fatalf("anunció un apply viejo: %+v", p)
 	}
 	if _, e := os.Stat(u.pendingFile()); !os.IsNotExist(e) {
-		t.Errorf("el pending-apply no se consumió (stat: %v)", e)
+		t.Errorf("el pending-apply no se borró (stat: %v)", e)
+	}
+}
+
+// Si la versión no cambió, el apply falló: nada que anunciar.
+func TestConsumePendingSinCambioDeVersionNoSeAnuncia(t *testing.T) {
+	u := newTestUpdater(t)
+	if err := u.WritePendingApply("2.9.38", "2.9.39"); err != nil {
+		t.Fatal(err)
+	}
+	if p := u.ConsumePendingApply(); p != nil {
+		t.Fatalf("anunció un apply fallido: %+v", p)
 	}
 }

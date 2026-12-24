@@ -218,10 +218,12 @@ func (u *Updater) WritePendingApply(from, to string) error {
 	return os.WriteFile(u.pendingFile(), b, 0o644)
 }
 
-// ConsumePendingApply lee el registro pendiente y, si la versión actual es
-// distinta de la registrada (el update triunfó), devuelve los datos y borra
-// el archivo. Si la versión NO cambió (falló), borra el archivo y devuelve nil.
-// Si no hay archivo, devuelve nil.
+// ConsumePendingApply lee el registro pendiente y lo borra siempre. Solo lo
+// devuelve si la versión que corre es justo la que pedía ese apply: entonces
+// fue él quien la instaló. Si la versión no cambió, el apply falló. Si cambió a
+// otra, el apply no terminó y la instaló otra vía (el timer semanal, un
+// reinstalado), así que avisar de "actualizado" sería atribuirle algo que no
+// hizo, a veces días después (#397). Sin archivo, nil.
 func (u *Updater) ConsumePendingApply() *PendingApply {
 	data, err := os.ReadFile(u.pendingFile())
 	if err != nil {
@@ -232,17 +234,12 @@ func (u *Updater) ConsumePendingApply() *PendingApply {
 		os.Remove(u.pendingFile())
 		return nil
 	}
-	if p.FromVersion != u.current {
-		// El update triunfó: confirmar y borrar. "to" es la versión que corre
-		// ahora, no la registrada: si la versión cambió por otra vía, la
-		// registrada no es la instalada (#415).
-		os.Remove(u.pendingFile())
-		p.ToVersion = u.current
-		return &p
-	}
-	// La versión no cambió (falló o rollback): borrar sin confirmar
 	os.Remove(u.pendingFile())
-	return nil
+	if p.FromVersion == u.current || stripV(p.ToVersion) != u.current {
+		return nil
+	}
+	p.ToVersion = u.current
+	return &p
 }
 
 // ClearPendingApply borra el archivo de pending (usado cuando el apply falla).
