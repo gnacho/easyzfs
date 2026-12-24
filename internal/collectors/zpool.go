@@ -92,6 +92,15 @@ type ZpoolCollector struct {
 	// recolecta completa (tras cambiar autotrim). Lo vacía Run.
 	forgetMu sync.Mutex
 	forget   map[string]bool
+	// historyForget - pools cuyo historial se relee en la próxima pasada de
+	// runHistory sin esperar al TTL, tras una mutación de la propia app
+	// (#410). historyForgetAll: todos (la ruta no decía cuál). Bajo forgetMu.
+	historyForget    map[string]bool
+	historyForgetAll bool
+	// historyGUID - GUID del pool cuando se leyó su historial. Si cambia, es
+	// otro pool con el mismo nombre y el historial del anterior no vale
+	// (#410, como #197 para los valores con TTL). Solo lo toca runHistory.
+	historyGUID map[string]string
 
 	// refreshCh despierta el bucle Run tras una mutacion (autotrim, trim...):
 	// sin el la UI veria el valor antiguo hasta el proximo tick.
@@ -188,6 +197,25 @@ func (c *ZpoolCollector) ForgetPoolProps(pool string) {
 		c.forget = map[string]bool{}
 	}
 	c.forget[pool] = true
+}
+
+// ForgetPoolHistory hace que la próxima pasada de runHistory relea el
+// historial del pool sin esperar a historyTTL: los comandos que acaba de
+// ejecutar la propia app salen al momento en vez de tardar hasta 10 minutos
+// (#410). Con pool "" se marcan todos. Se puede llamar desde cualquier
+// goroutine; conviene llamarlo ANTES de pedir la recolecta, que es la que
+// despierta a runHistory.
+func (c *ZpoolCollector) ForgetPoolHistory(pool string) {
+	c.forgetMu.Lock()
+	defer c.forgetMu.Unlock()
+	if pool == "" {
+		c.historyForgetAll = true
+		return
+	}
+	if c.historyForget == nil {
+		c.historyForget = map[string]bool{}
+	}
+	c.historyForget[pool] = true
 }
 
 // expireTTLVals — en cada recolecta (completa o ligera): aplica los
@@ -623,22 +651,47 @@ func (c *ZpoolCollector) kickHistory() {
 // refreshHistory — una pasada: pools con el TTL vencido y olvido de los que
 // ya no existen.
 func (c *ZpoolCollector) refreshHistory(ctx context.Context) {
+	c.forgetMu.Lock()
+	marked, all := c.historyForget, c.historyForgetAll
+	c.historyForget, c.historyForgetAll = nil, false
+	c.forgetMu.Unlock()
+	if c.historyGUID == nil {
+		c.historyGUID = map[string]string{}
+	}
 	pools := c.Pools()
 	for i := range pools {
+		name, guid := pools[i].Name, pools[i].GUID
 		if ctx.Err() != nil {
+			// Las marcas que no se atendieron siguen para la próxima pasada.
+			for _, p := range pools[i:] {
+				if all || marked[p.Name] {
+					c.ForgetPoolHistory(p.Name)
+				}
+			}
 			return
+		}
+		// Mismo nombre con otro GUID: el pool se destruyó y se recreó. El
+		// historial del anterior se retira ya, aunque la relectura falle.
+		if old := c.historyGUID[name]; old != "" && guid != "" && old != guid {
+			c.mu.Lock()
+			delete(c.history, name)
+			c.mu.Unlock()
+			delete(c.historyAt, name)
 		}
 		// TTL por pool: el historial solo cambia cuando alguien ejecuta
 		// comandos, y en pools grandes la lectura cuesta segundos/cientos
-		// de MB de salida — no tiene sentido releerlo en cada tick.
-		if time.Since(c.historyAt[pools[i].Name]) < historyTTL {
+		// de MB de salida. Se relee antes solo si la app ha tocado el pool.
+		if !all && !marked[name] && time.Since(c.historyAt[name]) < historyTTL {
 			continue
 		}
-		if h := c.fetchHistory(ctx, pools[i].Name); h != nil {
+		if h := c.fetchHistory(ctx, name); h != nil {
 			c.mu.Lock()
-			c.history[pools[i].Name] = h
+			c.history[name] = h
 			c.mu.Unlock()
-			c.historyAt[pools[i].Name] = time.Now()
+			c.historyAt[name] = time.Now()
+			if guid != "" {
+				c.historyGUID[name] = guid
+			}
 		}
 	}
 	// Olvida historiales de pools que ya no existen (la caché de pools puede
@@ -657,6 +710,11 @@ func (c *ZpoolCollector) refreshHistory(ctx context.Context) {
 	for name := range c.historyAt {
 		if !current[name] {
 			delete(c.historyAt, name)
+		}
+	}
+	for name := range c.historyGUID {
+		if !current[name] {
+			delete(c.historyGUID, name)
 		}
 	}
 }
