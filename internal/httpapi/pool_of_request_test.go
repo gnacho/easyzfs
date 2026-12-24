@@ -23,3 +23,13 @@ func TestPoolOfRequest(t *testing.T) {
 		}
 	}
 }
+
+// Crear dataset o snapshot lleva el pool en el cuerpo: refreshCacheFor recibe
+// poolOf(body) y no "" (que marcaría todos los pools).
+func TestPoolOf(t *testing.T) {
+	for in, want := range map[string]string{"tank": "tank", "tank/data": "tank", "tank/a@s": "tank", "tank#bm": "tank", "": ""} {
+		if got := poolOf(in); got != want {
+			t.Errorf("poolOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

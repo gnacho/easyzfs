@@ -206,7 +206,8 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 			// SUSPENDED son crit los dos) es una noticia nueva: perder la
 			// última redundancia o quedarse sin E/S no puede llegar como un
 			// refresco callado. Los estados no son contadores volátiles.
-			if kind == "pool_status" && paramStatus(prevMeta) != fmt.Sprint(params["status"]) {
+			// Igual un vdev: DEGRADED, FAULTED, UNAVAIL y REMOVED son crit.
+			if cambiaEstado(kind, prevMeta, params) {
 				escala = true
 			}
 			now := time.Now().UTC()
@@ -232,8 +233,7 @@ func (a *Alerter) RaiseKind(ctx context.Context, level, source, target, message,
 			if err == nil {
 				// Una escalada no estaba en lo reconocido: alerta nueva y
 				// aviso, como con una fila activa (#364).
-				escala := gravedad(level) > gravedad(prev) ||
-					(kind == "pool_status" && paramStatus(prevMeta) != fmt.Sprint(params["status"]))
+				escala := gravedad(level) > gravedad(prev) || cambiaEstado(kind, prevMeta, params)
 				if !escala {
 					if gravedad(level) < gravedad(prev) {
 						level = prev
@@ -291,6 +291,22 @@ func (a *Alerter) clearKind(ctx context.Context, source, kind string) {
 	}
 }
 
+// clearVdevStates - el pool está ONLINE, así que ninguno de sus vdevs sigue
+// DEGRADED/FAULTED/...: despeja sus alertas vdev_state (las de ZED, fuente
+// zed.<class>.<pool>[.<dev>]). Sin esto, el único despeje era un evento de
+// vuelta a ONLINE del MISMO dev, que no llega si el disco se sustituye por
+// otro; y como un ack silencia hasta el despeje (#368), un disco nuevo que
+// reutilizara la etiqueta (sdX) y fallara habría llegado callado.
+func (a *Alerter) clearVdevStates(ctx context.Context, pool string) {
+	src := "zed.sysevent.fs.zfs.vdev_statechange." + pool
+	if _, err := a.db.ExecContext(ctx,
+		"UPDATE alerts SET cleared_at=? WHERE kind='vdev_state' AND cleared_at IS NULL "+
+			"AND (source=? OR substr(source, 1, ?)=?)",
+		time.Now().UTC().Format(time.RFC3339), src, len(src)+1, src+"."); err != nil {
+		log.Printf("alerts: clear vdev_state %s: %v", pool, err)
+	}
+}
+
 // ClearKind — versión exportada de clearKind para los colectores que saben
 // cuándo termina una condición o que emiten sucesos sueltos (#456): con la
 // fila despejada, el siguiente RaiseKind del mismo (source, kind) la reabre y
@@ -309,12 +325,29 @@ func paramStatus(meta string) string {
 	var m struct {
 		Params struct {
 			Status string `json:"status"`
+			State  string `json:"state"`
 		} `json:"params"`
 	}
 	if json.Unmarshal([]byte(meta), &m) != nil {
 		return ""
 	}
-	return m.Params.Status
+	if m.Params.Status != "" {
+		return m.Params.Status
+	}
+	return m.Params.State
+}
+
+// cambiaEstado - la alerta guardada (prevMeta) y la nueva son de un pool o
+// un vdev en estados distintos. Con el mismo nivel (todos crit) es igualmente
+// una noticia: un vdev DEGRADED que pasa a FAULTED no puede llegar callado.
+func cambiaEstado(kind, prevMeta string, params map[string]any) bool {
+	switch kind {
+	case "pool_status":
+		return paramStatus(prevMeta) != fmt.Sprint(params["status"])
+	case "vdev_state":
+		return paramStatus(prevMeta) != fmt.Sprint(params["state"])
+	}
+	return false
 }
 
 // gravedad — orden de los niveles para detectar un escalado. Un nivel
@@ -471,6 +504,9 @@ func (a *Alerter) EvaluatePools(ctx context.Context, pools []model.Pool) {
 				"pool_status", map[string]any{"pool": p.Name, "status": p.Status})
 		} else {
 			a.clearKind(ctx, "pool."+p.Name, "pool_status")
+		}
+		if p.Status == "ONLINE" {
+			a.clearVdevStates(ctx, p.Name)
 		}
 		// Errores NUEVOS por dispositivo (#254). ZFS solo degrada un disco
 		// cuando los contadores superan su umbral interno, así que por debajo

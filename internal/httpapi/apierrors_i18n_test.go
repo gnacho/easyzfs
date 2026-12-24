@@ -22,7 +22,7 @@ func TestErroresDeLaAPITienenTraduccion(t *testing.T) {
 	tieneFrase := func(s string) bool { return strings.Contains(ts, strconv.Quote(s)) }
 	tieneCodigo := func(c string) bool { return regexp.MustCompile(`(?m)^\s+` + c + `: "`).MatchString(ts) }
 
-	reWrite := regexp.MustCompile(`writeErr\(w, [^,]+, "([a-z_]+)", ("(?:[^"\\]|\\.)*")?(\s*\+)?`)
+	reWrite := regexp.MustCompile(`writeErr\(w,\s*[^,]+,\s*"([a-z_]+)",\s*("(?:[^"\\]|\\.)*")?(\s*\+)?`)
 	reChan := regexp.MustCompile(`return ("(?:[^"\\]|\\.)+"), "([a-z_]+)"`)
 	files, _ := filepath.Glob("*.go")
 	var faltan []string

@@ -107,6 +107,23 @@ const EXACT_EN: Record<string, string> = {
   "smartctl no disponible": "smartctl not available",
   "salida smartctl no parseable": "smartctl output could not be parsed",
   "no disponible": "Not available",
+  "claves de suscripción inválidas (p256dh debe ser base64url de 65 bytes y auth de 16 bytes)": "Invalid subscription keys (p256dh must be 65-byte base64url and auth 16 bytes)",
+  "dataset inexistente, no es filesystem o no está montado": "The dataset does not exist, is not a filesystem or is not mounted",
+  "demasiadas peticiones; inténtalo de nuevo en unos segundos": "Too many requests; try again in a few seconds",
+  "el avatar debe ser image/webp o image/jpeg": "The avatar must be image/webp or image/jpeg",
+  "el disco nuevo es más pequeño que el sustituido": "The new disk is smaller than the one being replaced",
+  "horas inválidas: start y end entre 0 y 23, y distintas entre sí": "Invalid hours: start and end between 0 and 23, and different from each other",
+  "la passphrase debe tener al menos 8 caracteres": "The passphrase must be at least 8 characters long",
+  "la passphrase nueva debe tener al menos 8 caracteres": "The new passphrase must be at least 8 characters long",
+  "la propiedad no es local, no se puede heredar": "The property is not local, it cannot be inherited",
+  "la verificación en dos pasos ya está activa; desactívala antes de configurarla de nuevo": "Two-step verification is already on; turn it off before setting it up again",
+  "notificaciones push no configuradas en el servidor (faltan claves VAPID)": "Push notifications are not configured on the server (VAPID keys missing)",
+  "RAID-Z expansion requiere OpenZFS ≥ 2.3 en este host": "RAID-Z expansion needs OpenZFS ≥ 2.3 on this host",
+  "source debe ser pool.<nombre>.used_pct o disk.<dev>.temp": "source must be pool.<name>.used_pct or disk.<dev>.temp",
+  "systemd no está disponible en este sistema; no se puede cambiar a systemd timer": "systemd is not available on this system; cannot switch to a systemd timer",
+  "tipo inválido (snapshot|scrub|trim|smart_short|smart_long)": "Invalid type (snapshot|scrub|trim|smart_short|smart_long)",
+  "tu usuario no tiene email configurado en Mi perfil: la prueba necesita un destinatario": "Your user has no email set in My profile: the test needs a recipient",
+  "zfs rewrite requiere OpenZFS ≥ 2.3.4 en este host": "zfs rewrite needs OpenZFS ≥ 2.3.4 on this host",
 };
 
 const PATTERNS: [RegExp, string][] = [
@@ -115,6 +132,11 @@ const PATTERNS: [RegExp, string][] = [
   [/^(\S+) debe estar entre (\S+) y (\S+)$/, '$1 must be between $2 and $3'],
   [/^(\S+) debe ser menor que (\S+)$/, '$1 must be lower than $2'],
   [/^(\S+) debe ser uno de (.*)$/, '$1 must be one of $2'],
+  [/^el disco nuevo ya pertenece al pool '(.*)'$/, "The new disk already belongs to pool '$1'"],
+  [/^el disco '(.*)' no está libre \(en uso o desconocido\)$/, "Disk '$1' is not free (in use or unknown)"],
+  [/^el disco '(.*)' ya pertenece al pool '(.*)'$/, "Disk '$1' already belongs to pool '$2'"],
+  [/^petición rechazada: viene de otro origen \((.*)\)$/, 'Request rejected: it comes from another origin ($1)'],
+  [/^petición rechazada: origen '(.*)' no coincide con el host '(.*)'$/, "Request rejected: origin '$1' does not match host '$2'"],
   [/^se requiere (\{.*\}) para confirmar la operación$/, '$1 is required to confirm the operation'],
 ];
 
@@ -190,6 +212,19 @@ const CODE_EN: Record<string, string> = {
   user_exists: "The user already exists",
   weak_password: "The password must be at least 8 characters long",
   wrong_key: "The current passphrase is not correct",
+  csrf: "Request rejected: it comes from another origin",
+  dev_in_use: "The disk is not free",
+  dev_too_small: "The new disk is too small",
+  invalid_hours: "Invalid hours",
+  invalid_keys: "Invalid subscription keys",
+  invalid_source: "Invalid source",
+  invalid_tipo: "Invalid type",
+  invalid_type: "Invalid type",
+  no_recipient: "No recipient",
+  not_local: "The property is not local",
+  not_supported: "Not supported on this host",
+  push_not_configured: "Push notifications are not configured",
+  systemd_unavailable: "systemd is not available",
 };
 
 const DETAIL = new Set([

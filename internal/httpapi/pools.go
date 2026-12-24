@@ -21,9 +21,17 @@ const refreshTimeout = 10 * time.Second
 // anterior y el pool o dataset recién creado no aparecería hasta cambiar de
 // vista. Con el mock (MOCK=1) no hace nada: sus mutaciones ya tocan su caché.
 func (s *Server) refreshCache(r *http.Request) {
+	s.refreshCacheFor(r, poolOfRequest(r))
+}
+
+// refreshCacheFor - refreshCache cuando el pool va en el cuerpo y no en la
+// ruta (crear dataset o snapshot): sin él, poolOfRequest daba "" y cada
+// snapshot creado releía 'zpool history -i' de TODOS los pools. pool "" =
+// todos (crear o importar un pool).
+func (s *Server) refreshCacheFor(r *http.Request, pool string) {
 	// El historial del pool tocado se relee ya, no al vencer su TTL (#410).
 	if f, ok := s.pools.(interface{ ForgetPoolHistory(string) }); ok {
-		f.ForgetPoolHistory(poolOfRequest(r))
+		f.ForgetPoolHistory(pool)
 	}
 	switch p := s.pools.(type) {
 	case interface{ Refresh(context.Context) }:
@@ -44,6 +52,11 @@ func poolOfRequest(r *http.Request) string {
 	if n == "" {
 		n = r.PathValue("full")
 	}
+	return poolOf(n)
+}
+
+// poolOf - pool de un nombre de pool, dataset, snapshot o bookmark.
+func poolOf(n string) string {
 	if i := strings.IndexAny(n, "/@#"); i >= 0 {
 		n = n[:i]
 	}

@@ -981,12 +981,17 @@ func (s *Service) SnapshotDiff(ctx context.Context, older, newer string) (entrie
 		return nil, false, fmt.Errorf("diff entre snapshots: %w", err)
 	}
 	entries, truncated, readErr := readDiff(stdout, DiffMaxEntries)
-	if truncated {
-		cancel() // el resto de la salida no se va a leer
+	if truncated || readErr != nil {
+		// El resto de la salida no se va a leer: sin cortar el proceso, zfs
+		// se queda bloqueado escribiendo en la pipe y Wait espera al timeout.
+		cancel()
 	}
 	werr := cmd.Wait()
 	if truncated {
 		return entries, true, nil
+	}
+	if readErr != nil {
+		return nil, false, fmt.Errorf("diff entre snapshots: %w", readErr)
 	}
 	if cctx.Err() == context.DeadlineExceeded {
 		return nil, false, fmt.Errorf("diff entre snapshots: zfs: %w tras 30s", executil.ErrTimeout)
@@ -999,9 +1004,6 @@ func (s *Service) SnapshotDiff(ctx context.Context, older, newer string) (entrie
 			return nil, false, fmt.Errorf("diff entre snapshots: zfs: %s", msg)
 		}
 		return nil, false, fmt.Errorf("diff entre snapshots: zfs: %w", werr)
-	}
-	if readErr != nil {
-		return nil, false, fmt.Errorf("diff entre snapshots: %w", readErr)
 	}
 	return entries, false, nil
 }

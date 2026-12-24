@@ -77,7 +77,7 @@ func (s *Server) createDataset(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
-	s.refreshCache(r)
+	s.refreshCacheFor(r, poolOf(body.Pool))
 	writeJSON(w, http.StatusCreated, map[string]string{"name": body.Pool + "/" + body.Name})
 }
 

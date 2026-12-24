@@ -64,3 +64,17 @@ func TestSnapshotDiffPequenoNoSeTrunca(t *testing.T) {
 		t.Fatalf("got %+v truncated=%v err=%v", got, truncated, err)
 	}
 }
+
+// Una línea de más de 1 MiB corta la lectura: hay que cortar también el
+// proceso y devolver el error de lectura, no esperar al timeout de 30 s.
+func TestSnapshotDiffConLineaGiganteNoEsperaAlTimeout(t *testing.T) {
+	svc := zfsFalso(t, "head -c 2000000 /dev/zero | tr '\\\\0' a; printf '\\\\n'; while :; do printf 'x\\\\n'; done\n")
+	start := time.Now()
+	_, _, err := svc.SnapshotDiff(context.Background(), "tank@a", "tank@b")
+	if err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("error: %v", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("tardó %s", d)
+	}
+}
