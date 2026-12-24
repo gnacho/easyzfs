@@ -1,0 +1,17 @@
+  pool: ez462test
+ state: ONLINE
+status: One or more devices is currently being resilvered.  The pool will
+	continue to function, possibly in a degraded state.
+action: Wait for the resilver to complete.
+  scan: resilver (mirror-0) in progress since Thu Dec 24 05:22:03 2026
+	2.44G / 2.44G scanned at 70.8M/s, 2.44G / 2.44G issued at 70.8M/s
+	2.44G resilvered, 100.00% done, no estimated completion time
+config:
+
+	NAME                  STATE     READ WRITE CKSUM
+	ez462test             ONLINE       0     0     0
+	  mirror-0            ONLINE       0     0     0
+	    /var/tmp/ez462/a  ONLINE       0     0     0
+	    /var/tmp/ez462/b  ONLINE       0     0     0  (resilvering)
+
+errors: No known data errors
