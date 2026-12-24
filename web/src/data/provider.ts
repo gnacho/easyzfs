@@ -61,6 +61,8 @@ export interface DataProvider {
   createUser(r: CreateUserReq): Promise<void>;
   deleteUser(name: string, confirm: string): Promise<void>;
   setUserPassword(name: string, next: string, closeSessions: boolean): Promise<void>;
+  /** Quita el 2FA de otro usuario sin su código (admin, #216). */
+  resetUser2FA(name: string): Promise<void>;
   setUserLanguage(name: string, language: Lang): Promise<void>;
 
   // API keys de solo lectura (admin, #87)

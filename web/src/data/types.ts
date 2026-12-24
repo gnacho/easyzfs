@@ -55,6 +55,7 @@ export interface UserInfo {
   avatar?: string; // nombre del fichero de avatar; vacío = sin foto
   last_login: string;
   sessions: number;
+  totp_enabled?: boolean; // segundo factor activo (solo en GET /users, #216)
 }
 
 export interface VersionInfo {

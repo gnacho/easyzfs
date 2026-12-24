@@ -110,6 +110,7 @@ export function ModalHost() {
     case 'mypass': return <MyPasswdModal onClose={closeModal} />;
     case 'passwd': return <PasswdModal user={p.user as string} onClose={closeModal} />;
     case 'deluser': return <DeleteUserModal user={p.user as string} onClose={closeModal} />;
+    case 'reset2fa': return <Reset2FAModal user={p.user as string} onClose={closeModal} />;
     case 'updatewizard': return <UpdateWizard onClose={closeModal} />;
     case 'rollback': return <RollbackModal full={p.full as string} onClose={closeModal} />;
     case 'delsnap': return <DeleteSnapModal full={p.full as string} onClose={closeModal} />;
@@ -2223,6 +2224,40 @@ function DeleteUserModal({ user, onClose }: { user: string; onClose: () => void 
         <div className="m-actions">
           <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
           <SubmitBtn label={t('delete')} busy={busy} danger disabled={confirm.trim() !== user} />
+        </div>
+      </form>
+    </ModalBox>
+  );
+}
+
+// Quita el segundo factor de otro usuario (admin, #216): para quien ha
+// perdido el autenticador y los códigos de recuperación. Entrará solo con la
+// contraseña y podrá volver a activarlo desde Mi perfil.
+function Reset2FAModal({ user, onClose }: { user: string; onClose: () => void }) {
+  const { t, refresh, notify } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    try {
+      await getProvider().resetUser2FA(user);
+      refresh(); onClose();
+      notify(t('toast_2fa_reset'), 'ok');
+    } catch (ex) { const msg = errorMessage(ex, t); setErr(msg); notify(msg, 'err'); setBusy(false); }
+  };
+
+  return (
+    <ModalBox onClose={onClose} label={t('r2_title')}>
+      <form onSubmit={submit}>
+        <h3>{t('r2_title')}</h3>
+        <p className="desc mono" style={{ marginBottom: 8 }}>{user}</p>
+        <p className="desc">{t('r2_desc')}</p>
+        {err && <p className="form-err" role="alert">{err}</p>}
+        <div className="m-actions">
+          <button type="button" className="btn" onClick={onClose}>{t('cancel')}</button>
+          <SubmitBtn label={t('r2_btn')} busy={busy} danger />
         </div>
       </form>
     </ModalBox>

@@ -88,7 +88,7 @@ export class MockProvider implements DataProvider {
 
   private users: UserInfo[] = [
     { user: 'admin', role: 'admin', language: 'auto', last_login: iso(daysAgo(0, 8)), sessions: 2 },
-    { user: 'maria', role: 'user', language: 'es', last_login: iso(daysAgo(1, 21)), sessions: 1 },
+    { user: 'maria', role: 'user', language: 'es', last_login: iso(daysAgo(1, 21)), sessions: 1, totp_enabled: true },
   ];
 
   private pools: Pool[] = [
@@ -442,6 +442,12 @@ export class MockProvider implements DataProvider {
     this.users = this.users.filter((u) => u.user !== name);
   };
   setUserPassword = async (_n: string, _p: string, _c: boolean) => { await delay(); };
+  resetUser2FA = async (name: string) => {
+    await delay();
+    const u = this.users.find((x) => x.user === name);
+    if (!u) throw new ApiError(404, 'not_found', 'Usuario no encontrado');
+    u.totp_enabled = false;
+  };
   setUserLanguage = async (name: string, language: Lang) => {
     await delay();
     this.users = this.users.map((u) => (u.user === name ? { ...u, language } : u));

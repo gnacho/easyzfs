@@ -1520,6 +1520,7 @@ export default function Settings() {
                           {u.display_name || u.user}
                           {u.user === user?.user && <span style={{ fontSize: 11, color: 'var(--text2)', fontWeight: 500 }}>{t('you')}</span>}
                           <span className={`rolebadge ${u.role}`}>{u.role === 'admin' ? t('mu_r_admin') : t('mu_r_user')}</span>
+                          {u.totp_enabled && <span className="rolebadge user" title={t('s_user_2fa_on')}>2FA</span>}
                         </div>
                         <div className="t2">
                           {u.user} · {t('s_last_login')}: {timeAgo(u.last_login, t)} · {u.sessions}{' '}
@@ -1540,6 +1541,12 @@ export default function Settings() {
                           });
                         }} />
                       <button className="btn sm" onClick={() => openModal('passwd', { user: u.user })}>{t('s_passwd')}</button>
+                      {/* Reset del 2FA de OTRO usuario que ha perdido el móvil y los
+                          códigos de recuperación (#216). El propio se gestiona en
+                          Mi perfil, con su código. */}
+                      {u.totp_enabled && u.user !== user?.user && (
+                        <button className="btn sm" onClick={() => openModal('reset2fa', { user: u.user })}>{t('s_reset_2fa')}</button>
+                      )}
                       {u.user !== user?.user && (
                         <button className="btn sm danger" onClick={() => openModal('deluser', { user: u.user })}>{t('s_delete_user')}</button>
                       )}

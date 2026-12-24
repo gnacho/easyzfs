@@ -155,6 +155,7 @@ export class HttpProvider implements DataProvider {
   getUsers = () => get<UserInfo[]>('/users');
   createUser = (r: CreateUserReq) => post<void>('/users', r);
   deleteUser = (name: string, confirm: string) => del<void>(`/users/${enc(name)}`, { confirm });
+  resetUser2FA = (name: string) => del<void>(`/users/${enc(name)}/2fa`);
   setUserPassword = (name: string, next: string, closeSessions: boolean) =>
     post<void>(`/users/${enc(name)}/password`, { new: next, close_sessions: closeSessions });
   setUserLanguage = (name: string, language: Lang) =>
