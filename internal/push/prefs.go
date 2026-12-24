@@ -275,6 +275,10 @@ func (s *Sender) drainQueue(ctx context.Context) {
 		}
 		users = append(users, u)
 	}
+	if err := rows.Err(); err != nil {
+		// Con la lista a medias, los que falten esperan al siguiente tick.
+		log.Printf("push: cola (usuarios): %v", err)
+	}
 	rows.Close()
 
 	now := time.Now()
@@ -296,13 +300,20 @@ func (s *Sender) drainUser(ctx context.Context, userID string) {
 		return
 	}
 	var items []queueItem
+	// lastID - última fila leída. Al final se borra solo hasta ella: lo que se
+	// encole mientras se envía se queda para el siguiente tick. Antes se
+	// borraba todo lo del usuario y eso se perdía sin enviar (#219).
+	var lastID int64
+	readErr := false
 	for rows.Next() {
 		var it queueItem
 		var datos string
 		if err := rows.Scan(&it.id, &it.tipo, &it.severity, &datos); err != nil {
 			log.Printf("push: cola de %s (scan): %v", userID, err)
+			readErr = true
 			break
 		}
+		lastID = it.id
 		var d queueDatos
 		if err := json.Unmarshal([]byte(datos), &d); err != nil {
 			log.Printf("push: cola de %s (datos_json inválido, id %d): %v", userID, it.id, err)
@@ -312,10 +323,20 @@ func (s *Sender) drainUser(ctx context.Context, userID string) {
 		it.alert = Alert{Level: it.severity, Source: d.Source, Target: d.Target, Kind: d.Kind, Params: d.Params}
 		items = append(items, it)
 	}
+	if err := rows.Err(); err != nil {
+		log.Printf("push: cola de %s: %v", userID, err)
+		readErr = true
+	}
 	rows.Close()
+	if readErr {
+		// Lectura a medias: no se envía ni se borra nada. Antes, un fallo en
+		// la primera fila dejaba items vacío y se vaciaba la cola entera sin
+		// enviarla (#219). Se reintenta en el próximo tick.
+		return
+	}
 	if len(items) == 0 {
 		// Nada enviable: limpiar por si quedaron filas corruptas.
-		s.clearQueue(ctx, userID)
+		s.clearQueue(ctx, userID, lastID)
 		return
 	}
 
@@ -335,13 +356,13 @@ func (s *Sender) drainUser(ctx context.Context, userID string) {
 			s.sendTo(ctx, sub, it.alert)
 		}
 	}
-	s.clearQueue(ctx, userID)
+	s.clearQueue(ctx, userID, lastID)
 }
 
-// clearQueue — borra los elementos procesados de un usuario.
-func (s *Sender) clearQueue(ctx context.Context, userID string) {
+// clearQueue - borra los elementos procesados de un usuario, hasta lastID.
+func (s *Sender) clearQueue(ctx context.Context, userID string, lastID int64) {
 	if _, err := s.db.ExecContext(ctx,
-		"DELETE FROM notification_queue WHERE user_id=?", userID); err != nil {
+		"DELETE FROM notification_queue WHERE user_id=? AND id<=?", userID, lastID); err != nil {
 		log.Printf("push: vaciar cola de %s: %v", userID, err)
 	}
 }
