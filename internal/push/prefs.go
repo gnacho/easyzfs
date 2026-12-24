@@ -359,7 +359,7 @@ func (s *Sender) drainUser(ctx context.Context, userID string) {
 	s.clearQueue(ctx, userID, lastID)
 }
 
-// clearQueue — borra los elementos procesados de un usuario, hasta lastID.
+// clearQueue - borra los elementos procesados de un usuario, hasta lastID.
 func (s *Sender) clearQueue(ctx context.Context, userID string, lastID int64) {
 	if _, err := s.db.ExecContext(ctx,
 		"DELETE FROM notification_queue WHERE user_id=? AND id<=?", userID, lastID); err != nil {
