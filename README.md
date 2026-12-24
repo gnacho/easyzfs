@@ -441,6 +441,31 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.10.2
+
+Fixes from the issue backlog, plus a review of all of them before release. Acknowledging an alert now lasts, errors follow the interface language, and an admin can unlock a user who lost their second factor.
+
+**Behaviour changes**
+
+- **Acknowledging an alert silences it until the condition clears (#368)**: a pool that stays DEGRADED no longer comes back with a new notification on the next pass. It notifies again if it gets worse (a higher level, or a pool or disk changing state) or if the condition clears and returns. One-off events with no "cleared" signal (new disk errors, a scrub with errors, ZED events) are not silenced. Alerts acknowledged before this version count as cleared.
+- **The demo button on the login page is off by default, and turned off once on existing installations (#514)**. It can be turned back on with `PUT /api/settings`. The automatic update switch moves to the right of the admin bar.
+- **API changes**: `GET /api/snapshots/diff` returns at most 10,000 entries and sets `X-Diff-Truncated: true` when there were more; an empty diff is `[]` instead of `null` (#375). `GET /api/users` includes `totp_enabled` (#216).
+
+**New**
+
+- An admin can remove another user's two-step verification from Settings > Users, for someone who lost both the authenticator and the recovery codes (#216).
+- API errors are shown in the interface language. The SMART badge tooltip too (#222).
+
+**Fixes**
+
+- A stored password hash with out-of-range argon2 parameters could crash the service with an out-of-memory error. Those hashes are now rejected (#234).
+- A database error while draining the push queue no longer sends half of it or drops entries queued during the send (#219).
+- Settings mounted the update check twice (#231).
+- The "update applied" notice could show for a version that was not the one running (#397).
+- A pool recreated with the same name no longer inherits the old pool's history (#410).
+- Comparing two snapshots with millions of changes no longer holds the whole output in memory (#375).
+- A disk that went from DEGRADED to FAULTED or REMOVED did not notify, because all those states share the same level. A pool back to ONLINE also clears its disks' state alerts, so a replacement disk that reuses the name is not silenced.
+
 ### v2.10.1
 
 Three small fixes on top of v2.10.0. If you are upgrading an existing installation, the v2.10.0 upgrade note still applies: run `deploy/install.sh` once so the helpers, including the weekly auto-update script, are the new ones.

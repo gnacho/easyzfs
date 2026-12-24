@@ -452,6 +452,31 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.10.2
+
+Arreglos de las issues que estaban aparcadas, con un repaso de todos antes de publicar. Reconocer una alerta ya sirve de algo, los errores salen en el idioma de la interfaz y un admin puede desbloquear a quien ha perdido el segundo factor.
+
+**Cambios de comportamiento**
+
+- **Reconocer una alerta la silencia hasta que la condición se despeja (#368)**: un pool que sigue DEGRADED ya no vuelve con un aviso nuevo en la siguiente pasada. Vuelve a avisar si empeora (sube de nivel, o un pool o un disco cambia de estado) o si la condición se despeja y reaparece. Los sucesos sueltos sin señal de "despejado" (errores nuevos de disco, un scrub con errores, eventos de ZED) no se silencian. Las alertas reconocidas antes de esta versión cuentan como despejadas.
+- **El botón de demo del login viene desactivado, y se desactiva una vez en las instalaciones existentes (#514)**. Se puede volver a activar con `PUT /api/settings`. El interruptor de la actualización automática pasa a la derecha de la barra de admin.
+- **Cambios en la API**: `GET /api/snapshots/diff` devuelve como mucho 10.000 elementos y pone `X-Diff-Truncated: true` si había más. Un diff vacío es `[]` en vez de `null` (#375). `GET /api/users` incluye `totp_enabled` (#216).
+
+**Novedades**
+
+- Un admin puede quitar la verificación en dos pasos de otro usuario desde Ajustes > Usuarios, para quien ha perdido el autenticador y los códigos de recuperación (#216).
+- Los errores de la API salen en el idioma de la interfaz. También el tooltip del indicador SMART (#222).
+
+**Arreglos**
+
+- Un hash de contraseña guardado con parámetros argon2 fuera de rango podía tumbar el servicio por falta de memoria. Ahora se rechaza (#234).
+- Un error de la base de datos al vaciar la cola de push ya no envía la mitad ni pierde lo que se encoló durante el envío (#219).
+- Ajustes montaba dos veces la comprobación de actualizaciones (#231).
+- El aviso de "actualización aplicada" podía salir con una versión que no era la que estaba en marcha (#397).
+- Un pool recreado con el mismo nombre ya no hereda el historial del anterior (#410).
+- Comparar dos snapshots con millones de cambios ya no mete toda la salida en memoria (#375).
+- Un disco que pasaba de DEGRADED a FAULTED o REMOVED no avisaba, porque todos esos estados tienen el mismo nivel. Además, un pool que vuelve a ONLINE despeja las alertas de estado de sus discos, así que un disco de repuesto que reutilice el nombre no queda silenciado.
+
 ### v2.10.1
 
 Tres arreglos pequeños sobre la v2.10.0. Si actualizas una instalación existente, sigue valiendo la nota de la v2.10.0: pasa `deploy/install.sh` una vez para que los helpers, incluido el script de la actualización automática semanal, sean los nuevos.
