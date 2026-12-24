@@ -20,7 +20,9 @@ func (s *Server) getUpdateHistory(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.Query(
 		"SELECT event_id, timestamp, action, channel, version_from, version_to, initiated_by, status, duration_ms, notes FROM update_history ORDER BY timestamp DESC LIMIT 30")
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"entries": []any{}})
+		// Antes era un 200 con la lista vacía: "no hay historial" y "la
+		// consulta ha fallado" no se distinguían (#219).
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
 		return
 	}
 	defer rows.Close()
@@ -30,7 +32,8 @@ func (s *Server) getUpdateHistory(w http.ResponseWriter, r *http.Request) {
 		var initiatedBy, notes *string
 		var durationMs *int64
 		if err := rows.Scan(&eid, &ts, &action, &channel, &vfrom, &vto, &initiatedBy, &status, &durationMs, &notes); err != nil {
-			continue
+			writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+			return
 		}
 		entry := map[string]any{
 			"event_id": eid, "timestamp": ts, "action": action, "channel": channel,
@@ -46,6 +49,10 @@ func (s *Server) getUpdateHistory(w http.ResponseWriter, r *http.Request) {
 			entry["notes"] = *notes
 		}
 		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 }
