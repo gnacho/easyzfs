@@ -18,6 +18,10 @@ const (
 	argonThreads = 2
 	argonKeyLen  = 32
 	argonSaltLen = 16
+
+	// Topes al verificar (#234): 1 GiB y 64 pasadas.
+	maxArgonMemory = 1 << 20
+	maxArgonTime   = 64
 )
 
 // hashPassword genera el hash PHC: $argon2id$v=19$m=...,t=...,p=...$salt$hash
@@ -48,13 +52,20 @@ func verifyPassword(password, phc string) bool {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &time, &threads); err != nil {
 		return false
 	}
+	// Un hash dañado (copia rota, SQLite editado a mano) no puede tumbar el
+	// proceso: argon2 entra en pánico con t=0, p=0 o longitud de clave 0, y un
+	// m enorme agota la memoria sin remedio (#234). Los topes dejan sitio de
+	// sobra a parámetros más duros que los de hashPassword.
+	if time < 1 || time > maxArgonTime || threads < 1 || threads > 255 || memory > maxArgonMemory {
+		return false
+	}
 	b64 := base64.RawStdEncoding
 	salt, err := b64.DecodeString(parts[4])
-	if err != nil {
+	if err != nil || len(salt) == 0 {
 		return false
 	}
 	want, err := b64.DecodeString(parts[5])
-	if err != nil {
+	if err != nil || len(want) == 0 || len(want) > 1024 {
 		return false
 	}
 	key := argon2.IDKey([]byte(password), salt, time, memory, uint8(threads), uint32(len(want)))
