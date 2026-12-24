@@ -10,6 +10,8 @@ import { Sparkline } from '../components/Sparkline';
 import { IconZap, IconClock, IconPower } from '../components/icons';
 import type { Disk, SeriesPoint } from '../data/types';
 import type { TFunc } from '../ui/i18n';
+import { getCurrentLang } from '../ui/i18n';
+import { serverPhrase } from '../ui/apiErrors';
 import { useModal } from '../components/Modal';
 
 // DiskTempSpark — sparkline de temperatura 24h bajo el valor actual.
@@ -152,7 +154,7 @@ export default function Disks() {
                 </td>
                 <td className="smartcell">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <span title={d.smart_detail}>
+                    <span title={d.smart_detail ? serverPhrase(d.smart_detail, getCurrentLang()) ?? d.smart_detail : undefined}>
                       <Badge tone={TIPO_SMART[d.smart] ?? 'info'} dot={d.smart !== 'unknown'}>{smartBase(d, t)}</Badge>
                     </span>
                     {/* Contadores en burbuja (i): compacto; hover en desktop, tap en móvil */}

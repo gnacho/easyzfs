@@ -1,7 +1,7 @@
 # EasyZFS — Contrato API (front ↔ back)
 
 Base: `/api`. Auth: cookie de sesión HttpOnly (`easyzfs_session`), login devuelve el usuario.
-Todas las respuestas de error: `{"error":"código","message":"texto legible"}` con HTTP 4xx/5xx.
+Todas las respuestas de error: `{"error":"código","message":"texto legible"}` con HTTP 4xx/5xx. `message` va en castellano. Para mostrarlo en otro idioma, el cliente se basa en `error`. La UI lo traduce en `web/src/ui/apiErrors.ts`, y `internal/httpapi/apierrors_i18n_test.go` falla si un código o una frase nueva no está allí (#222).
 Acciones destructivas exigen `{"confirm":"<nombre exacto del objetivo>"}` en el body → si falta o no coincide: 400 `confirm_required`.
 
 **Modo demo**: es una sesión mock 100% en cliente (botón "Entrar en modo demo" en el login, sin llamada al backend). Las credenciales reales autenticadas muestran SIEMPRE datos reales: no existe fallback a mock. Opcionalmente, el backend acepta `DEMO=1` para desplegar una instancia pública de demostración completa (colectores mock + mutaciones 403 `{"error":"demo_mode"}`), pero es un modo de despliegue, no de sesión.
