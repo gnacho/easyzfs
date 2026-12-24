@@ -21,6 +21,10 @@ const refreshTimeout = 10 * time.Second
 // anterior y el pool o dataset recién creado no aparecería hasta cambiar de
 // vista. Con el mock (MOCK=1) no hace nada: sus mutaciones ya tocan su caché.
 func (s *Server) refreshCache(r *http.Request) {
+	// El historial del pool tocado se relee ya, no al vencer su TTL (#410).
+	if f, ok := s.pools.(interface{ ForgetPoolHistory(string) }); ok {
+		f.ForgetPoolHistory(poolOfRequest(r))
+	}
 	switch p := s.pools.(type) {
 	case interface{ Refresh(context.Context) }:
 		ctx, cancel := context.WithTimeout(r.Context(), refreshTimeout)
@@ -29,6 +33,21 @@ func (s *Server) refreshCache(r *http.Request) {
 	case interface{ RefreshSoon() }:
 		p.RefreshSoon()
 	}
+}
+
+// poolOfRequest - pool al que se refiere la ruta de una mutación: el primer
+// tramo de {name} (pool o dataset) o de {full} (snapshot). "" si la ruta no lo
+// lleva (crear o importar, con el nombre en el cuerpo): entonces se marcan
+// todos los pools.
+func poolOfRequest(r *http.Request) string {
+	n := r.PathValue("name")
+	if n == "" {
+		n = r.PathValue("full")
+	}
+	if i := strings.IndexAny(n, "/@#"); i >= 0 {
+		n = n[:i]
+	}
+	return n
 }
 
 // refreshCacheSoon — pide la recolecta sin esperarla (rutas de error, donde
