@@ -33,13 +33,13 @@ jobs:
             runs-on: ubuntu-24.04-arm
     runs-on: ${{ matrix.runs-on }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.25'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -71,7 +71,7 @@ jobs:
           file "easyzfs_linux_${{ matrix.goarch }}" || true
 
       - name: Sube binario como artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: easyzfs-bin-linux-${{ matrix.goarch }}
           path: easyzfs_linux_${{ matrix.goarch }}
@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Descarga binarios de ambos archs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: bin
           pattern: easyzfs-bin-linux-*
@@ -98,7 +98,7 @@ jobs:
 
       - name: Publica en la release (solo tags)
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             bin/easyzfs_linux_*
@@ -106,7 +106,7 @@ jobs:
 
       - name: Sube artifact de prueba (solo workflow_dispatch)
         if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: easyzfs-snapshot
           path: |
