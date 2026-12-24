@@ -66,7 +66,7 @@ func (s *Server) createSnapshot(w http.ResponseWriter, r *http.Request) {
 		actionErr(w, err)
 		return
 	}
-	s.refreshCache(r)
+	s.refreshCacheFor(r, poolOf(body.Dataset))
 	writeJSON(w, http.StatusCreated, map[string]string{"full": body.Dataset + "@" + body.Name})
 }
 
