@@ -130,7 +130,9 @@ function ReleaseIcon({ version }: { version: string | undefined }) {
 // anterior" dejaría una copia ofreciéndose en un sitio mientras se consume en el
 // otro, así que solo la ofrece la de administración, junto al resto de acciones
 // de admin.
-function UpdateCheckRow({ version, rollback: showRollback = false }: { version: string | undefined; rollback?: boolean }) {
+// Una sola instancia, en la barra de administración. Había otra en "Acerca de"
+// con su propio estado, y las dos nunca coincidían (#231).
+function UpdateCheckRow({ version }: { version: string | undefined }) {
   const { t } = useApp();
   const { openModal } = useModal();
   const [state, setState] = useState<'idle' | 'checking' | 'uptodate' | 'available' | 'devbuild' | 'error'>('idle');
@@ -145,7 +147,6 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
   // #434). El interruptor va aparte, a la derecha de la barra (#514).
   const [failed, setFailed] = useState<UpdateFailure | undefined>(undefined);
   useEffect(() => {
-    if (!showRollback) return;
     void (async () => {
       try {
         const st = await getProvider().getUpdateStatus();
@@ -156,14 +157,13 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
       // los de esta versión, #290). Se piden al montar y no solo al pulsar
       // "comprobar actualizaciones": el caso que importa es justo el host que
       // ya está al día, donde nadie vuelve a pulsar nunca. Es local y no sale
-      // a la red. Solo lo pide esta instancia de la fila (la del rollback)
-      // para no duplicar la petición.
+      // a la red.
       try {
         setPlan(await getProvider().getUpdatePlan());
       } catch { /* sin updater o sin permiso: nada que avisar */ }
     })();
-  }, [showRollback]);
-  const rbv = showRollback ? (status?.rollbackVersion ?? rbVersion) : undefined;
+  }, []);
+  const rbv = status?.rollbackVersion ?? rbVersion;
   // La unit guarda la copia aunque el binario al que sustituye no sepa decir su
   // versión (es anterior a la opción -version). En ese caso el servidor manda
   // 'unknown' y los textos no pueden llevar número: "Volver a vunknown" no es
@@ -276,7 +276,7 @@ function UpdateCheckRow({ version, rollback: showRollback = false }: { version: 
           <span className="upd-status">{rbUnk ? t('ab_rb_done_unk') : t('ab_rb_done', { v: rbv ?? '' })}</span>
         </div>
       )}
-      {showRollback && failed && (
+      {failed && (
         <div className="d upd-note" role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--warn)' }}>
           <IconWarn size={12} />{' '}
           {failed.from ? t('au_failed', { v: failed.version, from: failed.from }) : t('au_failed_unk', { v: failed.version })}
@@ -1456,7 +1456,7 @@ export default function Settings() {
             <span className="ab-sep" />
 
             {/* 1. Comprobar actualizaciones (widget inline) */}
-            <UpdateCheckRow version={version?.version} rollback />
+            <UpdateCheckRow version={version?.version} />
 
             {/* 2. Respaldos (desplegable) */}
             <button type="button" aria-expanded={adminPanel === 'backup'}
@@ -1597,19 +1597,19 @@ export default function Settings() {
           {/* Fila 2: versión · licencia · runtime en UNA línea sin recuadros */}
           <p className="about-meta mono">v{version.version} · AGPL-3.0 · {version.go} {version.os_arch}</p>
 
-          {/* Botones de acción: instalar PWA + comprobar actualizaciones (admin) */}
+          {/* Instalar PWA. Comprobar actualizaciones vive solo en la barra de
+              administración (#231). */}
+          {(installed || installEvt || isIOS()) && (
           <div className="about-actions">
-            {(installed || installEvt || isIOS()) && (
-              installed
+            {installed
                 ? <Badge tone="ok" dot={false}>{t('ab_installed')}</Badge>
                 : isIOS()
                   ? <span className="muted" style={{ fontSize: 12 }}>{t('ab_install_ios')}</span>
                   : installEvt
                     ? <button className="btn sm primary" onClick={() => { void installEvt.prompt(); }}>{t('ab_install_btn')}</button>
-                    : null
-            )}
-            {isAdmin && <UpdateCheckRow version={version?.version} />}
+                    : null}
           </div>
+          )}
         </div>
       )}
 
