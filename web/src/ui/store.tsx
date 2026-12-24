@@ -8,7 +8,8 @@ import { getProvider, initProvider, enterDemoSession, exitDemoSession } from '..
 import { syncPushSubscription } from '../data/push';
 import { AUTH_EXPIRED_EVENT, connectSSE, disconnectSSE } from '../data/events';
 import { ApiError } from '../data/types';
-import { initLang, onLangChange, setLangMode, t as translate, getLangMode } from './i18n';
+import { initLang, onLangChange, setLangMode, t as translate, getLangMode, getCurrentLang } from './i18n';
+import { apiErrorText } from './apiErrors';
 import type { LangMode, TFunc } from './i18n';
 import { applyTheme, applyDensity, applyReduceMotion, onThemeChange, startThemeWatcher, effectiveTheme, getFamily, getMode, setThemeFamily, setThemeMode } from './theme';
 import type { ThemeFamily, ThemeMode } from './theme';
@@ -283,10 +284,9 @@ export function alertTargetView(target?: string): ViewId | null {
 // Helper: traduce errores de API a mensajes legibles
 export function errorMessage(e: unknown, t: AppCtx['t']): string {
   if (e instanceof ApiError) {
-    if (e.code === 'confirm_required') return e.message;
     if (e.status === 401) return t('login_error');
     if (e.status === 403) return t('no_permission');
-    return e.message;
+    return apiErrorText(e.code, e.message, getCurrentLang()); // #222
   }
   return (e as Error)?.message ?? String(e);
 }
