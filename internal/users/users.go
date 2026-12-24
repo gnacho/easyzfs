@@ -24,6 +24,9 @@ type User struct {
 	Avatar      string     `json:"avatar"`       // nombre del fichero en <datadir>/avatars/; vacío = sin foto
 	LastLogin   *time.Time `json:"last_login"`
 	Sessions    int        `json:"sessions"`
+	// TOTPEnabled - tiene el segundo factor activo. Solo lo rellena List (la
+	// lista de usuarios del admin), para ofrecer el reset de 2FA (#216).
+	TOTPEnabled bool `json:"totp_enabled"`
 }
 
 // Errores de dominio (mapeados a códigos HTTP en httpapi).
@@ -136,7 +139,7 @@ func (s *Store) Delete(ctx context.Context, name string) error {
 // List devuelve todos los usuarios con su nº de sesiones activas.
 func (s *Store) List(ctx context.Context) ([]User, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT u.user, u.role, u.language, u.display_name, u.email, u.avatar, u.last_login,
+		SELECT u.user, u.role, u.language, u.display_name, u.email, u.avatar, u.last_login, u.totp_enabled,
 		       -- expires_at es RFC3339: el límite se genera igual, porque con
 		       -- datetime() una sesión caducada hoy seguiría contando (#217).
 		       (SELECT COUNT(*) FROM sessions se
@@ -151,7 +154,7 @@ func (s *Store) List(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var last sql.NullString
-		if err := rows.Scan(&u.Name, &u.Role, &u.Language, &u.DisplayName, &u.Email, &u.Avatar, &last, &u.Sessions); err != nil {
+		if err := rows.Scan(&u.Name, &u.Role, &u.Language, &u.DisplayName, &u.Email, &u.Avatar, &last, &u.TOTPEnabled, &u.Sessions); err != nil {
 			return nil, err
 		}
 		if last.Valid && last.String != "" {

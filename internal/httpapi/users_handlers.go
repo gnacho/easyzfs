@@ -9,7 +9,7 @@ import (
 	"easyzfs/internal/users"
 )
 
-// listUsers — GET /api/users → [{user, role, last_login, sessions}]
+// listUsers - GET /api/users → [{user, role, last_login, sessions, totp_enabled, ...}]
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	list, err := s.users.List(r.Context())
 	if err != nil {
