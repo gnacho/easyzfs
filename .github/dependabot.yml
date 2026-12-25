@@ -34,6 +34,38 @@ updates:
         update-types:
           - minor
           - patch
+      # Majors match nothing above, so each arrives as its own single-package
+      # pull request. For independent packages that is correct; for packages
+      # pinned to each other it is unmergeable by construction. Four sibling
+      # repos paid for that today with hand-written pull requests.
+      #
+      # Groups are evaluated in order and a dependency joins the first group it
+      # matches, so these sit after the catch-all on purpose: minor and patch
+      # keep travelling together in one pull request, only majors split by
+      # family.
+      #
+      # react-dom@19.2.0 peers react at '^19.2.0' and @types/react-dom@19.2.3
+      # peers @types/react at '^19.2.0' - pinned to the minor, not just the
+      # major.
+      react-major:
+        patterns:
+          - 'react'
+          - 'react-dom'
+          - '@types/react'
+          - '@types/react-dom'
+        update-types:
+          - major
+      # tailwindcss and @tailwindcss/postcss ship from the same repository at
+      # the same version. A '*tailwind*' pattern would also catch
+      # tailwind-merge, a different author on a different release train - not a
+      # dependency here, but it is in the sibling repos, which is where that
+      # pattern would have done damage.
+      tailwind-major:
+        patterns:
+          - 'tailwindcss'
+          - '@tailwindcss/*'
+        update-types:
+          - major
 
   # #527 fixed these pins by hand. This is what keeps them fixed: four sibling
   # repos hit the same Node 20 deprecation within 24 hours, and the only one
