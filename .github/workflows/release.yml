@@ -37,7 +37,10 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.25'
+          # La version sale de go.mod, igual que en ci.yml (#533): escribirla
+          # aqui a mano es una segunda fuente que deriva en cuanto una
+          # dependencia sube la directiva `go` del modulo.
+          go-version-file: go.mod
 
       - uses: actions/setup-node@v7
         with:
