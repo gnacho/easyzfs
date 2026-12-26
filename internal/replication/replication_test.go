@@ -193,10 +193,12 @@ case "$cmd" in
     sed -i "\|^$1 |d" "$bmfile" 2>/dev/null
     rm -f "$(deststate "$1")" ;;
   list)
-    types="filesystem,volume"; name=""
+    types="filesystem,volume"; name=""; depth=0
     while [[ $# -gt 0 ]]; do
       case "$1" in
         -t) types="$2"; shift 2 ;;
+        -d) depth="$2"; shift 2 ;;
+        -r) depth=99; shift ;;
         -o) shift 2 ;;
         -H|-p) shift ;;
         *) name="$1"; shift ;;
@@ -206,11 +208,17 @@ case "$cmd" in
       echo "cannot open '$name': dataset does not exist" >&2
       exit 1
     fi
-    if [[ "$types" == *bookmark* ]]; then
+    # Same rule as OpenZFS zfs_do_list (#539): without -r/-d the children of
+    # the operand (snapshots, bookmarks) are only listed when -t is exactly
+    # 'snapshot' or exactly 'bookmark'. With mixed types you get the dataset.
+    if [[ "$types" == snapshot || "$types" == bookmark ]]; then depth=1; fi
+    if [[ "$types" == *filesystem* ]]; then
       echo "$name"
+    fi
+    if [[ "$types" == *bookmark* && "$depth" -ge 1 ]]; then
       grep "^$name#" "$bmfile" 2>/dev/null | cut -d' ' -f1
     fi
-    if [[ "$types" == *snapshot* ]]; then
+    if [[ "$types" == *snapshot* && "$depth" -ge 1 ]]; then
       cat "$FAKE_STATE/snaps" 2>/dev/null
     fi ;;
 esac

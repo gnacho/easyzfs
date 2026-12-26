@@ -543,9 +543,15 @@ func (r *Runner) destroyDest(ctx context.Context, j *Job) error {
 // línea del propio dataset garantiza salida y se puede distinguir "este origen
 // no tiene bookmarks" (exit 0, solo su línea) de "zfs ha fallado" (error),
 // que es justo lo que no se puede confundir antes de un envío incremental.
+// El '-d 1' es imprescindible (#539): zfs_do_list solo baja por su cuenta a
+// los hijos del operando cuando -t es EXACTAMENTE 'snapshot' o 'bookmark';
+// con tipos mezclados y sin -r/-d devuelve solo el dataset, así que no se
+// veía ningún bookmark y el heredado 'ezrepl-last' nunca servía de puente.
+// Las líneas de hijos filesystem/volume que trae -d 1 no llevan '#' y se
+// descartan abajo.
 func (r *Runner) sourceBookmarks(ctx context.Context, src string) (map[string]bool, error) {
 	out, err := executil.Run(ctx, 30*time.Second, "zfs", "list", "-H", "-o", "name",
-		"-t", "filesystem,volume,bookmark", src)
+		"-d", "1", "-t", "filesystem,volume,bookmark", src)
 	if err != nil {
 		return nil, err
 	}
