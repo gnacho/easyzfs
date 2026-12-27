@@ -1,0 +1,127 @@
+# Does the public demo still let anyone in?
+#
+# It stopped doing that for three days in December 2026 and nobody noticed
+# (#543). Migration v27 turned demo_enabled off, correctly, on every existing
+# installation, and the public demo is an existing installation like any other.
+# The login form kept rendering and the server kept answering 200, so nothing
+# that looked at availability saw a thing.
+#
+# Hence the check asks the one question that matters, "is there a way in", and
+# runs somewhere that does not depend on a laptop being awake.
+name: demo
+
+on:
+  schedule:
+    # 07:17 UTC. Off the hour on purpose: GitHub delays scheduled runs when
+    # everybody asks for the same minute.
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: demo-check
+  cancel-in-progress: false
+
+jobs:
+  entry:
+    name: The demo offers a way in
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the demo whether it still offers a way in
+        id: probe
+        run: |
+          url=https://demo.easyzfs.cloudless.club
+
+          # Two failures worth telling apart: the demo being down, and the demo
+          # being up with no way in. The second is the one that hid for days.
+          # "|| true" rather than "|| echo 000": curl prints 000 by itself when
+          # it cannot connect, and Actions runs steps under "bash -eo pipefail",
+          # so a non-zero curl would abort the step before it can say why.
+          code=$(curl -sS -o /tmp/root.html -w '%{http_code}' -m 30 "$url/" || true)
+          body=$(curl -sS -m 30 "$url/api/public/demo" || true)
+          code=${code:-000}
+
+          echo "HTTP $code"
+          echo "api/public/demo: ${body:-<no answer>}"
+          {
+            echo "http=$code"
+            echo "body=$body"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$code" != "200" ]; then
+            echo "reason=the demo did not answer: HTTP $code" >> "$GITHUB_OUTPUT"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$body" ]; then
+            echo "reason=the page is up but /api/public/demo answered nothing, so the login page cannot know whether to offer a way in" >> "$GITHUB_OUTPUT"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # jq rather than a grep for the field name: the string "demo_enabled"
+          # is there either way, and what is being asked is its value.
+          enabled=$(printf '%s' "$body" | jq -r '.demo_enabled // false')
+          if [ "$enabled" != "true" ]; then
+            echo "reason=the demo answers but demo_enabled is '$enabled', so the login page offers no way in" >> "$GITHUB_OUTPUT"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Say so on an issue, once, when it is broken
+        if: steps.probe.outputs.ok != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REASON: ${{ steps.probe.outputs.reason }}
+          BODY: ${{ steps.probe.outputs.body }}
+          HTTP: ${{ steps.probe.outputs.http }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='The public demo is not letting anyone in'
+
+          cat > /tmp/note.md <<EOF
+          $REASON
+
+          - \`GET /\` answered **HTTP $HTTP**
+          - \`GET /api/public/demo\` answered \`${BODY:-<no answer>}\`
+          - [run log]($RUN_URL)
+          EOF
+
+          # One issue, not one a day. If it is already open, add a comment.
+          existing=$(gh issue list --state open --search "\"$title\" in:title" \
+            --json number,title \
+            --jq "[.[] | select(.title == \"$title\")] | .[0].number // empty")
+
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file /tmp/note.md
+            echo "commented on #$existing"
+            exit 0
+          fi
+
+          cat >> /tmp/note.md <<'EOF'
+
+          Opened by the scheduled demo check, which asks whether the demo offers
+          a way in rather than whether the server answers. In the outage it
+          exists for, every availability probe was green while the login page
+          had no button on it (#543).
+
+          Turning it back on is a settings write on the demo host,
+          `demo_enabled` to true with the service stopped, since the service is
+          the only writer. Close this once `GET /api/public/demo` reports
+          `"demo_enabled":true`.
+          EOF
+
+          gh issue create --title "$title" --body-file /tmp/note.md --label bug
+          echo "issue opened"
+
+      - name: Fail the run, so it shows without anyone reading issues
+        if: steps.probe.outputs.ok != 'true'
+        run: |
+          echo "::error::${{ steps.probe.outputs.reason }}"
+          exit 1
