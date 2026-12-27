@@ -78,6 +78,10 @@ jobs:
         if: steps.probe.outputs.ok != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          # Without this, gh asks git which repository it is in, and there is no
+          # checkout here on purpose: the check needs no source. Measured, run
+          # 52154509401: "failed to run git: fatal: not a git repository".
+          GH_REPO: ${{ github.repository }}
           REASON: ${{ steps.probe.outputs.reason }}
           BODY: ${{ steps.probe.outputs.body }}
           HTTP: ${{ steps.probe.outputs.http }}
