@@ -452,6 +452,27 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.10.3
+
+Un solo arreglo, publicado aparte porque rompe la replicación a cualquiera que
+venga de la 2.9.x.
+
+**Arreglos**
+
+- El primer incremental de cada trabajo de replicación fallaba tras actualizar
+  desde 2.9.x: el bookmark heredado `#ezrepl-last` no se detectaba nunca.
+  OpenZFS no lista los bookmarks del propio dataset si al listado no se le pasa
+  `-d 1`, así que `sourceBookmarks()` volvía vacío y el trabajo no tenía desde
+  dónde continuar. Según el trabajo, caía a envío completo o se paraba (#539).
+  Lo reportó y diagnosticó @javilopezalarcon, que además propuso el arreglo.
+  Quien lo sorteó con `zfs bookmark <ds>#ezrepl-last <ds>#ezrepl-last-jN` puede
+  dejar ese bookmark donde está: ya no estorba.
+
+Lo demás desde la 2.10.2 es fontanería de compilación y no llega al producto:
+Dependabot mantiene el repositorio al día, los dos workflows leen la versión de
+Go de `go.mod` en vez de fijarla por duplicado, y las familias de dependencias
+acopladas llegan como una sola actualización en lugar de paquete a paquete.
+
 ### v2.10.2
 
 Arreglos de las issues que estaban aparcadas, con un repaso de todos antes de publicar. Reconocer una alerta ya sirve de algo, los errores salen en el idioma de la interfaz y un admin puede desbloquear a quien ha perdido el segundo factor.

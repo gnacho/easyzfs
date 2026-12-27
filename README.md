@@ -441,6 +441,27 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.10.3
+
+One fix, cut on its own because it breaks replication for anyone arriving from
+2.9.x.
+
+**Fixes**
+
+- The first incremental of every replication job failed after upgrading from
+  2.9.x: the legacy `#ezrepl-last` bookmark was never detected. OpenZFS does not
+  list a dataset's own bookmarks unless the listing is given `-d 1`, so
+  `sourceBookmarks()` came back empty and the job had nothing to continue from.
+  It fell back to a full send or stopped, depending on the job (#539). Reported
+  and diagnosed by @javilopezalarcon, who also suggested the fix. Anyone who
+  worked around it with `zfs bookmark <ds>#ezrepl-last <ds>#ezrepl-last-jN` can
+  leave that bookmark where it is: it does no harm now.
+
+Everything else since 2.10.2 is build plumbing that does not reach the product:
+Dependabot keeps the repository current, both workflows read the Go version from
+`go.mod` instead of pinning it twice, and coupled dependency families now arrive
+as one upgrade rather than one package at a time.
+
 ### v2.10.2
 
 Fixes from the issue backlog, plus a review of all of them before release. Acknowledging an alert now lasts, errors follow the interface language, and an admin can unlock a user who lost their second factor.
