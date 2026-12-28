@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource/archivo": "^5.3.1",
+    "@fontsource/archivo": "^6.0.0",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
