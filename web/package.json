@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@fontsource/archivo": "^6.0.0",
-    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
