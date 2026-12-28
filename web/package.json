@@ -23,7 +23,7 @@
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.3",
     "typescript": "~7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.6"
   },
   "allowScripts": {
     "esbuild": true
