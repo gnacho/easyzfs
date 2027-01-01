@@ -342,17 +342,22 @@ cmd_cron_to_timer() { # cron-to-timer <fichero> <línea> <nombre>
   [ ! -e "$SYSTEMD_DIR/easyzfs-${name}.service" ] || die "ya existe easyzfs-${name}.service"
 
   local line; line="$(sed -n "${n}p" "$f" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  # read y no `cut -d' '`: en un crontab los campos van separados por
+  # cualquier mezcla de espacios y tabuladores. Con cut, un tabulador o dos
+  # espacios seguidos desplazaban usuario y comando sin dar error.
   local sched user cmd
   if [[ "$line" == @* ]]; then
     sched="$(echo "$line" | awk '{print $1}')"
     sched="$(special_to_oncalendar "$sched")"
-    cmd="$(echo "$line" | cut -d' ' -f2-)"
+    # los ficheros permitidos (/etc/crontab, /etc/cron.d/*) siempre llevan
+    # campo de usuario entre schedule y comando
+    read -r _ user cmd <<< "$line"
   else
     local fields; fields="$(echo "$line" | awk '{print $1" "$2" "$3" "$4" "$5}')"
     # Puede devolver DOS expresiones (día del mes + día de semana, #292). La
     # sustitución hereda el set -e, así que un die de dentro aborta aquí.
     sched="$(cron_to_oncalendar "$fields")"
-    cmd="$(echo "$line" | cut -d' ' -f6-)"
+    read -r _ _ _ _ _ user cmd <<< "$line"
   fi
   # Una línea OnCalendar= por expresión: el timer dispara con cualquiera.
   local oncalendar=""
@@ -361,10 +366,6 @@ cmd_cron_to_timer() { # cron-to-timer <fichero> <línea> <nombre>
     [ -n "$expr" ] || continue
     oncalendar="${oncalendar}OnCalendar=${expr}"$'\n'
   done <<< "$sched"
-  # los ficheros permitidos (/etc/crontab, /etc/cron.d/*) siempre llevan
-  # campo de usuario entre schedule y comando
-  user="$(echo "$cmd" | awk '{print $1}')"
-  cmd="$(echo "$cmd" | cut -d' ' -f2-)"
   [ "$user" = "root" ] && user=""
   [ -n "$cmd" ] || die "comando vacío en la línea $n"
 
