@@ -115,6 +115,9 @@ func (s *Server) getUpdateStream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
+			if !s.auth.StillValid(r) {
+				return
+			}
 			// Comentario SSE: mantiene viva la conexión sin evento.
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()
