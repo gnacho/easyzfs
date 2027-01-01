@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"sync"
 	"time"
 )
 
@@ -250,13 +251,17 @@ func (s *Sender) RunQueue(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			s.drainQueue(ctx)
+			// En segundo plano: un envío que espera un reintento no
+			// retrasa los ticks siguientes.
+			go s.drainQueue(ctx)
 		}
 	}
 }
 
 // drainQueue — un paso del ticker: para cada usuario con alertas encoladas
-// cuya ventana YA terminó, envía y borra sus elementos.
+// cuya ventana YA terminó, envía y borra sus elementos. Cada usuario va por su
+// cuenta, y el que siga vaciándose de un tick anterior se salta: sus elementos
+// se borran al final y se enviarían dos veces.
 func (s *Sender) drainQueue(ctx context.Context) {
 	if s.cfg.Demo || !s.cfg.PushEnabled() {
 		return
@@ -282,12 +287,36 @@ func (s *Sender) drainQueue(ctx context.Context) {
 	rows.Close()
 
 	now := time.Now()
+	var vaciados sync.WaitGroup
+	defer vaciados.Wait()
 	for _, u := range users {
 		if s.inQuietHours(ctx, u, now) {
 			continue // sigue en horario silencioso: se entrega más tarde
 		}
-		s.drainUser(ctx, u)
+		if !s.reservarVaciado(u) {
+			continue
+		}
+		vaciados.Go(func() {
+			defer s.liberarVaciado(u)
+			s.drainUser(ctx, u)
+		})
 	}
+}
+
+func (s *Sender) reservarVaciado(userID string) bool {
+	s.vaciandoMu.Lock()
+	defer s.vaciandoMu.Unlock()
+	if s.vaciando[userID] {
+		return false
+	}
+	s.vaciando[userID] = true
+	return true
+}
+
+func (s *Sender) liberarVaciado(userID string) {
+	s.vaciandoMu.Lock()
+	defer s.vaciandoMu.Unlock()
+	delete(s.vaciando, userID)
 }
 
 // drainUser — envía y borra los elementos encolados de un usuario.
