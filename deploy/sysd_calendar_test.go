@@ -214,7 +214,8 @@ func TestCronToTimerPasoEnCamposQueEmpiezanEnUno(t *testing.T) {
 	if len(exprs) != 1 {
 		t.Fatalf("%d expresiones: %v", len(exprs), exprs)
 	}
-	dias := diasDe(t, exprs[0], "8")
+	// 17 disparos pasan siempre por un día 1, se ejecute el día que se ejecute
+	dias := diasDe(t, exprs[0], "17")
 	for d := range dias {
 		if d%2 == 0 {
 			t.Errorf("dispara el día %d, que es par: %v", d, exprs)
