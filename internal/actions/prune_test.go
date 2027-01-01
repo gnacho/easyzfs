@@ -28,6 +28,12 @@ const pruneJob = 7
 // cada `zfs destroy`. Devuelve lo destruido, en orden.
 func pruneHarness(t *testing.T, table, dataset string) ([]string, int, error) {
 	t.Helper()
+	return pruneHarnessDesde(t, table, dataset, time.Unix(1500000000, 0))
+}
+
+// pruneHarnessDesde — lo mismo, con la fecha de alta del job.
+func pruneHarnessDesde(t *testing.T, table, dataset string, jobCreated time.Time) ([]string, int, error) {
+	t.Helper()
 	dir := t.TempDir()
 	logf := filepath.Join(dir, "destroy.log")
 	tablef := filepath.Join(dir, "table.tsv")
@@ -57,7 +63,7 @@ func pruneHarness(t *testing.T, table, dataset string) ([]string, int, error) {
 	if err := db.Migrate(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
-	n, err := NewService(d).SnapshotPrune(context.Background(), "test", dataset, pruneJob, pruneCutoff)
+	n, err := NewService(d).SnapshotPrune(context.Background(), "test", dataset, pruneJob, jobCreated, pruneCutoff)
 
 	b, _ := os.ReadFile(logf)
 	var got []string
@@ -189,5 +195,23 @@ func TestSnapshotPruneSoloLoDelJob(t *testing.T) {
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") || n != 3 {
 		t.Errorf("destruidos = %v (n=%d)\nesperados   = %v", got, n, want)
+	}
+}
+
+// Un snapshot con el id del job pero anterior a su alta lo dejó otro job que
+// tuvo antes ese id: el nuevo no le aplica su retención.
+func TestSnapshotPruneRespetaLoAnteriorAlJob(t *testing.T) {
+	table := strings.Join([]string{
+		row("tank/datos@easyzfs-auto-20200913-1226-j7", epochOld),     // no: anterior al job
+		row("tank/datos@easyzfs-auto-20210101-0000-j7", "1610000000"), // sí: suyo
+		row("tank/datos@easyzfs-auto-20200913-1226", epochOld),        // sí: nombre antiguo, sin dueño
+	}, "\n") + "\n"
+	got, _, err := pruneHarnessDesde(t, table, "tank/datos", time.Unix(1605000000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "tank/datos@easyzfs-auto-20210101-0000-j7 tank/datos@easyzfs-auto-20200913-1226"
+	if strings.Join(got, " ") != want {
+		t.Errorf("destruidos = %v\nesperados   = %s", got, want)
 	}
 }

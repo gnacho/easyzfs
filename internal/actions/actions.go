@@ -901,7 +901,12 @@ func (s *Service) SnapshotRollback(ctx context.Context, actor, full string) erro
 // jobID (#395): solo se borra lo que creó ese job y lo anterior a #395, que no
 // dice de quién es. Antes cualquier job podaba los snapshots de todos los del
 // mismo árbol, y mandaba la retención más corta.
-func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, jobID int64, cutoff time.Time) (int, error) {
+//
+// jobCreated: un snapshot con el id del job pero anterior a él lo dejó otro
+// job que tuvo antes ese id (los ids se reutilizaban, y siguen pudiendo
+// coincidir al reinstalar con una base nueva o al importar una copia antigua).
+// No es suyo: no se toca.
+func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, jobID int64, jobCreated, cutoff time.Time) (int, error) {
 	out, err := executil.Run(ctx, 15*time.Second, "zfs", "list", "-Hp", "-r",
 		"-t", "snapshot", "-o", "name,creation", dataset)
 	if err != nil {
@@ -922,7 +927,8 @@ func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, jobI
 		if !ok || !inTree {
 			continue
 		}
-		if owner, auto := model.AutoSnapOwner(snap); !auto || (owner != 0 && owner != jobID) {
+		owner, auto := model.AutoSnapOwner(snap)
+		if !auto || (owner != 0 && owner != jobID) {
 			continue
 		}
 		// Fail-closed: esto es la antesala de un `zfs destroy`, así que una
@@ -935,7 +941,11 @@ func (s *Service) SnapshotPrune(ctx context.Context, actor, dataset string, jobI
 			log.Printf("prune %s: fecha de creación ilegible (%q), no se toca", f[0], f[1])
 			continue
 		}
-		if time.Unix(epoch, 0).After(cutoff) {
+		created := time.Unix(epoch, 0)
+		if created.After(cutoff) {
+			continue
+		}
+		if owner != 0 && (jobCreated.IsZero() || created.Before(jobCreated)) {
 			continue
 		}
 		if _, err := executil.Run(ctx, 30*time.Second, "zfs", "destroy", f[0]); err != nil {

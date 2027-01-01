@@ -144,9 +144,8 @@ func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request) {
 }
 
 // forgetJobFailed — despeja el aviso job_failed de un job borrado (#472).
-// Las tablas jobs y replication_jobs no usan AUTOINCREMENT: SQLite reutiliza
-// el id del último job borrado, y sin despejar, el primer fallo del job nuevo
-// refrescaría en silencio la alerta del viejo en vez de avisar.
+// Sin despejar, el aviso de un job que ya no existe se quedaría activo para
+// siempre: nadie más puede resolverlo.
 func (s *Server) forgetJobFailed(r *http.Request, source string) {
 	if s.alerter != nil {
 		s.alerter.ClearKind(r.Context(), source, scheduler.JobFailedKind)
