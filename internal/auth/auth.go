@@ -57,6 +57,11 @@ func (m *Manager) SetAPIKeys(s *apikeys.Store) { m.keys = s }
 // SetProxMenux activa el modo integrado con la clave HMAC del Monitor.
 func (m *Manager) SetProxMenux(secret []byte) { m.proxmenux = secret }
 
+// Integrated dice si se está en modo integrado, donde la identidad la firma el
+// Monitor y EasyZFS no tiene fila en users para ese usuario. Lo consultan las
+// funciones que necesitan una cuenta local de verdad (#562).
+func (m *Manager) Integrated() bool { return m.proxmenux != nil }
+
 // CreateSession crea una sesión para el usuario y devuelve la cookie lista.
 func (m *Manager) CreateSession(ctx context.Context, user string) (*http.Cookie, error) {
 	raw := make([]byte, 32)

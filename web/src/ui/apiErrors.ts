@@ -224,6 +224,7 @@ const CODE_EN: Record<string, string> = {
   not_local: "The property is not local",
   not_supported: "Not supported on this host",
   push_not_configured: "Push notifications are not configured",
+  push_integrated_mode: "Browser notifications are not available in integrated mode",
   systemd_unavailable: "systemd is not available",
 };
 

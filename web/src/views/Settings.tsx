@@ -664,6 +664,9 @@ function PushPanel() {
         {state === 'not-configured' && (
           <p className="muted" style={{ marginTop: 10 }}>{t('s_push_notcfg')}</p>
         )}
+        {state === 'integrated' && (
+          <p className="muted" style={{ marginTop: 10 }}>{t('s_push_integrated')}</p>
+        )}
     </div>
   );
 }
