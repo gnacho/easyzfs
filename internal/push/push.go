@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -65,6 +66,9 @@ type Sender struct {
 	hub    Hub
 	client *http.Client                               // inyectable en tests
 	sleep  func(ctx context.Context, d time.Duration) // espera entre reintentos (inyectable en tests)
+
+	vaciando   map[string]bool // usuarios cuya cola se está vaciando (drainQueue)
+	vaciandoMu sync.Mutex
 }
 
 // New crea el sender. Si !cfg.PushEnabled() queda inerte (Notify no hace nada).
@@ -81,7 +85,8 @@ func New(cfg *config.Config, db *sql.DB, h Hub) *Sender {
 				return http.ErrUseLastResponse
 			},
 		},
-		sleep: esperaReal,
+		sleep:    esperaReal,
+		vaciando: map[string]bool{},
 	}
 }
 
@@ -144,7 +149,8 @@ func (s *Sender) Unsubscribe(ctx context.Context, userID, endpoint string) error
 //   - No duplicar: push SOLO a usuarios SIN conexión SSE activa, EXCEPTO
 //     level=crit que se envía siempre.
 //
-// Nunca bloquea ni propaga errores al llamador.
+// Cada suscripción se envía por su cuenta: la que tarda o pide esperar no
+// retrasa a las demás. Vuelve cuando han acabado todas y nunca propaga errores.
 func (s *Sender) Notify(ctx context.Context, a Alert) {
 	if s.cfg.Demo {
 		// Modo demo: sin push real, jamás. La alerta ya llega in-app por SSE.
@@ -163,6 +169,8 @@ func (s *Sender) Notify(ctx context.Context, a Alert) {
 	// puede tener N dispositivos suscritos).
 	type decision struct{ omitir, encolado bool }
 	decisiones := map[string]decision{}
+	var envios sync.WaitGroup
+	defer envios.Wait()
 	for _, sub := range subs {
 		d, ok := decisiones[sub.userID]
 		if !ok {
@@ -185,7 +193,7 @@ func (s *Sender) Notify(ctx context.Context, a Alert) {
 		if a.Level != "crit" && s.hub != nil && s.hub.UserActive(sub.userID) {
 			continue // la app está abierta y ya lo ve por SSE: no duplicar
 		}
-		s.sendTo(ctx, sub, a)
+		envios.Go(func() { s.sendTo(ctx, sub, a) })
 	}
 }
 
@@ -212,11 +220,16 @@ func (s *Sender) list(ctx context.Context) ([]subscription, error) {
 // errores transitorios (429/5xx y fallos de red).
 const maxIntentos = 3
 
+// maxRetryAfter — tope de la espera que puede pedir el servicio. El endpoint
+// lo pone el navegador de cada usuario, así que la cabecera no es de fiar.
+const maxRetryAfter = 10 * time.Minute
+
 // sendTo compone el payload en el idioma del dispositivo y lo envía cifrado.
 // Ciclo de vida (skill web-push-alerts):
 //   - 404/410 → DELETE inmediato, sin reintento: la suscripción no resucita.
 //   - 429/5xx y errores de red → reintento con backoff exponencial + jitter
-//     (máx. maxIntentos); Retry-After del servicio se respeta como espera mínima.
+//     (máx. maxIntentos); Retry-After del servicio se respeta como espera
+//     mínima, hasta maxRetryAfter.
 //   - 400/401/403/413 → bug nuestro (VAPID/payload): log sin endpoint, sin retry.
 func (s *Sender) sendTo(ctx context.Context, sub subscription, a Alert) {
 	payload, err := json.Marshal(composePayload(sub.lang, sub.origin, a))
@@ -269,7 +282,7 @@ func (s *Sender) sendTo(ctx context.Context, sub subscription, a Alert) {
 		case status == http.StatusTooManyRequests || status >= 500:
 			if intento < maxIntentos {
 				// Retry-After manda como espera mínima sobre el backoff.
-				espera := max(jitter(backoff), retryAfter)
+				espera := max(jitter(backoff), min(retryAfter, maxRetryAfter))
 				s.sleep(ctx, espera)
 				backoff *= 2
 				continue
