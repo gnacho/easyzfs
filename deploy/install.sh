@@ -60,6 +60,7 @@ OPT_URL="${EASYZFS_RELEASE_URL:-$DEFAULT_RELEASE_URL}"
 OPT_SOURCE=""
 OPT_PORT="8080"
 PORT_FROM_FLAG=0
+LISTEN_HOST=""   # host de LISTEN_ADDR del env existente (vacío = todas las interfaces)
 OPT_ROOT_MODE=0
 OPT_DEMO=0
 OPT_UNINSTALL=0
@@ -1004,9 +1005,11 @@ random_password() {
 integrated_mode() { [ -n "${PROXMENUX_BASE_PATH:-}" ]; }
 
 # listen_addr — dirección de escucha efectiva: PROXMENUX_LISTEN en modo
-# integrado (p.ej. 127.0.0.1:8880) o :puerto en una instalación independiente.
+# integrado (p.ej. 127.0.0.1:8880) o [host]:puerto en una instalación
+# independiente. LISTEN_HOST sale del env existente: reinstalar no puede abrir
+# a toda la red un panel que escuchaba solo en 127.0.0.1.
 listen_addr() {
-  if integrated_mode; then printf '%s' "${PROXMENUX_LISTEN:-127.0.0.1:8080}"; else printf ':%s' "${OPT_PORT}"; fi
+  if integrated_mode; then printf '%s' "${PROXMENUX_LISTEN:-127.0.0.1:8080}"; else printf '%s:%s' "${LISTEN_HOST:-}" "${OPT_PORT}"; fi
 }
 
 # check_url — URL de la comprobación HTTP final. En modo integrado la app
@@ -1015,9 +1018,15 @@ check_url() {
   if integrated_mode; then
     printf 'http://%s%sapi/version' "${PROXMENUX_LISTEN:-127.0.0.1:8080}" "${PROXMENUX_BASE_PATH}"
   else
-    printf 'http://127.0.0.1:%s/api/version' "${OPT_PORT}"
+    local host="${LISTEN_HOST:-}"
+    case "$host" in ''|0.0.0.0|'[::]') host="127.0.0.1" ;; esac
+    printf 'http://%s:%s/api/version' "$host" "${OPT_PORT}"
   fi
 }
+
+# env_value CLAVE — valor de la primera línea CLAVE= de $existing_env (local de
+# configure_env).
+env_value() { sed -n "s/^$1=//p" <<< "$existing_env" | head -1; }
 
 # configure_env — /etc/easyzfs/env (0600) con las vars exactas que acepta el
 # binario (internal/config): LISTEN_ADDR, DB_PATH, SESSION_SECRET, ADMIN_PASSWORD.
@@ -1027,15 +1036,29 @@ configure_env() {
 
   # Reutilizar secretos y puerto existentes (idempotencia en reinstalaciones)
   local existing_secret="" existing_admin="" existing_port=""
-  local existing_vapid_pub="" existing_vapid_priv="" existing_vapid_sub=""
-  if [ "$DRY_RUN" != "1" ] && [ -r "$ENV_FILE" ]; then
-    existing_secret="$(sed -n 's/^SESSION_SECRET=//p' "$ENV_FILE" | head -1)"
-    existing_admin="$(sed -n 's/^ADMIN_PASSWORD=//p' "$ENV_FILE" | head -1)"
-    existing_port="$(sed -n 's/^LISTEN_ADDR=://p' "$ENV_FILE" | head -1)"
-    existing_vapid_pub="$(sed -n 's/^VAPID_PUBLIC_KEY=//p' "$ENV_FILE" | head -1)"
-    existing_vapid_priv="$(sed -n 's/^VAPID_PRIVATE_KEY=//p' "$ENV_FILE" | head -1)"
-    existing_vapid_sub="$(sed -n 's/^VAPID_SUBJECT=//p' "$ENV_FILE" | head -1)"
-    existing_webhook="$(sed -n 's/^WEBHOOK_SECRET=//p' "$ENV_FILE" | head -1)"
+  local existing_vapid_pub="" existing_vapid_priv="" existing_vapid_sub="" existing_webhook=""
+  local existing_env="" has_env=0
+  # El env es 0600 de root y el instalador puede correr con sudo: se mira y se
+  # lee con los mismos privilegios con los que luego se escribe. Si existe y no
+  # se puede leer se aborta: seguir generaría secretos nuevos encima.
+  if [ "$DRY_RUN" != "1" ]; then
+    has_env="$("${SUDO[@]}" sh -c 'if [ -e "$1" ]; then echo 1; else echo 0; fi' sh "$ENV_FILE")" \
+      || die "No se puede comprobar si existe ${ENV_FILE}; no se ha cambiado nada en él."
+  fi
+  if [ "$has_env" = "1" ]; then
+    existing_env="$("${SUDO[@]}" cat "$ENV_FILE")" \
+      || die "No se puede leer ${ENV_FILE}; no se ha cambiado. Revisa sus permisos y reejecuta."
+    existing_secret="$(env_value SESSION_SECRET)"
+    existing_admin="$(env_value ADMIN_PASSWORD)"
+    local existing_listen; existing_listen="$(env_value LISTEN_ADDR | tr -d \''" ')"
+    if [[ "$existing_listen" == *:* ]]; then
+      existing_port="${existing_listen##*:}"
+      LISTEN_HOST="${existing_listen%:*}"
+    fi
+    existing_vapid_pub="$(env_value VAPID_PUBLIC_KEY)"
+    existing_vapid_priv="$(env_value VAPID_PRIVATE_KEY)"
+    existing_vapid_sub="$(env_value VAPID_SUBJECT)"
+    existing_webhook="$(env_value WEBHOOK_SECRET)"
   fi
   # Prioridad del puerto: --port > puerto del env existente > defecto (8080)
   if [ "$PORT_FROM_FLAG" = "0" ] && [ -n "$existing_port" ]; then
@@ -1106,7 +1129,7 @@ configure_env() {
   fi
 
   # Modo demo: --demo, o pregunta en instalaciones nuevas interactivas.
-  if [ "$OPT_DEMO" = "0" ] && [ ! -r "$ENV_FILE" ] && [ "$OPT_YES" = "0" ] && [ "$DRY_RUN" != "1" ]; then
+  if [ "$OPT_DEMO" = "0" ] && [ "$has_env" = "0" ] && [ "$OPT_YES" = "0" ] && [ "$DRY_RUN" != "1" ]; then
     if confirm "¿Arrancar en MODO DEMO? (pools/discos de muestra para explorar; tus discos no se tocan)" 0; then
       OPT_DEMO=1
     fi
@@ -1138,7 +1161,7 @@ configure_env() {
 
   # WEBHOOK_SECRET: firma HMAC para webhooks salientes. Generar UNA vez;
   # idempotente: en upgrades se conserva.
-  local wbhook="$(sed -n '/^WEBHOOK_SECRET=/p' "$ENV_FILE" | sed 's/^WEBHOOK_SECRET=//' | head -1)"
+  local wbhook="$existing_webhook"
   if [ -z "$wbhook" ]; then
     if [ "$DRY_RUN" = "1" ]; then
       wbhook="dry-run-webhook-secret"
@@ -1176,13 +1199,13 @@ EASYZFS_PLUGIN_SECRET=${PROXMENUX_PLUGIN_SECRET}"
   # su valor nuevo y los comentarios del fichero anterior no se copian.
   local managed_re='^(LISTEN_ADDR|DB_PATH|SESSION_SECRET|ADMIN_PASSWORD|WEBHOOK_SECRET|VAPID_PUBLIC_KEY|VAPID_PRIVATE_KEY|VAPID_SUBJECT|DEMO|EASYZFS_BASE_PATH|EASYZFS_PLUGIN_SECRET)='
   local kept=0 line=""
-  if [ "$DRY_RUN" != "1" ] && [ -r "$ENV_FILE" ]; then
+  if [ "$has_env" = "1" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in ''|'#'*) continue ;; esac
       if printf '%s' "$line" | grep -Eq "$managed_re"; then continue; fi
       env_content+=$'\n'"${line}"
       kept=$((kept + 1))
-    done < "$ENV_FILE"
+    done <<< "$existing_env"
   fi
 
   if [ "$DRY_RUN" = "1" ]; then
@@ -1197,6 +1220,9 @@ EASYZFS_PLUGIN_SECRET=${PROXMENUX_PLUGIN_SECRET}"
     printf '%s\n' "$env_content" | write_root_file "$ENV_FILE" 0600
   fi
   ok "Configuración escrita en ${ENV_FILE} (modo 600)."
+  if ! integrated_mode && [ -n "${LISTEN_HOST:-}" ]; then
+    info "Se conserva la dirección de escucha $(listen_addr) (LISTEN_ADDR en ${ENV_FILE})."
+  fi
   if [ "$kept" -gt 0 ]; then
     info "Se conservan ${kept} variables opcionales que ya estaban en ${ENV_FILE}."
   fi
@@ -1479,6 +1505,7 @@ EOF
     # el instalador después de una instalación correcta (issue #170).
     ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
     ip="${ip:-127.0.0.1}"
+    case "${LISTEN_HOST:-}" in ''|0.0.0.0|'[::]') ;; *) ip="$LISTEN_HOST" ;; esac
     cat <<EOF
   URL:      http://${ip}:${OPT_PORT}
   Usuario:  admin

@@ -88,7 +88,20 @@ type host struct {
 	// previo de ese fichero (vacío = instalación nueva).
 	envWrite    bool
 	envExisting string
+	port        string // --port
+	// sudo simula a un usuario sin root: el fichero de entorno solo es
+	// accesible dentro de los comandos lanzados con sudo. "denied" = ni así.
+	sudo string
 }
+
+// fakeSudo abre el fichero de entorno solo mientras corre el comando.
+const fakeSudo = `#!/usr/bin/env bash
+f="$FAKE_ENV_FILE"
+if [ -e "$f" ] && [ "$FAKE_SUDO" != denied ]; then chmod 600 "$f"; fi
+"$@"; rc=$?
+if [ -e "$f" ]; then chmod 000 "$f"; fi
+exit $rc
+`
 
 // fakeOpenSSL evita depender del openssl del equipo en los tests.
 const fakeOpenSSL = `#!/usr/bin/env bash
@@ -142,8 +155,8 @@ func runInstaller(t *testing.T, mode string, h host) string {
 		"step", "info", "ok", "warn", "run", "write_root_file",
 		"was_installed", "weekly_update_state", "want_weekly_update",
 		"confirm", "_prompt_out", "_read_line", "write_unit", "summary",
-		"die", "configure_env", "random_password", "prompt_password",
-		"integrated_mode", "listen_addr", "check_url")
+		"die", "err", "configure_env", "random_password", "prompt_password",
+		"integrated_mode", "listen_addr", "check_url", "env_value")
 	// Las funciones reales se instalan con otro nombre para envolverlas sin
 	// recursión: un envoltorio que llamase a `confirm` se llamaría a sí mismo.
 	// Se cuentan los prompts mostrados (no las llamadas a `confirm`): con --yes
@@ -207,8 +220,10 @@ USE_WHIPTAIL=0
 APP="easyzfs"
 GENERATED_ADMIN=""
 OPT_DEMO=0
-OPT_PORT="8080"
+OPT_PORT="${FAKE_PORT:-8080}"
 PORT_FROM_FLAG=0
+if [ -n "${FAKE_PORT:-}" ]; then PORT_FROM_FLAG=1; fi
+if [ -n "${FAKE_SUDO:-}" ]; then SUDO=(sudo); chmod 000 "$ENV_FILE"; fi
 INSTALLED_RELEASE=""
 C_RESET=""; C_BOLD=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_BLUE=""; C_CYAN=""; C_GRAY=""
 ` + funcs + `
@@ -235,8 +250,9 @@ case "$2" in
     ;;
   configure_env)
     configure_env
+    echo "CHECK $(check_url)"
     echo "=== ENV FILE ==="
-    cat "$ENV_FILE"
+    "${SUDO[@]}" cat "$ENV_FILE"
     ;;
 esac
 `
@@ -258,7 +274,7 @@ esac
 	}
 	dryRun := "1"
 	if h.envWrite {
-		for name, body := range map[string]string{"openssl": fakeOpenSSL, "install": fakeInstall} {
+		for name, body := range map[string]string{"openssl": fakeOpenSSL, "install": fakeInstall, "sudo": fakeSudo} {
 			if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -274,13 +290,16 @@ esac
 		"OPT_YES="+yes,
 		"FAKE_IS_ENABLED="+h.enabled,
 		"DRY_RUN="+dryRun,
+		"FAKE_PORT="+h.port,
+		"FAKE_SUDO="+h.sudo,
+		"FAKE_ENV_FILE="+filepath.Join(work, "env"),
 		"PATH="+path,
 	)
 	cmd.Stdin = strings.NewReader(h.reply)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil && h.sudo != "denied" {
 		t.Fatalf("bash %s: %v\n%s", mode, err, out.String())
 	}
 	return out.String()
@@ -438,6 +457,53 @@ func TestConfigureEnvKeepsOptionalVars(t *testing.T) {
 	for _, key := range []string{"LISTEN_ADDR=", "SESSION_SECRET=", "COOKIE_SECURE=", "RETENTION_DAYS=", "EASYZFS_MCP_ENABLED="} {
 		if n := strings.Count(env, key); n != 1 {
 			t.Errorf("%s aparece %d veces, quiero 1:\n%s", key, n, env)
+		}
+	}
+}
+
+// Reinstalar con sudo desde un usuario normal conserva el fichero de entorno:
+// es de root y 0600, y antes se daba por inexistente y se regeneraba.
+func TestConfigureEnvConSudoConservaLoQueHay(t *testing.T) {
+	existing := "LISTEN_ADDR=:9999\nSESSION_SECRET=old-secret\nADMIN_PASSWORD=old-password\n" +
+		"WEBHOOK_SECRET=old-webhook\nVAPID_PRIVATE_KEY=old-vapid\nVAPID_PUBLIC_KEY=old-pub\nCOOKIE_SECURE=1\n"
+	env := envFileSection(t, runInstaller(t, "configure_env", host{envWrite: true, sudo: "ok", envExisting: existing}))
+	for _, want := range strings.Split(strings.TrimSpace(existing), "\n") {
+		if !hasLine(env, want) {
+			t.Errorf("falta la línea %q:\n%s", want, env)
+		}
+	}
+}
+
+// Si existe y no se puede leer, el instalador para en vez de sobrescribirlo.
+func TestConfigureEnvIlegibleNoSeSobrescribe(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root lee cualquier fichero")
+	}
+	out := runInstaller(t, "configure_env", host{envWrite: true, sudo: "denied", envExisting: "SESSION_SECRET=old-secret\n"})
+	if !strings.Contains(out, "No se puede leer") || strings.Contains(out, "=== ENV FILE ===") {
+		t.Errorf("debería abortar sin escribir:\n%s", out)
+	}
+}
+
+// Reinstalar no cambia la interfaz en la que escucha el servicio; --port solo
+// cambia el puerto.
+func TestConfigureEnvConservaLaDireccionDeEscucha(t *testing.T) {
+	for _, c := range []struct{ antes, port, want, check string }{
+		{"127.0.0.1:9000", "", "127.0.0.1:9000", "127.0.0.1:9000"},
+		{"127.0.0.1:9000", "9100", "127.0.0.1:9100", "127.0.0.1:9100"},
+		{`"127.0.0.1:9000"`, "", "127.0.0.1:9000", "127.0.0.1:9000"},
+		{"[::1]:9000", "", "[::1]:9000", "[::1]:9000"},
+		{"192.0.2.5:9000", "", "192.0.2.5:9000", "192.0.2.5:9000"},
+		{"0.0.0.0:9000", "", "0.0.0.0:9000", "127.0.0.1:9000"},
+		{":9000", "9100", ":9100", "127.0.0.1:9100"},
+	} {
+		out := runInstaller(t, "configure_env", host{envWrite: true, port: c.port,
+			envExisting: "LISTEN_ADDR=" + c.antes + "\nSESSION_SECRET=s\nADMIN_PASSWORD=p\n"})
+		if env := envFileSection(t, out); !hasLine(env, "LISTEN_ADDR="+c.want) {
+			t.Errorf("%s --port %q: esperaba LISTEN_ADDR=%s:\n%s", c.antes, c.port, c.want, env)
+		}
+		if !strings.Contains(out, "CHECK http://"+c.check+"/api/version") {
+			t.Errorf("%s: la comprobación final debe ir a %s:\n%s", c.antes, c.check, out)
 		}
 	}
 }
