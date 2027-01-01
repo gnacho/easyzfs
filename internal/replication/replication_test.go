@@ -119,12 +119,24 @@ case "$cmd" in
     fi
     echo "$1" >> "$FAKE_STATE/snaps" ;;
   bookmark)
+    if [[ -f "$FAKE_STATE/fail_bookmark" ]]; then
+      echo "cannot create bookmark '$2': out of space" >&2
+      exit 1
+    fi
     if grep -q "^$2 " "$bmfile" 2>/dev/null; then
       echo "cannot create bookmark '$2': bookmark exists" >&2
       exit 1
     fi
     echo "$2 $1" >> "$bmfile" ;;
+  get)
+    # receive_resume_token: $FAKE_STATE/partial_full guarda el snapshot a medias
+    if [[ -f "$FAKE_STATE/partial_full" ]]; then echo "1-ab12-c8-00ff"; else echo "-"; fi ;;
   send)
+    if [[ "$1" == "-nvt" ]]; then
+      printf 'resume token contents:\nnvlist version: 0\n\tobject = 0x1\n\ttoname = %s\n' "$(cat "$FAKE_STATE/partial_full")"
+      echo "cannot resume send: snapshot no longer exists" >&2
+      exit 1
+    fi
     base=""; snap=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
@@ -144,6 +156,7 @@ case "$cmd" in
         exit 1
       fi
       from=$(grep "^$base " "$bmfile" 2>/dev/null | tail -1 | cut -d' ' -f2)
+      if grep -qx "$base" "$FAKE_STATE/snaps" 2>/dev/null; then from="$base"; fi
       if [[ -z "$from" ]]; then
         echo "warning: cannot send '$snap': incremental source ($base) does not exist" >&2
         exit 1
@@ -157,14 +170,14 @@ case "$cmd" in
       echo "FULL $snap"
     fi ;;
   recv)
-    if [[ "$1" == "-A" ]]; then rm -f "$FAKE_STATE/partial"; exit 0; fi
+    if [[ "$1" == "-A" ]]; then rm -f "$FAKE_STATE/partial" "$FAKE_STATE/partial_full"; exit 0; fi
     if [[ "$1" == "-s" ]]; then shift; fi
     dest="$1"; f=$(deststate "$dest")
     read -r kind a b
     cur=$(cat "$f" 2>/dev/null)
     case "$kind" in
       FULL)
-        if [[ -n "$cur" ]]; then
+        if [[ -n "$cur" || -f "$FAKE_STATE/partial_full" ]]; then
           echo "cannot receive new filesystem stream: destination '$dest' exists" >&2
           exit 1
         fi
@@ -193,13 +206,14 @@ case "$cmd" in
     sed -i "\|^$1 |d" "$bmfile" 2>/dev/null
     rm -f "$(deststate "$1")" ;;
   list)
-    types="filesystem,volume"; name=""; depth=0
+    types="filesystem,volume"; name=""; depth=0; cols="name"
     while [[ $# -gt 0 ]]; do
       case "$1" in
         -t) types="$2"; shift 2 ;;
         -d) depth="$2"; shift 2 ;;
         -r) depth=99; shift ;;
-        -o) shift 2 ;;
+        -o) cols="$2"; shift 2 ;;
+        -s) shift 2 ;;
         -H|-p) shift ;;
         *) name="$1"; shift ;;
       esac
@@ -212,6 +226,16 @@ case "$cmd" in
     # the operand (snapshots, bookmarks) are only listed when -t is exactly
     # 'snapshot' or exactly 'bookmark'. With mixed types you get the dataset.
     if [[ "$types" == snapshot || "$types" == bookmark ]]; then depth=1; fi
+    # Con guid: un snapshot recibido o un bookmark comparten el guid del
+    # snapshot original; aquí hace de guid su nombre.
+    if [[ "$cols" == "name,guid" ]]; then
+      if [[ -f "$FAKE_STATE/fail_list_guid" ]]; then echo "Connection refused" >&2; exit 1; fi
+      last=$(cat "$(deststate "$name")" 2>/dev/null)
+      if [[ -n "$last" ]]; then printf '%s\t%s\n' "$name@${last#*@}" "$last"; fi
+      grep "^$name#" "$bmfile" 2>/dev/null | tr ' ' '\t'
+      grep "^$name@" "$FAKE_STATE/snaps" 2>/dev/null | sed 's/.*/&\t&/'
+      exit 0
+    fi
     if [[ "$types" == *filesystem* ]]; then
       echo "$name"
     fi
