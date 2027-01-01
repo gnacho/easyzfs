@@ -33,7 +33,7 @@ func mkByIDDir(t *testing.T, links map[string]string) string {
 
 func TestByIDMap(t *testing.T) {
 	dir := mkByIDDir(t, map[string]string{
-		"ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA01":      "../../sdb",
+		"ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA01":       "../../sdb",
 		"ata-WDC_WD40EFRX-68N_WD-WCC7K1AAAA01-part1": "../../sdb1",
 		"wwn-0x5000cca000aaaa01":                     "../../sdb",
 		"wwn-0x5000cca000aaaa01-part1":               "../../sdb1",

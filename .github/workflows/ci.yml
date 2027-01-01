@@ -18,6 +18,14 @@ jobs:
       # Los tests de backend no tocan la SPA, un placeholder basta para compilar.
       - name: Prepara dist/ para go:embed
         run: mkdir -p dist && echo "<!doctype html><html><body></body></html>" > dist/index.html
+      - name: gofmt
+        run: |
+          sin_formato=$(gofmt -l .)
+          if [ -n "$sin_formato" ]; then
+            echo "Ficheros sin pasar por gofmt:"
+            echo "$sin_formato"
+            exit 1
+          fi
       - run: go vet ./...
       - run: go test -race ./...
 

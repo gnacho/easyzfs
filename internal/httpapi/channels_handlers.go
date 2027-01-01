@@ -21,11 +21,11 @@ import (
 // channelInfo — estado saneado de un canal para la UI.
 type channelInfo struct {
 	Configured bool   `json:"configured"`
-	Server     string `json:"server,omitempty"`  // ntfy: servidor sin topic
-	URL        string `json:"url,omitempty"`     // gotify / webhook
+	Server     string `json:"server,omitempty"`            // ntfy: servidor sin topic
+	URL        string `json:"url,omitempty"`               // gotify / webhook
 	ChatID     string `json:"chat_id,omitempty"`           // telegram
 	ThreadID   string `json:"message_thread_id,omitempty"` // telegram (#210)
-	Host       string `json:"host,omitempty"`    // syslog / email
+	Host       string `json:"host,omitempty"`              // syslog / email
 	Port       int    `json:"port,omitempty"`
 	Proto      string `json:"proto,omitempty"`
 	Facility   int    `json:"facility,omitempty"`

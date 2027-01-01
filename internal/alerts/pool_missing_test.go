@@ -136,7 +136,7 @@ func TestMissingPools_Contrato(t *testing.T) {
 	stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
 	recent := time.Now().UTC().Format(time.RFC3339)
 	seeds := []struct {
-		name    string
+		name     string
 		lastSeen string
 	}{
 		{"tank", stale},

@@ -26,11 +26,11 @@ var ErrNotLocal = errors.New("la propiedad no es local (no se puede heredar)")
 type propKind int
 
 const (
-	propBool propKind = iota // "on" | "off"
-	propEnum                 // pertenencia exacta a una lista
-	propSize                 // "none" (si sizeNone) o número con sufijo K/M/G/T…
-	propSizePow2             // potencia de 2 entre min/max (recordsize, volblocksize)
-	propPath                 // ruta absoluta o none|legacy
+	propBool     propKind = iota // "on" | "off"
+	propEnum                     // pertenencia exacta a una lista
+	propSize                     // "none" (si sizeNone) o número con sufijo K/M/G/T…
+	propSizePow2                 // potencia de 2 entre min/max (recordsize, volblocksize)
+	propPath                     // ruta absoluta o none|legacy
 )
 
 // propSpec — definición de una propiedad editable.
@@ -47,30 +47,30 @@ type propSpec struct {
 // propValidators — whitelist de propiedades editables. Cada propiedad nueva
 // que se quiera exponer DEBE añadirse aquí con su tipo y validación.
 var propValidators = map[string]propSpec{
-	"compression":     {kind: propEnum, enum: []string{"lz4", "zstd", "zlib", "gzip", "gzip-1", "gzip-2", "gzip-3", "gzip-4", "gzip-5", "gzip-6", "gzip-7", "gzip-8", "gzip-9", "lzjb", "off"}},
-	"recordsize":      {kind: propSizePow2, minBytes: 4 << 10, maxBytes: 16 << 20},
-	"atime":           {kind: propBool},
-	"relatime":        {kind: propBool},
-	"sync":            {kind: propEnum, enum: []string{"standard", "always", "disabled"}},
-	"checksum":        {kind: propEnum, enum: []string{"on", "off", "fletcher2", "fletcher4", "sha256"}},
-	"copies":          {kind: propEnum, enum: []string{"1", "2", "3"}},
-	"xattr":           {kind: propEnum, enum: []string{"on", "off", "sa"}},
-	"acltype":         {kind: propEnum, enum: []string{"off", "posix", "nfsv4"}},
-	"aclinherit":      {kind: propEnum, enum: []string{"discard", "noallow", "restricted", "passthrough", "passthrough-x"}},
-	"primarycache":    {kind: propEnum, enum: []string{"all", "none", "metadata"}},
-	"secondarycache":  {kind: propEnum, enum: []string{"all", "none", "metadata"}},
-	"logbias":         {kind: propEnum, enum: []string{"latency", "throughput"}},
-	"canmount":        {kind: propEnum, enum: []string{"on", "off", "noauto"}},
-	"mountpoint":      {kind: propPath, fsOnly: true},
-	"exec":            {kind: propBool},
-	"setuid":          {kind: propBool},
-	"devices":         {kind: propBool},
-	"readonly":        {kind: propBool},
-	"snapdir":         {kind: propEnum, enum: []string{"hidden", "visible"}},
-	"quota":           {kind: propSize, sizeNone: true, fsOnly: true},
-	"reservation":     {kind: propSize, sizeNone: true, fsOnly: true},
-	"volsize":         {kind: propSize, volOnly: true},
-	"volblocksize":    {kind: propSizePow2, minBytes: 512, maxBytes: 128 << 10, volOnly: true},
+	"compression":    {kind: propEnum, enum: []string{"lz4", "zstd", "zlib", "gzip", "gzip-1", "gzip-2", "gzip-3", "gzip-4", "gzip-5", "gzip-6", "gzip-7", "gzip-8", "gzip-9", "lzjb", "off"}},
+	"recordsize":     {kind: propSizePow2, minBytes: 4 << 10, maxBytes: 16 << 20},
+	"atime":          {kind: propBool},
+	"relatime":       {kind: propBool},
+	"sync":           {kind: propEnum, enum: []string{"standard", "always", "disabled"}},
+	"checksum":       {kind: propEnum, enum: []string{"on", "off", "fletcher2", "fletcher4", "sha256"}},
+	"copies":         {kind: propEnum, enum: []string{"1", "2", "3"}},
+	"xattr":          {kind: propEnum, enum: []string{"on", "off", "sa"}},
+	"acltype":        {kind: propEnum, enum: []string{"off", "posix", "nfsv4"}},
+	"aclinherit":     {kind: propEnum, enum: []string{"discard", "noallow", "restricted", "passthrough", "passthrough-x"}},
+	"primarycache":   {kind: propEnum, enum: []string{"all", "none", "metadata"}},
+	"secondarycache": {kind: propEnum, enum: []string{"all", "none", "metadata"}},
+	"logbias":        {kind: propEnum, enum: []string{"latency", "throughput"}},
+	"canmount":       {kind: propEnum, enum: []string{"on", "off", "noauto"}},
+	"mountpoint":     {kind: propPath, fsOnly: true},
+	"exec":           {kind: propBool},
+	"setuid":         {kind: propBool},
+	"devices":        {kind: propBool},
+	"readonly":       {kind: propBool},
+	"snapdir":        {kind: propEnum, enum: []string{"hidden", "visible"}},
+	"quota":          {kind: propSize, sizeNone: true, fsOnly: true},
+	"reservation":    {kind: propSize, sizeNone: true, fsOnly: true},
+	"volsize":        {kind: propSize, volOnly: true},
+	"volblocksize":   {kind: propSizePow2, minBytes: 512, maxBytes: 128 << 10, volOnly: true},
 }
 
 // reSize — número con sufijo opcional K/M/G/T/P/E (o sin él = bytes),
