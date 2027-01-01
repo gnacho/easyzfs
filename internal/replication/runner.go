@@ -292,9 +292,7 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	}
 	res := r.waitOp(ctx, op.ID)
 	if res.Status == longops.StatusDone {
-		if err := r.postSuccess(ctx, j, snap); err != nil {
-			return err
-		}
+		r.postSuccess(ctx, j, snap)
 		ok = true
 		return nil
 	}
@@ -302,7 +300,26 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 		return errors.New("cancelada por el usuario")
 	}
 	if !incremental {
-		return fmt.Errorf("envío completo falló: %s", opError(res))
+		// El destino ya existe: o es un envío nuestro que se cortó, o una copia
+		// nuestra que no llegó a registrarse, o no es nuestro y no se toca.
+		if c := causaDeFallo(res, j.DestDataset); c != fallaDestinoExiste && c != fallaParcial {
+			return fmt.Errorf("envío completo falló: %s", opError(res))
+		}
+		base, err = r.resumeFirst(ctx, j)
+		if err != nil {
+			return err
+		}
+		op, err = r.ops.StartDirect("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, base))
+		if err != nil {
+			return fmt.Errorf("lanzar replicación: %w", err)
+		}
+		res = r.waitOp(ctx, op.ID)
+		if res.Status != longops.StatusDone {
+			return fmt.Errorf("el reintento del primer envío también falló: %s", opError(res))
+		}
+		r.postSuccess(ctx, j, snap)
+		ok = true
+		return nil
 	}
 	// Un corte anterior dejó en el destino una recepción a medias (recv -s) y
 	// el incremental nuevo choca con ella. No es divergencia: se descarta lo
@@ -319,14 +336,38 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 		}
 		res = r.waitOp(ctx, op.ID)
 		if res.Status == longops.StatusDone {
-			if err := r.postSuccess(ctx, j, snap); err != nil {
-				return err
-			}
+			r.postSuccess(ctx, j, snap)
 			ok = true
 			return nil
 		}
 		if res.Status == longops.StatusCanceled {
 			return errors.New("cancelada por el usuario")
+		}
+	}
+	// El bookmark puede faltar o haberse quedado atrás (corte entre el envío y
+	// el registro) sin que haya divergencia: si el último snapshot del destino
+	// sigue en el origen, esa es la base. Y si no se puede mirar el destino, no
+	// hay certeza para destruirlo.
+	if causaDeFallo(res, j.DestDataset) == fallaDivergencia {
+		_, common, err := r.commonBase(ctx, j)
+		if err != nil {
+			return fmt.Errorf("incremental falló y no se pudo comprobar qué hay en el destino, así que no se ha tocado: %w. Detalle: %s", err, opError(res))
+		}
+		if common != "" {
+			log.Printf("replication: job %d: se reintenta desde %s%s, lo último que tiene el destino", j.ID, j.Source, common)
+			op, err = r.ops.StartDirect("replication", Target(j), "bash", "-c", r.pipeline(j, fullSnap, common))
+			if err != nil {
+				return fmt.Errorf("lanzar replicación: %w", err)
+			}
+			res = r.waitOp(ctx, op.ID)
+			if res.Status == longops.StatusDone {
+				r.postSuccess(ctx, j, snap)
+				ok = true
+				return nil
+			}
+			if res.Status == longops.StatusCanceled {
+				return errors.New("cancelada por el usuario")
+			}
 		}
 	}
 	sendErr := opError(res)
@@ -365,16 +406,16 @@ func (r *Runner) run(ctx context.Context, j *Job) error {
 	if res2.Status != longops.StatusDone {
 		return fmt.Errorf("force_full: el envío completo también falló: %s", opError(res2))
 	}
-	if err := r.postSuccess(ctx, j, snap); err != nil {
-		return err
-	}
+	r.postSuccess(ctx, j, snap)
 	ok = true
 	return nil
 }
 
 // postSuccess — tras un send|recv correcto: mover el bookmark ezrepl-last al
 // snapshot nuevo y podar snapshots ezrepl-* viejos (conservar los 2 últimos).
-func (r *Runner) postSuccess(ctx context.Context, j *Job, snap string) error {
+// Aquí la copia ya está en el destino: si el bookmark falla no es un fallo del
+// envío. Se conserva el snapshot, que sirve igual de base (ver commonBase).
+func (r *Runner) postSuccess(ctx context.Context, j *Job, snap string) {
 	fullSnap := j.Source + "@" + snap
 	bm := j.Source + "#" + bookmarkFor(j.ID)
 	// El bookmark anterior DE ESTE JOB apunta a un snapshot distinto: se borra
@@ -383,13 +424,106 @@ func (r *Runner) postSuccess(ctx context.Context, j *Job, snap string) error {
 	// de otro job del mismo origen que aún no haya corrido tras actualizar.
 	_, _ = executil.Run(ctx, 30*time.Second, "zfs", "destroy", bm)
 	if _, err := executil.Run(ctx, 30*time.Second, "zfs", "bookmark", fullSnap, bm); err != nil {
-		return fmt.Errorf("bookmark %s: %w", bm, err)
+		log.Printf("replication: job %d: bookmark %s: %v; el próximo incremental partirá de %s", j.ID, bm, err, fullSnap)
 	}
 	j.LastBookmark = snap
 	r.prune(ctx, j)
 	r.pruneDest(ctx, j)
-	return nil
 }
+
+// resumeFirst — un envío completo ha chocado con un destino que ya existe.
+// Devuelve la base con la que reintentar (vacía = completo otra vez). Solo
+// descarta una recepción a medias si su token dice que salió de este job.
+func (r *Runner) resumeFirst(ctx context.Context, j *Job) (string, error) {
+	out, err := r.destZFS(ctx, j, 30*time.Second, "get", "-H", "-o", "value", "receive_resume_token", j.DestDataset)
+	if err != nil {
+		return "", fmt.Errorf("el destino %s ya existe y no se pudo comprobar su estado; no se ha tocado: %w", j.DestDataset, err)
+	}
+	if token := strings.TrimSpace(string(out)); token != "" && token != "-" {
+		if !r.ownToken(ctx, j, token) {
+			return "", fmt.Errorf("el destino %s tiene una recepción a medias que no consta como de este job; no se ha tocado. "+
+				"Si no la necesitas, descártala en el destino con: zfs receive -A %s", j.DestDataset, j.DestDataset)
+		}
+		log.Printf("replication: job %d: el primer envío se quedó a medias; se descarta (zfs receive -A) y se repite", j.ID)
+		if err := r.abortPartial(ctx, j); err != nil {
+			return "", fmt.Errorf("el destino tiene una recepción a medias y no se pudo descartar (zfs receive -A %s): %w", j.DestDataset, err)
+		}
+		return "", nil
+	}
+	last, common, err := r.commonBase(ctx, j)
+	if err != nil {
+		return "", fmt.Errorf("el destino %s ya existe y no se pudo comprobar qué contiene; no se ha tocado: %w", j.DestDataset, err)
+	}
+	if _, own := destSnapTime(last, j.DestDataset, j.ID); common == "" || !own {
+		return "", fmt.Errorf("el destino %s ya existe y no es una copia de este job; no se ha tocado. "+
+			"Elige otro destino, o renómbralo o bórralo a mano si no lo necesitas", j.DestDataset)
+	}
+	return common, nil
+}
+
+var (
+	reResumeToken = regexp.MustCompile(`^[0-9a-f]+(-[0-9a-f]+)+$`)
+	reToname      = regexp.MustCompile(`(?m)^\s*toname = (\S+)\s*$`)
+)
+
+// ownToken — ¿la recepción a medias es de un envío de este job? 'zfs send -nvt'
+// imprime el contenido del token y después falla si el snapshot ya no existe,
+// que es lo normal aquí: cuenta la salida, no el código.
+func (r *Runner) ownToken(ctx context.Context, j *Job, token string) bool {
+	if !reResumeToken.MatchString(token) {
+		return false
+	}
+	out, _ := executil.RunTolerant(ctx, 30*time.Second, "zfs", "send", "-nvt", token)
+	m := reToname.FindSubmatch(out)
+	if m == nil {
+		return false
+	}
+	_, own := destSnapTime(string(m[1]), j.Source, j.ID)
+	return own
+}
+
+// commonBase — último snapshot del destino y, si el origen todavía lo tiene
+// (mismo guid), con qué nombre: "@snapshot" o "#bookmark". Es la única base
+// que zfs-receive(8) acepta. common vacío = el origen ya no lo tiene.
+func (r *Runner) commonBase(ctx context.Context, j *Job) (last, common string, err error) {
+	out, err := r.destZFS(ctx, j, 60*time.Second, "list", "-H", "-t", "snapshot", "-o", "name,guid", "-s", "createtxg", j.DestDataset)
+	if err != nil {
+		return "", "", err
+	}
+	lastGUID := ""
+	for _, l := range strings.Split(string(out), "\n") {
+		if name, guid, ok := strings.Cut(strings.TrimSpace(l), "\t"); ok && strings.HasPrefix(name, j.DestDataset+"@") {
+			last, lastGUID = name, guid
+		}
+	}
+	if lastGUID == "" {
+		return "", "", nil
+	}
+	// '-d 1' y el dataset en -t: ver sourceBookmarks.
+	out, err = executil.Run(ctx, 60*time.Second, "zfs", "list", "-H", "-o", "name,guid",
+		"-d", "1", "-t", "filesystem,volume,snapshot,bookmark", j.Source)
+	if err != nil {
+		return "", "", err
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		name, guid, ok := strings.Cut(strings.TrimSpace(l), "\t")
+		rest := strings.TrimPrefix(name, j.Source)
+		if !ok || guid != lastGUID || rest == name || rest == "" {
+			continue
+		}
+		// El nombre va a la línea de bash del envío.
+		if (rest[0] == '@' || rest[0] == '#') && reBaseName.MatchString(rest[1:]) {
+			common = rest
+			if rest[0] == '@' {
+				break
+			}
+		}
+	}
+	return last, common, nil
+}
+
+// reBaseName — nombres que pueden ir sin comillas en el pipeline.
+var reBaseName = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
 
 // pruneDest aplica la retención del job a sus snapshots ezrepl-*-j<id> en el
 // DESTINO (#474). Sin esto se acumulaban para siempre: un job horario dejaba
@@ -456,7 +590,10 @@ func (r *Runner) destZFS(ctx context.Context, j *Job, timeout time.Duration, arg
 	return executil.Run(ctx, timeout, "zfs", args...)
 }
 
-// prune conserva solo los 2 snapshots ezrepl-* más recientes del origen.
+// prune conserva solo los 2 snapshots ezrepl-* más recientes de este job en el
+// origen. Los de otros jobs vivos no se tocan: pueden ser la base de su próximo
+// incremental. Los que no llevan id o son de un job borrado no tienen quien los
+// recoja y cuentan como propios.
 // Fallo no fatal: se registra y se sigue (la próxima ejecución lo reintenta).
 func (r *Runner) prune(ctx context.Context, j *Job) {
 	out, err := executil.Run(ctx, 30*time.Second, "zfs", "list", "-H", "-t", "snapshot", "-o", "name", j.Source)
@@ -464,11 +601,19 @@ func (r *Runner) prune(ctx context.Context, j *Job) {
 		log.Printf("replication: prune list %s: %v", j.Source, err)
 		return
 	}
+	vivos, err := r.liveJobs(ctx)
+	if err != nil {
+		log.Printf("replication: prune %s: %v", j.Source, err)
+		return
+	}
 	prefix := j.Source + "@" + SnapPrefix
 	var snaps []string
 	for _, l := range strings.Split(string(out), "\n") {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(l, prefix) {
+			if _, id, ok := strings.Cut(l[len(prefix):], "-j"); ok && id != strconv.FormatInt(j.ID, 10) && vivos[id] {
+				continue
+			}
 			snaps = append(snaps, l)
 		}
 	}
@@ -478,6 +623,22 @@ func (r *Runner) prune(ctx context.Context, j *Job) {
 			log.Printf("replication: prune destroy %s: %v", s, err)
 		}
 	}
+}
+
+// liveJobs — ids de los jobs que existen ahora.
+func (r *Runner) liveJobs(ctx context.Context) (map[string]bool, error) {
+	ids := map[string]bool{}
+	if r.store == nil {
+		return ids, nil
+	}
+	jobs, err := r.store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range jobs {
+		ids[strconv.FormatInt(j.ID, 10)] = true
+	}
+	return ids, nil
 }
 
 // abortPartial — 'zfs recv -A' del destino (local o vía SSH): descarta una
@@ -496,10 +657,11 @@ func (r *Runner) abortPartial(ctx context.Context, j *Job) error {
 type causaFallo int
 
 const (
-	fallaOtra        causaFallo = iota // red, espacio, timeout...: no se toca el destino
-	fallaDivergencia                   // la base no existe o el destino cambió: force_full
-	fallaParcial                       // recepción a medias en el destino: recv -A y reintento
-	fallaSinDestino                    // el destino no existe: force_full = envío completo sin destroy (#408)
+	fallaOtra          causaFallo = iota // red, espacio, timeout...: no se toca el destino
+	fallaDivergencia                     // la base no existe o el destino cambió: force_full
+	fallaParcial                         // recepción a medias en el destino: recv -A y reintento
+	fallaSinDestino                      // el destino no existe: force_full = envío completo sin destroy (#408)
+	fallaDestinoExiste                   // envío completo sobre un destino que ya existe
 )
 
 // reFuenteIncr — "incremental source (%s) does not exist" e "incremental
@@ -516,6 +678,8 @@ func causaDeFallo(op longops.Op, dest string) causaFallo {
 	switch {
 	case strings.Contains(txt, "destination '"+dest+"' does not exist"):
 		return fallaSinDestino
+	case strings.Contains(txt, "destination '"+dest+"' exists"):
+		return fallaDestinoExiste
 	case strings.Contains(txt, "partially-complete state"):
 		return fallaParcial
 	case strings.Contains(txt, "does not match incremental source"),
@@ -589,7 +753,7 @@ func (r *Runner) incrementalBase(ctx context.Context, j *Job) (string, error) {
 }
 
 // pipeline — 'set -o pipefail; zfs send -v … | [ssh …] zfs recv -s <dest>'.
-// base vacío = envío completo. Todos los interpolados pasaron por las
+// base vacío = envío completo; sin '@' ni '#' delante es un bookmark. Todos los interpolados pasaron por las
 // whitelists de Validate(), y el nombre del bookmark lo genera el programa.
 func (r *Runner) pipeline(j *Job, fullSnap, base string) string {
 	// El privilegio va en cada comando, NO en el bash que los une: el shell se
@@ -602,7 +766,10 @@ func (r *Runner) pipeline(j *Job, fullSnap, base string) string {
 		send += " -w"
 	}
 	if base != "" {
-		send += " -i " + j.Source + "#" + base
+		if base[0] != '@' && base[0] != '#' {
+			base = "#" + base
+		}
+		send += " -i " + j.Source + base
 	}
 	send += " " + fullSnap
 	recv := zfs + " recv -s " + j.DestDataset
