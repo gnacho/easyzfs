@@ -73,6 +73,7 @@ export type PushState =
   | 'needs-ios-install'  // iOS sin la PWA instalada en pantalla de inicio
   | 'demo'               // sesión demo: sin push real (regla demo de la skill)
   | 'not-configured'     // servidor sin claves VAPID (503 push_not_configured)
+  | 'integrated'         // modo integrado: los usuarios los gestiona el Monitor (503 push_integrated_mode)
   | 'idle'               // soportado y configurado, sin suscribir
   | 'subscribing'        // gesto en curso (prompt nativo + subscribe)
   | 'subscribed'         // alertas activadas en este dispositivo
@@ -107,9 +108,12 @@ export function usePush(): {
         return;
       }
       try {
-        await getProvider().getPushVapidKey(); // 503 = sin claves VAPID
+        await getProvider().getPushVapidKey(); // 503 = sin claves VAPID o modo integrado
       } catch (e) {
-        if (!cancelado) setState(e instanceof ApiError && e.status === 503 ? 'not-configured' : 'error');
+        if (!cancelado) {
+          if (e instanceof ApiError && e.code === 'push_integrated_mode') setState('integrated');
+          else setState(e instanceof ApiError && e.status === 503 ? 'not-configured' : 'error');
+        }
         return;
       }
       let sub: PushSubscription | null = null;
