@@ -28,6 +28,7 @@ exit 0
 //   - bin/zfs y bin/zpool ejecutables (marcadores)
 //   - nonexec/zfs sin bit de ejecución (prueba de salto en la búsqueda)
 //   - nsenter falso que escribe en un log
+//
 // Devuelve las rutas de los tres.
 func hostnsFixture(t *testing.T) (binDir, nonExecDir, nsenter, log string) {
 	t.Helper()

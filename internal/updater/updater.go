@@ -30,16 +30,16 @@ import (
 	"syscall"
 	"time"
 
-	selfupdate "github.com/creativeprojects/go-selfupdate"
 	"github.com/Masterminds/semver/v3"
+	selfupdate "github.com/creativeprojects/go-selfupdate"
 
 	"easyzfs/deploy"
 )
 
 const (
-	repoSlug     = "gnacho/easyzfs"
+	repoSlug      = "gnacho/easyzfs"
 	checksumsFile = "checksums.txt" // fichero único con los hashes de TODOS los assets
-	notesMax     = 600
+	notesMax      = 600
 )
 
 // Rutas de las units systemd que aplican el update tras tocar el flag
@@ -57,14 +57,14 @@ var (
 
 // Status — respuesta de GET /api/update/status.
 type Status struct {
-	Current           string `json:"current"`
-	Latest            string `json:"latest"`
-	Available         bool   `json:"available"`
-	InProgress        bool   `json:"inProgress,omitempty"`
+	Current           string    `json:"current"`
+	Latest            string    `json:"latest"`
+	Available         bool      `json:"available"`
+	InProgress        bool      `json:"inProgress,omitempty"`
 	Progress          *Progress `json:"progress,omitempty"`
-	ReleaseNotes      string `json:"releaseNotes,omitempty"`
-	ReleaseURL        string `json:"releaseUrl,omitempty"`
-	RestartConfigured bool   `json:"restartConfigured"`
+	ReleaseNotes      string    `json:"releaseNotes,omitempty"`
+	ReleaseURL        string    `json:"releaseUrl,omitempty"`
+	RestartConfigured bool      `json:"restartConfigured"`
 	// DevBuild indica que el binario en ejecución NO es una release (prerelease
 	// semver o versión no semver, p.ej. 'dev' o un build local). Con las viejas
 	// previews '2.9.99-*' la comparación semver las deja por encima de toda
@@ -87,14 +87,14 @@ type Status struct {
 // Progress — paso actual durante un apply.
 type Progress struct {
 	Step       string `json:"step"`       // "downloading" | "installing" | "restarting"
-	Percentage int    `json:"percentage"`  // 0-100 (estimado)
+	Percentage int    `json:"percentage"` // 0-100 (estimado)
 }
 
 // Updater gestiona el chequeo y la descarga de actualizaciones.
 type Updater struct {
-	current string   // versión local (inyectada por ldflags), sin 'v'
-	dataDir string   // DATA_DIR; el binario nuevo y el flag viven en dataDir/update/
-	ghToken string   // GITHUB_TOKEN: eleva el límite de GitHub a 5000/h (autenticado)
+	current string // versión local (inyectada por ldflags), sin 'v'
+	dataDir string // DATA_DIR; el binario nuevo y el flag viven en dataDir/update/
+	ghToken string // GITHUB_TOKEN: eleva el límite de GitHub a 5000/h (autenticado)
 
 	// Rutas de las units systemd de reinicio. Inyectables para tests.
 	restartPathUnit    string
@@ -112,7 +112,7 @@ type Updater struct {
 	currentLatest    string // última versión detectada (cache del último Check)
 	currentNotes     string
 	currentURL       string
-	currentAvailable bool   // disponible calculado en el último Check
+	currentAvailable bool // disponible calculado en el último Check
 	inProgress       bool
 	progressStep     string
 	progressPct      int
