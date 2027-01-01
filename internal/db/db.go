@@ -213,6 +213,73 @@ var migrations = []string{
 	// están sin despejar: se dan por despejadas para que un ack viejo no
 	// silencie nada.
 	`UPDATE alerts SET cleared_at = COALESCE(acked_at, datetime('now')) WHERE acked_at IS NOT NULL AND cleared_at IS NULL;`,
+	// v29: los ids de job no se reutilizan nunca. Los snapshots llevan el id de
+	// su job en el nombre ("-j<id>") y cada job poda los suyos: sin
+	// AUTOINCREMENT, SQLite daba el id del último job borrado al siguiente, y
+	// este aplicaba su retención a los snapshots del anterior. SQLite no deja
+	// añadir AUTOINCREMENT a una tabla existente, así que se rehacen las dos
+	// conservando ids y datos (nada las referencia con REFERENCES). El contador
+	// parte del mayor id visto también en historial, auditoría y alertas, para
+	// no repetir el de un job borrado antes de esta versión.
+	`ALTER TABLE jobs RENAME TO jobs_v28;
+	CREATE TABLE jobs (
+	  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	  tipo        TEXT NOT NULL,
+	  target      TEXT NOT NULL,
+	  schedule    TEXT NOT NULL,
+	  retention   TEXT,
+	  enabled     INTEGER NOT NULL DEFAULT 1,
+	  last_run    TEXT,
+	  last_result TEXT,
+	  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+	INSERT INTO jobs(id, tipo, target, schedule, retention, enabled, last_run, last_result, created_at)
+	  SELECT id, tipo, target, schedule, retention, enabled, last_run, last_result, created_at FROM jobs_v28;
+	DROP TABLE jobs_v28;
+	DELETE FROM sqlite_sequence WHERE name = 'jobs';
+	INSERT INTO sqlite_sequence(name, seq) SELECT 'jobs', COALESCE(MAX(id), 0) FROM (
+	  SELECT id FROM jobs
+	  UNION ALL SELECT job_id FROM job_history WHERE tipo != 'replication'
+	  UNION ALL SELECT CAST(json_extract(CASE WHEN json_valid(detail) THEN detail END, '$.id') AS INTEGER)
+	    FROM audit_log WHERE action IN ('job.create', 'job.delete')
+	  UNION ALL SELECT CAST(target AS INTEGER) FROM audit_log WHERE action = 'job.patch'
+	  UNION ALL SELECT CAST(substr(source, 5) AS INTEGER) FROM alerts WHERE source LIKE 'job:%'
+	);
+	ALTER TABLE replication_jobs RENAME TO replication_jobs_v28;
+	CREATE TABLE replication_jobs (
+	  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	  source        TEXT NOT NULL,
+	  dest_type     TEXT NOT NULL CHECK(dest_type IN ('local','ssh')),
+	  dest_dataset  TEXT NOT NULL,
+	  host          TEXT NOT NULL DEFAULT '',
+	  user          TEXT NOT NULL DEFAULT '',
+	  port          INTEGER NOT NULL DEFAULT 22,
+	  raw           INTEGER NOT NULL DEFAULT 0,
+	  force_full    INTEGER NOT NULL DEFAULT 0,
+	  schedule      TEXT NOT NULL,
+	  enabled       INTEGER NOT NULL DEFAULT 1,
+	  last_bookmark TEXT NOT NULL DEFAULT '',
+	  last_run      TEXT,
+	  last_ok       INTEGER,
+	  last_error    TEXT NOT NULL DEFAULT '',
+	  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+	  retention     TEXT NOT NULL DEFAULT '1m'
+	);
+	INSERT INTO replication_jobs(id, source, dest_type, dest_dataset, host, user, port, raw, force_full,
+	    schedule, enabled, last_bookmark, last_run, last_ok, last_error, created_at, retention)
+	  SELECT id, source, dest_type, dest_dataset, host, user, port, raw, force_full,
+	    schedule, enabled, last_bookmark, last_run, last_ok, last_error, created_at, retention
+	  FROM replication_jobs_v28;
+	DROP TABLE replication_jobs_v28;
+	DELETE FROM sqlite_sequence WHERE name = 'replication_jobs';
+	INSERT INTO sqlite_sequence(name, seq) SELECT 'replication_jobs', COALESCE(MAX(id), 0) FROM (
+	  SELECT id FROM replication_jobs
+	  UNION ALL SELECT job_id FROM job_history WHERE tipo = 'replication'
+	  UNION ALL SELECT CAST(json_extract(CASE WHEN json_valid(detail) THEN detail END, '$.id') AS INTEGER)
+	    FROM audit_log WHERE action IN ('replication.create', 'replication.delete')
+	  UNION ALL SELECT CAST(target AS INTEGER) FROM audit_log WHERE action = 'replication.patch'
+	  UNION ALL SELECT CAST(substr(source, 6) AS INTEGER) FROM alerts WHERE source LIKE 'repl:%'
+	);`,
 }
 
 // Open abre la BD con WAL, busy_timeout y una sola conexión escritora.

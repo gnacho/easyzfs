@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"easyzfs/internal/actions"
 	"easyzfs/internal/db"
@@ -45,7 +46,7 @@ func TestJobDeSnapshotPodaSoloLoSuyo(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Scheduler{actions: actions.NewService(d)}
-	j := Job{ID: 5, Tipo: "snapshot", Target: "tank/datos", Retention: "1d"}
+	j := Job{ID: 5, Tipo: "snapshot", Target: "tank/datos", Retention: "1d", CreatedAt: time.Unix(1500000000, 0)}
 	if err := s.execute(context.Background(), j); err != nil {
 		t.Fatal(err)
 	}

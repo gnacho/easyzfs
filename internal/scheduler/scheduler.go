@@ -416,7 +416,7 @@ func (s *Scheduler) execute(ctx context.Context, j Job) error {
 			if err != nil {
 				return err
 			}
-			n, err := s.actions.SnapshotPrune(ctx, "scheduler", j.Target, j.ID, time.Now().Add(-dur))
+			n, err := s.actions.SnapshotPrune(ctx, "scheduler", j.Target, j.ID, j.CreatedAt, time.Now().Add(-dur))
 			if err != nil {
 				return fmt.Errorf("prune: %w", err)
 			}
