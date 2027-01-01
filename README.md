@@ -441,6 +441,56 @@ Go dependencies (kept to 2 on purpose):
 
 ## Changelog
 
+### v2.10.4
+
+Six fixes, all of them reported by an audit of the snapshot, replication, push
+and installer paths. Two can lose data that you asked to keep, so this one is
+worth not sitting on.
+
+**Fixes**
+
+- A new snapshot job could delete the snapshots kept by a deleted one. Automatic
+  snapshots carry the id of their job in the name and each job prunes only its
+  own, but the `jobs` table had no `AUTOINCREMENT`, so SQLite handed the id of
+  the last deleted job to the next one created, and that new job applied its own
+  retention to snapshots it had never taken (#551). Ids are not reused any more,
+  and on top of that a job refuses to prune a snapshot older than itself, which
+  also covers a fresh install or an imported backup, where the ids can still
+  coincide.
+- Replication never recovered on its own if the first full send was cut by the
+  network or a reboot: the destination kept a partial receive that only the
+  incremental path knew how to clear, so every later run failed with `contains
+  partially-complete state`, `force_full` included. The only way out was running
+  `zfs receive -A` by hand (#556). It now clears that state itself, and only
+  when the resume token says the partial receive came from this job. If it came
+  from anywhere else, the job stops and tells you the command rather than
+  touching data it does not own.
+- A failed `zfs bookmark` left replication without an incremental base, so the
+  job either stayed stuck or, with `force_full`, destroyed the destination and
+  sent everything again even though both sides still shared a snapshot (#557).
+  The copy is already at the destination when the bookmark is written, so a
+  failure there no longer fails the job: the next incremental continues from the
+  snapshot. With three or more jobs on one source, each one also pruned the
+  replication snapshots of the others, which could take away the base they
+  needed. Each job now keeps its own.
+- Reinstalling as a normal user with `sudo` reset the configuration. The
+  environment file belongs to root with mode 600, and the installer wrote it
+  with `sudo` but read it without, so it took the machine for a new install and
+  regenerated `SESSION_SECRET`, `WEBHOOK_SECRET` and the VAPID keys, losing
+  sessions and push subscriptions (#559). It also keeps the listen address now:
+  reinstalling cannot open a panel to the whole network when it was listening on
+  127.0.0.1 only.
+- An alert now goes out to every push subscription at the same time. One slow
+  endpoint, or one asking for a retry, used to hold up the rest, and the quiet
+  hours queue behaved the same way. `Retry-After` is still honoured, capped at
+  ten minutes, because the endpoint is set by each user's browser.
+- Migrating a cron line whose fields are separated by tabs or several spaces
+  created a broken timer, silently: the user and the command ended up shifted
+  (#554).
+- Event streams stayed open after logging out. The stream lasts hours and the
+  session was only checked when it opened, so it kept delivering until the
+  browser closed it. It is now revalidated on every heartbeat.
+
 ### v2.10.3
 
 One fix, cut on its own because it breaks replication for anyone arriving from
