@@ -19,12 +19,34 @@ import (
 	"easyzfs/internal/push"
 )
 
-// getPushVapidKey — clave pública VAPID para pushManager.subscribe().
-// La pública no es secreta, pero va tras sesión como el resto del API.
-func (s *Server) getPushVapidKey(w http.ResponseWriter, r *http.Request) {
+// pushUnavailable — ¿hay que rechazar esto antes de mirar nada más? Escribe la
+// respuesta y devuelve true si sí.
+//
+// En modo integrado la identidad la firma el Monitor y no se crea fila en
+// users, que es a quien referencia push_subscriptions: suscribirse moría con un
+// 500 y "FOREIGN KEY constraint failed" debajo (#562). Guardar aquí cuentas que
+// EasyZFS no gestiona es peor que no tener notificaciones de navegador en ese
+// modo, porque las alertas siguen saliendo por los demás canales.
+func pushUnavailable(w http.ResponseWriter, s *Server) bool {
+	if s.auth.Integrated() {
+		writeErr(w, http.StatusServiceUnavailable, "push_integrated_mode",
+			"las notificaciones del navegador no están disponibles en modo integrado, "+
+				"donde los usuarios los gestiona el Monitor; las alertas siguen saliendo "+
+				"por los demás canales")
+		return true
+	}
 	if !s.cfg.PushEnabled() {
 		writeErr(w, http.StatusServiceUnavailable, "push_not_configured",
 			"notificaciones push no configuradas en el servidor (faltan claves VAPID)")
+		return true
+	}
+	return false
+}
+
+// getPushVapidKey — clave pública VAPID para pushManager.subscribe().
+// La pública no es secreta, pero va tras sesión como el resto del API.
+func (s *Server) getPushVapidKey(w http.ResponseWriter, r *http.Request) {
+	if pushUnavailable(w, s) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"publicKey": s.cfg.VAPIDPublicKey})
@@ -44,9 +66,7 @@ type subscribeReq struct {
 
 // postPushSubscribe — upsert por endpoint con el usuario de la sesión.
 func (s *Server) postPushSubscribe(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.PushEnabled() {
-		writeErr(w, http.StatusServiceUnavailable, "push_not_configured",
-			"notificaciones push no configuradas en el servidor (faltan claves VAPID)")
+	if pushUnavailable(w, s) {
 		return
 	}
 	var req subscribeReq
