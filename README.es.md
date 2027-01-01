@@ -503,6 +503,13 @@ pedido conservar, así que esta conviene no dejarla esperando.
 - Los flujos de eventos seguían abiertos tras cerrar sesión. El flujo dura horas
   y la sesión solo se comprobaba al abrirlo, así que seguía entregando hasta que
   lo cerraba el navegador. Ahora se revalida en cada latido.
+- Activar las notificaciones del navegador en modo integrado de ProxMenux
+  respondía `500` con `FOREIGN KEY constraint failed` debajo: en ese modo la
+  identidad la firma el Monitor y no se crea fila en `users`, que es a quien
+  referencian las suscripciones (#562). Ahí ya no se ofrecen notificaciones del
+  navegador, y la página de ajustes explica por qué. Guardar cuentas que EasyZFS
+  no gestiona sería peor que quedarse sin ellas en ese modo, donde las alertas
+  siguen saliendo por los demás canales.
 
 ### v2.10.3
 

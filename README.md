@@ -490,6 +490,13 @@ worth not sitting on.
 - Event streams stayed open after logging out. The stream lasts hours and the
   session was only checked when it opened, so it kept delivering until the
   browser closed it. It is now revalidated on every heartbeat.
+- Enabling browser notifications in ProxMenux integrated mode answered `500`
+  with `FOREIGN KEY constraint failed` underneath: in that mode the identity
+  comes signed by the Monitor and no row is created in `users`, which is what
+  the subscriptions reference (#562). Push is not offered there any more, and
+  the settings page says why. Keeping accounts EasyZFS does not manage would be
+  worse than doing without browser notifications in that mode, where alerts
+  still go out through the other channels.
 
 ### v2.10.3
 
