@@ -452,6 +452,65 @@ Dependencias Go (mantenidas a 2 a propósito):
 
 ## Registro de cambios
 
+### v2.10.4
+
+Seis arreglos, todos salidos de una auditoría de los caminos de instantáneas,
+replicación, notificaciones e instalador. Dos pueden perder datos que habías
+pedido conservar, así que esta conviene no dejarla esperando.
+
+**Arreglos**
+
+- Una tarea de instantáneas nueva podía borrar las instantáneas que guardaba una
+  borrada. Las instantáneas automáticas llevan en el nombre el id de su tarea y
+  cada tarea solo poda las suyas, pero la tabla `jobs` no tenía `AUTOINCREMENT`,
+  así que SQLite daba el id de la última tarea borrada a la siguiente que se
+  creaba, y esa tarea nueva aplicaba su retención a instantáneas que no había
+  tomado ella (#551). Los ids ya no se reutilizan y, además, una tarea se niega
+  a podar una instantánea anterior a ella misma, lo que cubre también una
+  instalación nueva o una copia importada, donde los ids todavía pueden
+  coincidir.
+- La replicación no se recuperaba sola si el primer envío completo se cortaba
+  por la red o por un reinicio: el destino se quedaba con una recepción a medias
+  que solo el camino incremental sabía limpiar, así que todas las ejecuciones
+  siguientes fallaban con `contains partially-complete state`, también con
+  `force_full`. La única salida era ejecutar `zfs receive -A` a mano (#556).
+  Ahora lo limpia él, y solo cuando el token de continuación dice que esa
+  recepción a medias salió de esta tarea. Si salió de otro sitio, la tarea se
+  para y te dice el comando, en vez de tocar datos que no son suyos.
+- Un `zfs bookmark` fallido dejaba la replicación sin base incremental, así que
+  la tarea se quedaba atascada o, con `force_full`, destruía el destino y lo
+  enviaba todo otra vez aunque ambos lados siguieran compartiendo una
+  instantánea (#557). Cuando se escribe el marcador la copia ya está en el
+  destino, de modo que un fallo ahí ya no tumba la tarea: el siguiente
+  incremental continúa desde la instantánea. Con tres o más tareas sobre un
+  mismo origen, cada una podaba además las instantáneas de replicación de las
+  demás, y podía quitarles la base que necesitaban. Ahora cada tarea conserva
+  las suyas.
+- Reinstalar como usuario normal con `sudo` borraba la configuración. El fichero
+  de entorno es de root con permisos 600, y el instalador lo escribía con `sudo`
+  pero lo leía sin él, así que daba la máquina por nueva y regeneraba
+  `SESSION_SECRET`, `WEBHOOK_SECRET` y las claves VAPID, perdiendo las sesiones
+  y las suscripciones de notificaciones (#559). También conserva ya la dirección
+  de escucha: reinstalar no puede abrir a toda la red un panel que escuchaba
+  solo en 127.0.0.1.
+- Una alerta sale ahora a todas las suscripciones a la vez. Un destino lento, o
+  uno que pedía esperar, retenía a los demás, y la cola de las horas de silencio
+  hacía lo mismo. `Retry-After` se sigue respetando, con un tope de diez
+  minutos, porque ese destino lo pone el navegador de cada usuario.
+- Migrar una línea de cron con los campos separados por tabuladores o por varios
+  espacios creaba un temporizador roto, sin avisar: el usuario y el comando
+  quedaban desplazados (#554).
+- Los flujos de eventos seguían abiertos tras cerrar sesión. El flujo dura horas
+  y la sesión solo se comprobaba al abrirlo, así que seguía entregando hasta que
+  lo cerraba el navegador. Ahora se revalida en cada latido.
+- Activar las notificaciones del navegador en modo integrado de ProxMenux
+  respondía `500` con `FOREIGN KEY constraint failed` debajo: en ese modo la
+  identidad la firma el Monitor y no se crea fila en `users`, que es a quien
+  referencian las suscripciones (#562). Ahí ya no se ofrecen notificaciones del
+  navegador, y la página de ajustes explica por qué. Guardar cuentas que EasyZFS
+  no gestiona sería peor que quedarse sin ellas en ese modo, donde las alertas
+  siguen saliendo por los demás canales.
+
 ### v2.10.3
 
 Un solo arreglo, publicado aparte porque rompe la replicación a cualquiera que
