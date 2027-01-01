@@ -269,6 +269,25 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// StillValid dice si la credencial con la que Middleware dejó pasar r sigue
+// valiendo. Es para respuestas largas (SSE). En modo integrado la firma es de
+// un solo momento y caduca enseguida: ahí manda el Monitor, que es el proxy.
+func (m *Manager) StillValid(r *http.Request) bool {
+	if m.proxmenux != nil {
+		return true
+	}
+	if c, err := r.Cookie(CookieName); err == nil {
+		_, _, ok := m.Validate(r.Context(), c.Value)
+		return ok
+	}
+	key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || m.keys == nil {
+		return false
+	}
+	_, ok = m.keys.Validate(r.Context(), key)
+	return ok
+}
+
 // RequireAdmin envuelve un handler exigiendo rol admin.
 func (m *Manager) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

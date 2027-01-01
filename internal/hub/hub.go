@@ -28,11 +28,14 @@ type Hub struct {
 	mu     sync.Mutex
 	subs   map[chan Event]string // canal → userID ("" si anónimo/desconocido)
 	closed bool
+
+	// Heartbeat es cada cuánto se escribe ":ping" y se revalida el acceso.
+	Heartbeat time.Duration
 }
 
 // NewHub crea el broker.
 func NewHub() *Hub {
-	return &Hub{subs: make(map[chan Event]string)}
+	return &Hub{subs: make(map[chan Event]string), Heartbeat: heartbeatInterval}
 }
 
 // Publish envía el evento a todos los suscriptores sin bloquear (drop si el buffer está lleno).
@@ -109,12 +112,15 @@ func (h *Hub) Close() {
 
 // ServeHTTP implementa GET /api/events (stream text/event-stream) sin usuario.
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.ServeSSE(w, r, "")
+	h.ServeSSE(w, r, "", nil)
 }
 
 // ServeSSE — GET /api/events con el userID de la sesión autenticada (lo
 // inyecta el middleware de auth y lo pasa httpapi al montar la ruta).
-func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, userID string) {
+// El stream dura horas y el middleware solo mira la sesión al abrirlo: valid
+// (nil = sin comprobación) se consulta en cada heartbeat y, si dice que no, el
+// stream se cierra. El navegador reintenta y recibe el 401 normal.
+func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, userID string, valid func() bool) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, `{"error":"streaming","message":"SSE no soportado"}`, http.StatusInternalServerError)
@@ -132,7 +138,7 @@ func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, userID string) {
 	fmt.Fprintf(w, ":ok\n\n")
 	fl.Flush()
 
-	hb := time.NewTicker(heartbeatInterval)
+	hb := time.NewTicker(h.Heartbeat)
 	defer hb.Stop()
 
 	for {
@@ -153,6 +159,9 @@ func (h *Hub) ServeSSE(w http.ResponseWriter, r *http.Request, userID string) {
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Name, raw)
 			fl.Flush()
 		case <-hb.C:
+			if valid != nil && !valid() {
+				return
+			}
 			fmt.Fprintf(w, ":ping\n\n")
 			fl.Flush()
 		}

@@ -266,7 +266,7 @@ func (s *Server) Handler() http.Handler {
 	s.wireUpdater(a)
 	// SSE (con el usuario de la sesión para la regla no-duplicar push/SSE)
 	a.Handle("GET /api/events", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.h.ServeSSE(w, r, actor(r))
+		s.h.ServeSSE(w, r, actor(r), func() bool { return s.auth.StillValid(r) })
 	}))
 
 	root.Handle("/api/", s.auth.Middleware(s.rateGuard(s.csrfGuard(s.viewerGuard(s.demoGuard(a))))))
