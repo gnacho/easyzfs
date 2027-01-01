@@ -25,7 +25,11 @@ func TestRunJobEnCursoDa409(t *testing.T) {
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "zpool.log")
 	gate := filepath.Join(dir, "soltar")
-	zpool := "#!/bin/sh\necho IN >> " + logFile + "\nwhile [ ! -f " + gate + " ]; do sleep 0.02; done\nexit 0\n"
+	// Mismo zpool falso que scheduler/inflight_test.go (zpoolFalso): sale con
+	// gate, al desaparecer su directorio o al agotar el tope, para no
+	// sobrevivir al test.
+	zpool := "#!/bin/sh\necho IN >> " + logFile + "\nn=0\n" +
+		"while [ ! -f " + gate + " ] && [ -d " + dir + " ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n+1)); done\nexit 0\n"
 	sudo := "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -*) shift;; *) break;; esac; done\nexec \"$@\"\n"
 	for name, body := range map[string]string{"zpool": zpool, "sudo": sudo} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {

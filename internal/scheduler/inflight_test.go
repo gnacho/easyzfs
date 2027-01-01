@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,17 @@ import (
 	"easyzfs/internal/hub"
 )
 
+// zpoolFalso es un zpool de pega que apunta "IN" y se queda dentro hasta que
+// exista gate. Sale también si desaparece su directorio o al agotar el tope de
+// vueltas (un minuto largo, seis veces lo que espera cualquier test): el test
+// escribe gate y acto seguido borra el TempDir, antes de que el sondeo de 20 ms
+// lo vea, y un test matado ni siquiera llega a escribirlo. Sin esas dos salidas
+// el proceso sobrevivía al test girando para siempre.
+func zpoolFalso(dir, logFile, gate string) string {
+	return "#!/bin/sh\necho IN >> " + logFile + "\nn=0\n" +
+		"while [ ! -f " + gate + " ] && [ -d " + dir + " ] && [ $n -lt 3000 ]; do sleep 0.02; n=$((n+1)); done\nexit 0\n"
+}
+
 // arnesInFlight monta un scheduler con un zpool falso que se queda en
 // "dentro" hasta que exista el fichero de liberación. Así el solape se decide
 // por ESTADO (cuántas veces entró) y no por huecos de reloj de pared.
@@ -22,7 +34,7 @@ func arnesInFlight(t *testing.T, schedule string) (s *Scheduler, st *Store, id i
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "zpool.log")
 	gate := filepath.Join(dir, "soltar")
-	zpool := "#!/bin/sh\necho IN >> " + logFile + "\nwhile [ ! -f " + gate + " ]; do sleep 0.02; done\nexit 0\n"
+	zpool := zpoolFalso(dir, logFile, gate)
 	sudo := "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -*) shift;; *) break;; esac; done\nexec \"$@\"\n"
 	for name, body := range map[string]string{"zpool": zpool, "sudo": sudo} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
@@ -62,6 +74,40 @@ func esperar(t *testing.T, que string, cond func() bool) {
 			t.Fatalf("timeout esperando: %s", que)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// El zpool falso no sobrevive a su test: borrado su directorio sin haber
+// escrito el fichero de liberación, sale solo.
+func TestElZpoolFalsoSaleAlBorrarseSuDirectorio(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "arnes")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(dir, "zpool.log")
+	script := filepath.Join(dir, "zpool")
+	if err := os.WriteFile(script, []byte(zpoolFalso(dir, logFile, filepath.Join(dir, "soltar"))), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(script)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	hecho := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(hecho) }()
+	esperar(t, "que el zpool falso entre", func() bool {
+		raw, _ := os.ReadFile(logFile)
+		return strings.Contains(string(raw), "IN")
+	})
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-hecho:
+	case <-time.After(10 * time.Second):
+		t.Fatal("el zpool falso sigue vivo 10 s después de borrarse su directorio: sobreviviría al test")
 	}
 }
 
